@@ -31,7 +31,7 @@ export interface Camera {
   stay(): void;
   /** Where an aim leads in the room that is left; null when the map can stay. */
   goal(aim: Aim, room: Frame): { at: Place; ms: number } | null;
-  /** Off it goes, or at once with `ms` 0. Refused while it is held. */
+  /** Off it goes, or at once with `ms` 0. Refused while it is held, and no flight to where the map already stands. */
   fly(to: { at: Place; ms: number }, now: number): void;
   press(now: number): void;
   release(now: number): void;
@@ -49,8 +49,9 @@ export interface Camera {
   sees(spot: MapSpot, room: Frame): boolean;
 }
 
-/** Less than one can see: a zoom by 1 comes back with the last digit changed. */
-const alike = (a: View, b: View) => Math.hypot(a.x - b.x, a.y - b.y) * b.k < 1e-6 && Math.abs(a.k / b.k - 1) < 1e-9;
+/** Less than so many pixels apart: a zoom by 1 comes back with the last digit changed, and a goal is rounded as the address is. */
+const alike = (a: View, b: View, px: number) => Math.hypot(a.x - b.x, a.y - b.y) * b.k < px && Math.abs(a.k / b.k - 1) * 1000 < px;
+const SAME = 1e-6, ROUNDED = 0.2;
 
 /** `changed` is told of each new view. */
 export function createCamera(reach: Box, first: Layout, changed: () => void = () => {}): Camera {
@@ -79,7 +80,7 @@ export function createCamera(reach: Box, first: Layout, changed: () => void = ()
   };
   const move = (asked: View) => {
     const to = hold(asked, limits);
-    if (alike(to, view)) return false;
+    if (alike(to, view, SAME)) return false;
     stop();
     set(to);
     stands = settled(view, limits);
@@ -133,11 +134,13 @@ export function createCamera(reach: Box, first: Layout, changed: () => void = ()
         stop();
         return stay();
       }
-      const to = viewOf(kept(at));
       glide = null;
       stands = kept(at);
-      flight = ms > 0 ? { from: view, to, began: now, ms } : null;
-      if (!flight) set(to);
+      const to = viewOf(stands);
+      // One that is on its way there already goes on.
+      if (flight && alike(to, flight.to, SAME)) return;
+      flight = ms > 0 && !alike(to, view, ROUNDED) ? { from: view, to, began: now, ms } : null;
+      if (!flight && !alike(to, view, SAME)) set(to);
     },
     press(now) {
       glide = null;

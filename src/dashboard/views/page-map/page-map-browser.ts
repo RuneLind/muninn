@@ -12,7 +12,7 @@ import { askForCards } from "./map-late.ts";
 import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
-import { underHand, type By } from "./map-hand.ts";
+import { underHand, type By, type Press } from "./map-hand.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
 import { layoutOf, middleOf, type Frame, type Layout } from "./map-layout.ts";
 import { madeText, pagesText, waitingText } from "./map-lists.ts";
@@ -183,14 +183,14 @@ function run(map: MapModel, wiki: string): void {
   // ── The map under the hand ──
   const spots = () => project(camera.view(), keeper.layout().rest);
   const under = (at: MapSpot, by: By) => underHand(map.pages, names, spots(), at, by);
-  function tap(at: MapSpot, by: By): boolean {
-    const what = under(at, by);
+  function tap(at: MapSpot, by: By): Press["did"] {
+    const what = under(at, by), { open } = keeper.state();
     if (what === "nearer") act({ do: "nearer", spot: spots().spot(...at), at });
     else if (!what) byHand.beside();
     else if ("page" in what) act({ do: "page", path: what.page.path, from: "map", quiet: true });
     else if ("place" in what) act({ do: "place", id: what.place.id });
     else act({ do: "area", id: what.area.id, from: "map", quiet: true });
-    return what !== null;
+    return what ? "opened" : open && !keeper.state().open ? "closed" : null;
   }
   function point(at: MapSpot | null): void {
     const what = at && under(at, "mouse"), over = what && what !== "nearer" && "page" in what ? what.page : null;

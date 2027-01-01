@@ -85,7 +85,7 @@ export interface Keeper {
 export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): Keeper {
   const camera = createCamera(map.reach, first, ports.draw);
   let layout = first, state = START;
-  /** When the map goes to the hits, which any other thing one does takes away. */
+  /** When the map follows what was typed, which any other thing one does takes away. It waits for the hand too. */
   let later: number | null = null;
   let write: number | null = null;
   let resting = true, hand = -Infinity;
@@ -124,10 +124,10 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     if (camera.moving()) resting = false;
   };
   const go = (aim: Aim) => {
-    const to = camera.goal(aim, room());
+    const to = camera.goal(aim, room()), was = camera.view();
     if (to) {
       fly(to);
-      sent++;
+      if (camera.moving() || camera.view() !== was) sent++;
     } else camera.stay();
     stands();
   };
@@ -150,7 +150,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     // The scroll last: the focus brings its row into sight, and the row may have been left out of it.
     focus();
     ports.scrollTo(was?.scrolls ?? {});
-    if (aim && aim.to !== "free" && aim.to !== "whole") go(aim);
+    if (aim) go(aim);
     // What is gone from the map goes from the address, a link from outside gets its place, and another window's place is brought within this one's limits.
     if (writeAddress(state) !== address) flush();
   }
@@ -180,10 +180,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     layout: () => layout,
     rests: () => resting,
     sent: () => sent,
-    press() {
-      camera.press(ports.now());
-      later = null;
-    },
+    press: () => camera.press(ports.now()),
     release: () => camera.release(ports.now()),
     drag(dx, dy) {
       if (camera.drag(dx, dy)) moved();

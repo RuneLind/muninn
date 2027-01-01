@@ -168,6 +168,74 @@ describe("a press on nothing", () => {
   });
 });
 
+describe("a flight to where the map already stands", () => {
+  const AGAIN: Record<string, [MapEvent[], (b: FakeBrowser) => void]> = {
+    whole: [[], (b) => b.act({ do: "whole" })], "whole with a card": [[FLY.area!, { do: "whole" }], (b) => b.act({ do: "whole" })],
+    area: [[FLY.area!], (b) => b.act(FLY.area!)], place: [[FLY.area!, FLY.place!], (b) => b.act(FLY.place!)], page: [[FLY.page!], (b) => b.act(FLY.page!)],
+    hits: [[{ do: "type", text: "lantern" }], (b) => { b.act({ do: "type", text: "lantern" }); b.wait(360); }],
+  };
+  for (const [name, [first, again]] of Object.entries(AGAIN)) test(`is none: ${name}`, () => {
+    const b = fakeBrowser(map, wide, { address: "", kept: null }, () => {});
+    for (const e of first) { b.act(e); b.wait(3000); }
+    const { view, shown } = b.painted, sent = b.keeper.sent();
+    again(b);
+    expect([b.keeper.camera.moving(), b.keeper.rests(), b.keeper.sent()]).toEqual([false, true, sent]);
+    b.wait(1000);
+    // The same picture, with all of its names.
+    expect([b.painted.view, b.painted.rests, b.painted.shown.names.map((n) => n.key)]).toEqual([view, true, shown.names.map((n) => n.key)]);
+  });
+  test("is none for a zoom at the closest, also where a drag has left the map between two rounded places", () => {
+    const b = fakeBrowser(map, wide, { address: "#at=0.1%2C0.1%2C26", kept: null });
+    b.keeper.drag(3.3, 1.7);
+    b.wait(1000);
+    b.keeper.zoomTo(1.6);
+    expect(b.keeper.camera.moving()).toBe(false);
+    b.wait(1000);
+    expect(b.keeper.rests()).toBe(true);
+  });
+  test("but a little way off it flies, and with less motion it is there at once; each counts as sent there", () => {
+    const b = fakeBrowser(map, wide);
+    b.act(FLY.area!);
+    b.wait(3000);
+    for (const calm of [false, true]) {
+      b.calm = calm;
+      b.keeper.drag(8, 0);
+      const sent = b.keeper.sent();
+      b.act(FLY.area!);
+      expect({ calm, flies: b.keeper.camera.moving(), sent: b.keeper.sent() - sent }).toEqual({ calm, flies: !calm, sent: 1 });
+      b.wait(calm ? 16 : 3000);
+      expect(off(view(b), goalOf(FLY.area!))).toBeLessThan(0.2);
+    }
+  });
+  test("and one that is on its way goes on when its goal is asked for again", () => {
+    const b = fakeBrowser(map, wide);
+    b.act(FLY.area!);
+    b.wait(500);
+    b.act(FLY.area!);
+    b.wait(210);
+    expect([b.keeper.camera.moving(), off(view(b), goalOf(FLY.area!)) < 0.2]).toEqual([false, true]);
+  });
+  test("so a press on nothing closes the card whenever nothing moves, and not when it holds a flight", () => {
+    const card = () => { const b = fakeBrowser(map, wide); b.act(FLY.area!); b.wait(3000); return b; };
+    const states: Record<string, [(b: FakeBrowser) => void, boolean]> = {
+      still: [() => {}, true], flying: [(b) => { b.act({ do: "whole" }); b.wait(150); }, false],
+      "sent to where it stands": [(b) => { b.act(FLY.area!); b.wait(150); }, true], "whole twice": [(b) => { b.act({ do: "whole" }); b.wait(3000); b.act({ do: "whole" }); b.wait(150); }, true],
+      gliding: [(b) => { b.keeper.press(); b.keeper.drag(20, 0); b.keeper.release(); b.keeper.push([1, 0]); b.wait(50); }, true],
+      "just turned the wheel": [(b) => b.keeper.zoom(1.3, [700, 400]), true], "just pressed +": [(b) => { b.keeper.zoomTo(1.6); b.wait(100); }, false], "pressed + a moment ago": [(b) => { b.keeper.zoomTo(1.6); b.wait(300); }, true],
+      "less motion": [(b) => { b.calm = true; b.act({ do: "whole" }); b.wait(16); }, true],
+    };
+    for (const [name, [before, closes]] of Object.entries(states)) {
+      const b = card();
+      before(b);
+      press(b, 60);
+      b.keeper.beside();
+      expect({ name, closed: b.keeper.state().open === null }).toEqual({ name, closed: closes });
+      b.wait(2000);
+      expect({ name, rests: b.keeper.rests() }).toEqual({ name, rests: true });
+    }
+  });
+});
+
 describe("a finger that is down", () => {
   test("and a second one: the flight that waits goes on from where it was held, with no jump", () => {
     const b = fakeBrowser(map, wide);

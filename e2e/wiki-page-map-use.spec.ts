@@ -542,7 +542,7 @@ test.describe("every control", () => {
     }
   });
 
-  test("where the card comes up under the hand, a double press does nothing on it, and a press after a moment does what it says", async ({ browser }) => {
+  test("where the card comes up under the hand, a double press does nothing on it, and a press after a moment does what it says, in the header too", async ({ browser }) => {
     for (const { touch, ...viewport } of [{ width: 1440, height: 900, touch: false }, { width: 390, height: 844, touch: true }]) {
       const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch }), page = await context.newPage();
       await open(page, link(LONE));
@@ -550,18 +550,19 @@ test.describe("every control", () => {
       const close = card(page).getByRole("button", { name: "Close the card" }), middle = async (e: typeof close) => { const b = (await e.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
       const spots = { close: await middle(close), link: await middle(card(page).locator("a[data-read]")) };
       const press = (p: { x: number; y: number }, times: number) => (touch ? Promise.all(Array.from({ length: times }, () => page.touchscreen.tap(p.x, p.y))) : page.mouse.click(p.x, p.y, { clickCount: times }));
+      // A lone page's dot where the card will have that button. Not each page can stand so far to the side.
+      const under = (to: { x: number; y: number }) => page.evaluate(({ x, y }) => {
+        const m = window.__pageMap!, f = m.frame(), r = document.getElementById("mapCanvas")!.getBoundingClientRect(), k = 8 * 390, dx = x - r.left - (f.left + f.w - f.right) / 2, dy = y - r.top - (f.top + f.h - f.bottom) / 2;
+        return m.map.pages.find(({ at }) => {
+          if (m.map.pages.some((q) => q.at !== at && Math.hypot(q.at[0] - at[0], q.at[1] - at[1]) * k < 60)) return false;
+          m.look({ x: at[0] - dx / k, y: at[1] + dy / k, k });
+          const v = m.view();
+          return Math.hypot((at[0] - v.x) * k - dx, (v.y - at[1]) * k - dy) < 2;
+        })?.path;
+      }, to);
       for (const [on, to] of Object.entries(spots)) {
         await close.click();
-        // A lone page's dot where the card will have that button. Not each page can stand so far to the side.
-        const path = await page.evaluate(({ x, y }) => {
-          const m = window.__pageMap!, f = m.frame(), r = document.getElementById("mapCanvas")!.getBoundingClientRect(), k = 8 * 390, dx = x - r.left - (f.left + f.w - f.right) / 2, dy = y - r.top - (f.top + f.h - f.bottom) / 2;
-          return m.map.pages.find(({ at }) => {
-            if (m.map.pages.some((q) => q.at !== at && Math.hypot(q.at[0] - at[0], q.at[1] - at[1]) * k < 60)) return false;
-            m.look({ x: at[0] - dx / k, y: at[1] + dy / k, k });
-            const v = m.view();
-            return Math.hypot((at[0] - v.x) * k - dx, (v.y - at[1]) * k - dy) < 2;
-          })?.path;
-        }, to);
+        const path = await under(to);
         expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, to)).toBe("mapCanvas");
         const steps = await countSteps(page);
         await press(to, 2);
@@ -570,6 +571,16 @@ test.describe("every control", () => {
       }
       await press(spots.close, 1);
       await expect(card(page)).toBeHidden();
+      // And nothing of it is left for what lies outside the map.
+      await under(spots.close);
+      await page.waitForTimeout(600);
+      await press(spots.close, 2);
+      await expect(card(page)).toBeVisible();
+      await page.waitForTimeout(1_500);
+      await expect(card(page)).toBeVisible();
+      if (touch) await page.locator("body > header summary").filter({ visible: true }).first().click();
+      await page.locator('body > header a[href^="/wiki"]').filter({ visible: true }).first().click();
+      await page.waitForURL((url) => url.pathname === "/wiki");
       await context.close();
     }
   });

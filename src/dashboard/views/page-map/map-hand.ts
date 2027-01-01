@@ -6,19 +6,20 @@ import { tapped, type Projection } from "./map-view.ts";
 
 export type By = "mouse" | "finger";
 
-/** A press that was let go: where, when and whether it opened something. */
+/** A press on the map that was let go: where, when, by what, and what came of it. */
 export interface Press {
   at: MapSpot;
   then: number;
-  opened: boolean;
+  by: By;
+  did: "opened" | "closed" | null;
 }
 const near = (a: Press, at: MapSpot, now: number, { ms, px }: { ms: number; px: number }) => now - a.then < ms && Math.hypot(at[0] - a.at[0], at[1] - a.at[1]) < px;
 /** Two taps so near each other in time and place are one double tap. */
 export const isDouble = (first: Press | null, at: MapSpot, now: number): boolean => first !== null && near(first, at, now, { ms: 300, px: 30 });
-/** From letting go to pressing again: a slow double click, which Windows lets take 500 ms from press to press. Half a second later it is a press of its own. */
-const SLOW_MS = 450;
-/** A press on a panel, where the first one opened something: it was meant for the map, and the panel has come up under the hand. */
-export const isLeftOver = (first: Press | null, at: MapSpot, now: number, by: By): boolean => first !== null && first.opened && near(first, at, now, { ms: SLOW_MS, px: by === "mouse" ? 10 : 30 });
+/** From letting go to letting go. Windows lets a double click take 500 ms from press to press; a press that begins half a second after the first ends later. Two taps have no such setting. */
+const SECOND = { mouse: { ms: 520, px: 10 }, finger: { ms: 450, px: 30 } };
+/** A click on a panel that the first press has brought up under the hand: the second half of a double press on the map. The first grows old by itself, so nothing has to end this. */
+export const isSecondHalf = (first: Press | null, at: MapSpot, now: number): boolean => first !== null && first.did !== null && near(first, at, now, SECOND[first.by]);
 
 /** What a press here opens, or `nearer` where a finger cannot tell the pages apart; null when there is nothing. */
 export function underHand(pages: readonly MapPage[], names: readonly DrawnName[], at: Projection, [x, y]: MapSpot, by: By): DrawnName["of"] | "nearer" | null {

@@ -5,7 +5,7 @@ import { harbourAnswer } from "./map-fixture.ts";
 import { focusAfter } from "./map-focus.ts";
 import { layoutOf, middleOf } from "./map-layout.ts";
 import { mapModel } from "./map-model.ts";
-import { cardShown, foundIn, next, same, START, type MapEvent, type MapState } from "./map-state.ts";
+import { cardShown, foundIn, isFree, next, same, START, type MapEvent, type MapState } from "./map-state.ts";
 import { project, UNIT, wholeMap } from "./map-view.ts";
 import { fakeBrowser } from "./map-walk-fixture.ts";
 import { hitsHtml } from "./map-lists.ts";
@@ -282,7 +282,7 @@ describe("the keeper", () => {
     b.wait(100);
     expect(b.keeper.camera.moving()).toBe(true);
     const others: Record<string, (b: ReturnType<typeof typed>) => void> = {
-      press: (b) => { b.keeper.press(); b.keeper.release(); }, wheel: (b) => b.keeper.zoom(1.1, [700, 400]), arrow: (b) => b.keeper.nudge(9, 0), page: (b) => b.act({ do: "page", path: map.pages[3]!.path, from: "map", quiet: true }),
+      wheel: (b) => b.keeper.zoom(1.1, [700, 400]), arrow: (b) => b.keeper.nudge(9, 0), page: (b) => b.act({ do: "page", path: map.pages[3]!.path, from: "map", quiet: true }),
       list: (b) => b.act({ do: "list", list: "areas" }), back: (b) => void b.go(-1),
     };
     for (const [name, other] of Object.entries(others)) {
@@ -291,6 +291,74 @@ describe("the keeper", () => {
       const at = b.keeper.camera.place();
       b.wait(2000);
       expect({ name, at: b.keeper.camera.place() }).toEqual({ name, at });
+    }
+  });
+
+  test("a press on nothing while the typing rests changes nothing: the map goes when the hand is up", () => {
+    const b = fakeBrowser(map, wide), plain = fakeBrowser(map, wide);
+    for (const one of [b, plain]) { one.act({ do: "type", text: "lantern" }); one.wait(100); }
+    b.keeper.press();
+    b.wait(1000);
+    expect([b.keeper.camera.moving(), b.keeper.camera.place()]).toEqual([false, "whole"]);
+    b.keeper.release();
+    b.keeper.beside();
+    for (const one of [b, plain]) one.wait(2000);
+    expect(b.keeper.camera.place()).toEqual(plain.keeper.camera.place());
+  });
+
+  /** What each picture had, one for each time the map had moved. */
+  const views = (b: ReturnType<typeof fakeBrowser>, ms: number) => { const seen = new Set([b.keeper.camera.view()]); for (let t = 0; t < ms; t += 16) { b.wait(16); seen.add(b.keeper.camera.view()); } return seen.size - 1; };
+  const LOW = layoutOf(820, 1051, true);
+  for (const [name, layout] of Object.entries({ phone, side: SIDE, tablet: LOW, wide })) test(`after «Whole map» the map stands still while one types, and follows when the typing rests, as one flight: ${name}`, () => {
+    for (const [first, over] of Object.entries(WHOLE)) for (const word of ["lantern", "zqxwzqxw"]) {
+      const b = wholeWith(over, layout), from = b.keeper.camera.view(), at = { layout: name, first, word };
+      for (let i = 1; i <= word.length; i++) {
+        b.act({ do: "type", text: word.slice(0, i) });
+        b.wait(300);
+        expect({ ...at, i, still: b.keeper.camera.view() === from, moving: b.keeper.camera.moving() }).toEqual({ ...at, i, still: true, moving: false });
+      }
+      // One flight, or none: it is not under way again when it has come.
+      b.wait(60);
+      const flies = b.keeper.camera.moving();
+      views(b, 800);
+      expect({ ...at, more: views(b, 2000), rests: b.keeper.rests() }).toEqual({ ...at, more: 0, rests: true });
+      if (word === "lantern") expect({ ...at, flies, ...atHits(b, spotsOf(word)) }).toEqual({ ...at, flies: true, inside: true, middle: true });
+      else expect({ ...at, off: offWhole(b), hits: b.keeper.state().hits, address: b.steps[b.at]!.address.includes("at=free") }).toEqual({ ...at, off: 0, hits: false, address: true });
+    }
+  });
+  test("what one does before the typing rests, and the whole map is whole in what is then free, or where one has put it", () => {
+    const others: Record<string, [(b: ReturnType<typeof fakeBrowser>) => void, "whole" | "moved"]> = {
+      clear: [(b) => b.act({ do: "type", text: "" }), "whole"], lists: [(b) => b.act({ do: "lists" }), "whole"], "a tab": [(b) => b.act({ do: "list", list: "areas" }), "whole"], whole: [(b) => b.act({ do: "whole" }), "whole"],
+      "a press on nothing": [(b) => { b.keeper.press(); b.wait(80); b.keeper.release(); b.keeper.beside(); }, "whole"], "a turn": [(b) => b.resize(SIDE), "whole"], "a reload": [(b) => b.reload(), "whole"],
+      drag: [(b) => { b.keeper.press(); b.keeper.drag(40, 0); b.keeper.release(); }, "moved"], zoom: [(b) => b.keeper.zoomTo(1.6), "moved"], wheel: [(b) => b.keeper.zoom(1.3, [200, 300]), "moved"],
+    };
+    for (const [name, [other, ends]] of Object.entries(others)) for (const calm of [false, true]) {
+      const b = wholeWith(WHOLE.search!);
+      b.calm = calm;
+      b.act({ do: "type", text: "lanternzq" });
+      b.wait(100);
+      other(b);
+      b.wait(3000);
+      const { address } = b.steps[b.at]!;
+      expect({ name, calm, ends: isFree(b.keeper.camera.place()) || b.keeper.camera.place() === "whole" ? "whole" : "moved", address: /at=[-\d]/.test(address), rests: b.keeper.rests() }).toEqual({ name, calm, ends, address: ends === "moved", rests: true });
+      if (ends === "whole") expect({ name, calm, off: offWhole(b) }).toEqual({ name, calm, off: 0 });
+      b.go(-1);
+      b.wait(1000);
+      if (b.keeper.camera.place() === "whole" || isFree(b.keeper.camera.place())) expect({ name, calm, back: offWhole(b) }).toEqual({ name, calm, back: 0 });
+    }
+  });
+  test("clearing the search and closing the card are followed at once, a turn and a reload with no flight", () => {
+    for (const [name, over] of Object.entries(WHOLE)) {
+      const b = wholeWith(over);
+      b.act(name === "search" ? { do: "type", text: "" } : { do: "close" });
+      expect({ name, moving: b.keeper.camera.moving() }).toEqual({ name, moving: true });
+      const c = wholeWith(over);
+      for (const layout of [SIDE, phone]) {
+        c.resize(layout);
+        expect({ name, moving: c.keeper.camera.moving(), off: offWhole(c), rests: c.keeper.rests() }).toEqual({ name, moving: false, off: 0, rests: true });
+      }
+      c.reload();
+      expect({ name, moving: c.keeper.camera.moving(), off: offWhole(c), views: views(c, 1000) }).toEqual({ name, moving: false, off: 0, views: 0 });
     }
   });
 

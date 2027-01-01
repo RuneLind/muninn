@@ -1,6 +1,6 @@
 /** The mouse, the fingers and the wheel on the map: what they mean, and nothing of what comes of it. */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
-import { isDouble, isLeftOver, type By, type Press } from "./map-hand.ts";
+import { isDouble, isSecondHalf, type By, type Press } from "./map-hand.ts";
 
 /** A click or a tap moves less than this. */
 const STILL = { mouse: 4, finger: 10 };
@@ -12,8 +12,8 @@ export interface Hand {
   zoom(factor: number, at: MapSpot): void;
   /** Let go in a quick push, in pixels for each millisecond. */
   push(speed: MapSpot): void;
-  /** True when there was something to open. */
-  tap(at: MapSpot, by: By): boolean;
+  /** What came of it: null when there was nothing to open or to close. */
+  tap(at: MapSpot, by: By): Press["did"];
   /** A double press on nothing. */
   twice(at: MapSpot): void;
   /** The mouse is over the map with no button down; null when it left, or a button went down. */
@@ -23,7 +23,7 @@ export interface Hand {
 /** `page` hears a click before anything in it does. */
 export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand, page: EventTarget = window): void {
   const fingers = new Map<number, MapSpot>();
-  let tapped: Press | null = null, leftOver = false, clicks = 1, from: MapSpot = [0, 0], moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
+  let tapped: Press | null = null, clicks = 1, from: MapSpot = [0, 0], moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
   const pointOf = (e: { clientX: number; clientY: number }): MapSpot => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
@@ -58,18 +58,22 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     canvas.classList.add("pm-drag");
     hand.press();
   });
-  // On the card or a list: the second half of a press on the map does nothing there, and after any other what comes on the map is no second press.
-  root.addEventListener("pointerdown", (e) => {
-    leftOver = e.target !== canvas && isLeftOver(tapped, pointOf(e), e.timeStamp, byOf(e));
-    if (e.target !== canvas && !leftOver) tapped = null;
-  });
+  /** On the card, a list or a button over the map. */
+  const onPanel = (e: Event) => e.target !== canvas && root.contains(e.target as Node);
   // No focus, and no word of the card marked.
-  root.addEventListener("mousedown", (e) => leftOver && e.preventDefault());
-  page.addEventListener("click", (e) => {
-    // A click with no pointer is a key's. The next press says anew what it is.
-    if (!leftOver || !(e as MouseEvent).detail) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
+  root.addEventListener("mousedown", (e) => {
+    if (onPanel(e) && !e.button && isSecondHalf(tapped, pointOf(e), e.timeStamp)) e.preventDefault();
+  });
+  page.addEventListener("click", (event) => {
+    const e = event as MouseEvent;
+    if (!onPanel(e)) return;
+    // A click with no pointer is a key's.
+    if (e.detail && isSecondHalf(tapped, pointOf(e), e.timeStamp)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    // After a click on a panel the next press is a first one.
+    tapped = null;
   }, true);
   // The browser knows how quick a double click is on this machine.
   canvas.addEventListener("mousedown", (e) => void (clicks = e.detail));
@@ -104,9 +108,9 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     if (moved < STILL[by]) {
       const now = e.timeStamp, again = by === "mouse" ? tapped !== null && clicks > 1 : isDouble(tapped, at, now);
       // What the first press opened has moved the map, so the second would hit something else.
-      const opened = (again && tapped!.opened) || hand.tap(at, by);
-      if (again && !opened) hand.twice(at);
-      tapped = again && !opened ? null : { at, then: now, opened };
+      const did = again && tapped!.did === "opened" ? "opened" : hand.tap(at, by);
+      if (again && did !== "opened") hand.twice(at);
+      tapped = again && did !== "opened" ? null : { at, then: now, by, did };
       return;
     }
     tapped = null;
