@@ -5,9 +5,10 @@ import { underHand } from "./map-hand.ts";
 import { layoutOf, type Layout } from "./map-layout.ts";
 import { onLine } from "./map-lines.ts";
 import { mapModel, type Box, type MapPlace } from "./map-model.ts";
+import { namesOf } from "./map-names.ts";
 import { areaOf } from "./map-state.ts";
 import { project, radiusOf } from "./map-view.ts";
-import { drag, fakeBrowser, moved, rest, seen, wheel, type FakeBrowser } from "./map-walk-fixture.ts";
+import { drag, fakeBrowser, letters, moved, rest, seen, wheel, type FakeBrowser } from "./map-walk-fixture.ts";
 
 const WIDE = layoutOf(1440, 851), PHONE = layoutOf(390, 795, true), SCREENS = { 390: PHONE, 820: layoutOf(820, 1131, true), 1440: WIDE, 1920: layoutOf(1920, 1031) };
 const valley = mapModel(await linedAnswer());
@@ -139,6 +140,14 @@ describe("the words of the lines", () => {
     expect(all).toBeGreaterThan(100);
     expect(stayed / all).toBeGreaterThan(0.97);
     expect(later).toBeGreaterThanOrEqual(first - 2);
+  });
+
+  test("with nothing open no place comes before the others: each view is as the names' own rules have it", () => {
+    for (const area of valley.areas) for (const zoom of [1.2, 1.5, 1.9]) {
+      const b = fakeBrowser(valley, PHONE, { address: `#at=${area.at[0].toFixed(4)}%2C${area.at[1].toFixed(4)}%2C${zoom}`, kept: null }, () => {}), { view, numbers, names } = b.painted.shown;
+      const own = namesOf({ map: valley, view, frame: PHONE.rest, measure: letters, covered: b.covered(), chosen: null, hits: null, named: [], lines: [], place: null, numbers, moves: false, before: null });
+      expect({ area: area.id, zoom, names: names.map((n) => `${n.key} ${n.box}`) }).toEqual({ area: area.id, zoom, names: own.names.map((n) => `${n.key} ${n.box}`) });
+    }
   });
 
   test("with a card on another area, or none, its words are gone at once", () => {

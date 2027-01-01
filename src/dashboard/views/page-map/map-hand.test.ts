@@ -39,6 +39,11 @@ test("the words of a line lead to the area it goes to, also over the middle of a
   for (const zoom of [1, 3]) expect([at(LONE, zoom, 0, "mouse", names), at(LONE, zoom, 6, "mouse", names), at(LONE, zoom, 14, "finger", names), at(LONE, zoom, 50, "mouse", names), at(LONE, zoom, 70, "mouse", names)]).toEqual([to, to, to, to, null]);
 });
 
+test("a finger between the words of a line and an area's number: the words have 2 pixels around them, and the number the rest of its slack", () => {
+  const line = map.areas[0]!.lines[2]!, beside: Box = [mx + 64, my - 10, mx + 84, my + 10], names = [name({ area: map.areas[3]! }, { number: 4, box: beside }), name({ line })];
+  expect([50, 61.5, 63, 74].map((dx) => at(LONE, 1, dx, "finger", names))).toEqual([`to ${line.to.id}`, `to ${line.to.id}`, "area", "area"]);
+});
+
 test("a number is small, so a finger has slack beside it", () => {
   const names = [name({ area: map.areas[3]! }, { number: 4 })];
   expect([at(LONE, 1, 70, "finger", names), at(LONE, 1, 70, "mouse", names), at(LONE, 1, 61, "mouse", names)]).toEqual(["area", null, "area"]);
