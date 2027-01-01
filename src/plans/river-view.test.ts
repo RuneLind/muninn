@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { dayIso, dayNumber, type RiverPlan } from "./river-types.ts";
 import {
-  dayText, headline, hits, hitsTitle, matches, monthText, outsideLine, readChoice, shortNames, stateLine, stateShort, streamLine, stretches, writeChoice, type RiverChoice,
+  dayText, headline, hits, hitsTitle, matches, monthText, outsideLine, readChoice, shortDay, shortMonth, shortNames, stateLine, stateShort, streamLine, stretches, writeChoice, type RiverChoice,
 } from "./river-view.ts";
 
 const D = (iso: string) => dayNumber(iso)!;
@@ -20,6 +20,17 @@ describe("days", () => {
     expect(dayText(D("2026-11-14"), TODAY)).toBe("14 November");
     expect(dayText(D("2026-11-14"), D("2027-01-01"))).toBe("14 November 2026");
     expect(monthText(D("2026-05-01"), D("2027-01-01"))).toBe("May 2026");
+  });
+  test("many names of days are written with a few formatters: one costs more than a hundred names", () => {
+    const real = Intl.DateTimeFormat;
+    let made = 0;
+    Intl.DateTimeFormat = new Proxy(real, { construct: (target, args) => (made++, Reflect.construct(target, args)) });
+    try {
+      for (let d = TODAY - 400; d <= TODAY; d++) for (const say of [dayText, monthText, shortMonth, shortDay]) say(d, TODAY);
+    } finally {
+      Intl.DateTimeFormat = real;
+    }
+    expect(made).toBeLessThanOrEqual(6);
   });
 });
 
