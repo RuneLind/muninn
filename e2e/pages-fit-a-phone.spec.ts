@@ -105,6 +105,9 @@ const CASES: Case[] = [
   { url: "/summaries/discover", kinds: 19, rows: ".dsc-title", margin: [16, ".dsc-page > *"] },
   { url: "/research", kinds: 17, rows: ".source-row", margin: [24, ".page-content > *"], then: answer },
   { url: "/plans", kinds: 35, rows: ".pb-card", margin: [24, ".pb h1"] },
+  // A phone has no words in the picture: a line says what it is when one touches it, and the running plans are links under it.
+  { url: "/plans/river", kinds: 18, rows: ".rv-name", margin: [24, ".rv-back", ".rv h1", ".rv-note", ".rv-tools", ".rv-lane"], elsewhere: { box: ".rv-label, .rv-fig text, .rv-days span" } },
+  { url: "/plans/river?q=crane", kinds: 18, rows: ".rv-hits li", margin: [24, ".rv-hits"], elsewhere: { box: ".rv-label, .rv-fig text, .rv-days span" } },
   { url: "/answer-checks", kinds: 14, rows: ".ac-red", margin: [20, ".ac-page > *"] },
   { url: "/serena", kinds: 17, rows: ".instance-card", margin: [24, ".page-header"] },
   { url: "/wiki/gardener", kinds: 47, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
@@ -239,6 +242,8 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   ["/mcp-debug", ".server-name, .tool-item-name, .tool-detail h2", [320, 390, 700, 701, 901, 1280], async (page) => { await tools(page); await page.locator(".server-name").evaluate((e, word) => { e.textContent = word; }, WORD); }],
   ["/models", ".bc-name, .bc-fval > *, .seen-model, .lc-wiki, .sync-warn", [320, 390, 700]],
   ["/models", ".bc-name, .seen-model, .sync-warn, .mismatch-callout", [701, 900, 1001, 1280]],
+  ["/plans/river", ".rv-name > *, .rv-lane, .rv-note", [320, 390, 700]],
+  ["/plans/river?q=crane", ".rv-hits li > *", [320, 390, 700, 1280]],
   ["/wiki/gardener", ".bk-doc-row > *", [320, 390, 700], queue],
   ["/wiki/gardener", ".lint-path, .lint-msg", [320, 390, 700, 1280]],
 ];

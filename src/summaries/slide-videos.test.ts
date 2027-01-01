@@ -465,3 +465,20 @@ test("in production: huginn's lists of the sources that keep slides, with dates;
     await huginn.stop(true);
   }
 });
+
+test("what is known at once: nobody is waited for, huginn is asked for the next time, and the wiki is never read", async () => {
+  const { videos, calls, settled, pass } = setup({ pages: async () => [{ title: "From the wiki", type: "source", url: "https://youtu.be/bbbbbbbbbbb" }] });
+  const other = "youtube/bbbbbbbbbbb";
+  expect([...videos.known([KEY, other])]).toEqual([]);
+  await settled();
+  expect(videos.known([KEY, other]).get(KEY)?.title).toBe("Saved title");
+  expect(calls).toEqual({ list: 1, wiki: 0 });
+  pass(11 * MINUTE);
+  expect(videos.known([KEY]).size).toBe(1);
+  await settled();
+  expect(calls).toEqual({ list: 2, wiki: 0 });
+  // What the wiki gave to a search is known here too.
+  await videos([other]);
+  await settled();
+  expect(videos.known([other]).get(other)?.title).toBe("From the wiki");
+});

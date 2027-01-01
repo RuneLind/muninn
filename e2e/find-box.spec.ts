@@ -692,12 +692,12 @@ test("Tab goes through the tabs, each with its own pages, then to the buttons, a
   await expect(names(page)).toHaveCount(2);
   const at = async () => [await tab(page).textContent(), await inBox(page)];
   const seen: unknown[] = [];
-  for (const count of [1, 1, 0]) {
+  for (const count of [1, 1, 0, 0]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(count);
     seen.push(await at(), await names(page).locator(".wiki-find-title").allTextContents());
   }
-  expect(seen).toEqual([["Wiki pages", "wikiFindInput"], ["Meadow gate"], ["Plans", "wikiFindInput"], ["Meadow notes"], ["Muninn", "wikiFindInput"], []]);
+  expect(seen).toEqual([["Wiki pages", "wikiFindInput"], ["Meadow gate"], ["Plans", "wikiFindInput"], ["Meadow notes"], ["Slides", "wikiFindInput"], [], ["Muninn", "wikiFindInput"], []]);
   await page.keyboard.press("Tab");
   expect(await at()).toEqual(["Muninn", "wikiFindRead"]);
   await page.keyboard.press("Tab");
@@ -715,7 +715,7 @@ test("Tab goes through the tabs, each with its own pages, then to the buttons, a
   await expect(rows(page).first()).toContainText("Dashboard");
   expect(await rows(page).count()).toBeGreaterThan(10);
   await page.keyboard.press("Shift+Tab");
-  expect(await at()).toEqual(["Plans", "wikiFindInput"]);
+  expect(await at()).toEqual(["Slides", "wikiFindInput"]);
 });
 
 test("the names are there again after a look among muninn's own pages, and the box still asks again while the wikis are read", async ({ page }) => {
@@ -766,16 +766,29 @@ test("back from muninn's own pages: names that failed are asked for again, and l
 
 /** What the box asks the server for its names and lists, in order, with the lists as `lists` says and an answer that `held` or `fail` stops. */
 async function watchNames(page: Page) {
-  const w = { asked: [] as string[], lists: {} as Partial<FindNamesResponse["lists"]>, fail: false, held: null as Promise<void> | null };
+  const w = { asked: [] as string[], open: 0, lists: {} as Partial<FindNamesResponse["lists"]>, fail: false, held: null as Promise<void> | null };
   await page.route(NAMES, async (r) => {
     const q = new URL(r.request().url()).searchParams, { lists, fail, held } = w;
     w.asked.push([q.get("tab") ?? "all", q.get("q"), q.has("read") ? "read" : q.has("again") ? "again" : ""].join("|"));
+    w.open++;
     await held;
-    if (fail) return r.fulfill({ status: 500, body: "" }).catch(() => {});
-    const body = (await (await r.fetch()).json()) as FindNamesResponse;
-    await r.fulfill({ json: { ...body, lists: { ...body.lists, ...lists } } }).catch(() => {});
+    if (fail) await r.fulfill({ status: 500, body: "" }).catch(() => {});
+    else {
+      const body = (await (await r.fetch()).json()) as FindNamesResponse;
+      await r.fulfill({ json: { ...body, lists: { ...body.lists, ...lists } } }).catch(() => {});
+    }
+    w.open--;
   });
   return w;
+}
+/** Lets the clock run until the box has asked as many times as it does by itself. An answer on its way is waited for. */
+async function rounds(page: Page, w: { open: number }) {
+  for (let i = 0; i < FIND_AGAIN_MAX + 2; i++) {
+    await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100);
+    await page.waitForTimeout(30);
+    await expect.poll(() => w.open).toBe(0);
+    await page.waitForTimeout(30);
+  }
 }
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 const toTab = (page: Page, t: string) => page.locator(`[data-find-tab="${t}"]`).click();
@@ -837,7 +850,29 @@ test("Enter on the search of the texts, alone in the list: not while a wiki is r
   await page.keyboard.press("Enter");
   await page.waitForTimeout(150);
   expect(page.url()).toBe(`${BASE}/traces`);
-  for (let i = 0; i < FIND_AGAIN_MAX + 1; i++) { await page.clock.runFor(FIND_AGAIN_FIRST_MS); await page.waitForTimeout(80); }
+  const stays = async () => { await page.keyboard.press("Enter"); await page.waitForTimeout(150); expect(page.url()).toBe(`${BASE}/traces`); };
+  // A «Read them again» that a letter stopped is about to be asked about, and then it is.
+  // Not in All, where the slides are waited for too.
+  await toTab(page, "pages");
+  await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No ");
+  await page.locator("#wikiFindRead").click();
+  await field(page).focus();
+  // The clock stands still, or the letter's own delay may be over before Enter.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await page.keyboard.press("x");
+  await page.keyboard.press("Backspace");
+  await stays();
+  await page.clock.resume();
+  let go = () => {};
+  w.held = new Promise((f) => (go = f));
+  const before = w.asked.length;
+  await page.clock.runFor(200);
+  await expect.poll(() => w.asked.length).toBe(before + 1);
+  await stays();
+  w.held = null;
+  go();
+  await rounds(page, w);
+  await expect(page.locator("#wikiFind")).not.toContainText("Looking on the slides");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(texts);
   w.lists = {};
@@ -853,14 +888,26 @@ test("Enter on the search of the texts, alone in the list: not while a wiki is r
   await page.clock.runFor(400);
   await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("Muninn does not answer.");
   await page.waitForTimeout(100);
-  const before = w.asked.length;
+  const failed = w.asked.length;
   await page.keyboard.press("Enter");
-  await expect.poll(() => w.asked.length).toBe(before + 1);
+  await expect.poll(() => w.asked.length).toBe(failed + 1);
   await page.waitForTimeout(150);
   expect(page.url()).toBe(`${BASE}/traces`);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(texts);
+});
+
+test("an empty box asks once about the page opened last", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/api/wiki/find-card?*", (r) => { asked++; return r.continue(); });
+  await page.route(NAMES, async (r) => { await new Promise((f) => setTimeout(f, 300)); await r.continue().catch(() => {}); });
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ page: { title: "Kept name", type: "note", relPath: "notes/meadow-gate.md", wiki: "box-north" } }])]);
+  await open(page, "/traces");
+  await press(page);
+  await expect(side(page).locator("h3")).not.toHaveText("Kept name");
+  await page.waitForTimeout(600);
+  expect(asked).toBe(1);
 });
 
 test("rows of other words say so in the log: words typed among muninn's own pages are not theirs", async ({ page }) => {
@@ -930,14 +977,79 @@ test("after its rounds of asking while the lists are read, a tab starts them ove
   await open(page, "/traces");
   await press(page);
   await expect(page.locator("#wikiFindLists")).toContainText("reading them again");
-  const rounds = async () => { for (let i = 0; i < FIND_AGAIN_MAX + 2; i++) { await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100); await page.waitForTimeout(60); } };
-  await rounds();
+  await rounds(page, w);
   const before = w.asked.length;
-  await rounds();
+  await rounds(page, w);
   expect(w.asked.length).toBe(before);
   await toTab(page, "own");
-  await rounds();
+  await rounds(page, w);
   expect(w.asked.length).toBeGreaterThan(before);
+  // Also when the way back asks for names that the lists have become newer than.
+  await toTab(page, "all");
+  await field(page).fill("meadow");
+  await expect(names(page)).toHaveCount(2);
+  await toTab(page, "own");
+  w.lists = { reading: true, at: Date.now() + 60_000 };
+  await rounds(page, w);
+  w.asked.length = 0;
+  await toTab(page, "all");
+  await rounds(page, w);
+  expect(w.asked.length).toBeGreaterThan(2);
+});
+
+test("names that failed are asked for again and leave the row chosen meanwhile", async ({ page }) => {
+  const w = await watchNames(page);
+  w.fail = true;
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("p");
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  const chosen = page.locator('#wikiFind [aria-selected="true"]');
+  await expect(chosen).toHaveAttribute("href", "/plans");
+  let go = () => {};
+  Object.assign(w, { fail: false, held: new Promise<void>((f) => (go = f)) });
+  const asked = w.asked.length;
+  await page.keyboard.press("x");
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => w.asked.length).toBe(asked + 1);
+  await page.keyboard.press("ArrowDown");
+  await expect(chosen).toHaveAttribute("href", "/search?q=p");
+  go();
+  await expect(page.locator(".wiki-find-names")).not.toContainText("Muninn does not answer.");
+  await expect(chosen).toHaveAttribute("href", "/search?q=p");
+});
+
+test("a «Read them again» that got no answer says so, and one that fails while names are waited for ends the wait", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const again = async () => { await field(page).focus(); await page.keyboard.press("x"); await page.keyboard.press("Backspace"); await page.clock.runFor(200); };
+  w.fail = true;
+  await field(page).fill("meadow");
+  await page.clock.runFor(200);
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  w.fail = false;
+  await again();
+  await expect(names(page)).toHaveCount(2);
+  // The read is stopped by the letter, and what is asked after it fails.
+  w.held = new Promise(() => {});
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => w.asked.at(-1)).toBe("all|meadow|read");
+  Object.assign(w, { held: null, fail: true });
+  await again();
+  await expect.poll(() => w.asked.at(-1)).toBe("all|meadow|again");
+  await expect(page.locator("#wikiFindLists")).toContainText("Muninn does not answer.");
+  await expect(names(page)).toHaveCount(2);
+  // The names of new words are waited for when the read fails.
+  Object.assign(w, { held: new Promise(() => {}), fail: false });
+  await field(page).fill("harbour");
+  await page.clock.runFor(200);
+  await expect.poll(() => w.asked.at(-1)).toBe("all|harbour|");
+  Object.assign(w, { held: null, fail: true });
+  await page.locator("#wikiFindRead").click();
+  await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("Muninn does not answer.");
 });
 
 test("in the reader another wiki's page has no button for its series, which would look in the open wiki", async ({ page }) => {

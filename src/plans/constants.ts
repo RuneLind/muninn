@@ -17,6 +17,9 @@ export const PLANS_DIR = "plans";
 export const PLANS_OPENED_PATH = "/api/plans/opened";
 export const PLANS_PAGE = "/plans";
 
+/** All plans over time. */
+export const PLANS_RIVER_PAGE = "/plans/river";
+
 /** The queue file, relative to the wiki root. PR 4's writer targets this path. */
 export const QUEUE_REL_PATH = `${PLANS_DIR}/queue.yaml`;
 

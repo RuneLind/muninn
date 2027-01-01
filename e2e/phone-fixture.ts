@@ -113,7 +113,19 @@ const outcome = { total: 12, summarized: 5, dismissedManual: 4, dismissedExpired
 
 const TALK = { id: "c", type: "web", botName: "harbourmaster", userId: "u1", username: "ann" };
 
+/** Days as `/plans/river` counts them. */
+const TODAY = Math.floor(NOW / 86_400_000);
+const river = (slug: string, title: string, state: string, stream: string, back: number, more = {}) => ({
+  slug, title, url: `/wiki?wiki=harbour&relPath=plans/${slug}.mdx`, state, stream, born: TODAY - back, work: [[TODAY - back, 60], [TODAY - back + 2, 200]], merged: [[TODAY - back + 2, `boats#${back}`]],
+  stillDays: state === "still" ? back - 2 : null, stillFrom: state === "still" ? "merged" : null, tags: ["cranes"], note: null, steps: 0, firstStep: null, costUSD: null, ...more,
+});
+const RIVER = {
+  generatedAt: NOW, today: TODAY, standstill: { known: true, reason: null }, history: { known: false, reason: ERROR }, warnings: [`plans/streams.yaml names the colour ${WORD}.`],
+  streams: [{ key: "s0", name: "Boats and cranes of the whole harbour", color: "blue" }, { key: "s1", name: WORD, color: "olive" }],
+  plans: [river("cranes", TITLE, "moving", "s0", 9), river("lamps", "Lamps", "still", "s0", 60, { steps: 2, firstStep: "Choose the third." }), river("ferry", WORD, "still", "s1", 90), river("quay", "Quay", "shipped", "s1", 120), river("shed", "Shed", "dropped", "s0", 100)],
+};
 const ANSWERS: Record<string, unknown> = {
+  "/api/plans/river": RIVER,
   "/api/bots": { bots: ["harbour", "harbourmaster"] }, "/api/research/bots": { bots: [{ name: "harbour" }] }, "/api/models/overview": MODELS,
   "/api/stats": { messagesToday: 12, totalMessages: 48_200, memoriesCount: 1_204, activeGoalsCount: 1, completedGoalsCount: 2, scheduledTasksCount: 1, totalTokens: 48_200_000, tokensToday: 1_900, watcherTokensToday: 300, watcherTokensTotal: 1_200_000, avgResponseMs: 8_300, messagesByDay: DAYS, tokensByDay: DAYS },
   "/api/users/u1/overview": { messagesByDay: DAYS, tokensByDay: DAYS, avgResponseMs: 8_300, modelDistribution: [{ model: LONG_MODEL, count: 12 }], recentActivity: [{ type: "message_in", timestamp: NOW - 60_000, text: "Ferry" }, { type: "error", timestamp: NOW - 720_000, text: ERROR, durationMs: 83_000 }, { type: "message_out", timestamp: NOW - 800_000, text: WORD, inputTokens: 1_200 }] },
@@ -235,7 +247,7 @@ export function drawnPages(): Record<string, string> {
       "/jira": await j.renderJiraPage(a.drafts), "/jira?draft=d1": await j.renderJiraPage(a.draft), "/wiki/issues": await w.renderWikiBoardPage({ wiki: "harbour", label: "Jira" }),
       "/summaries/discover": await dc.renderSummariesDiscoverPage(a.discover), "/": today.first + today.rest(a.shelf),
       "/usage": u.renderUsagePage(a.report, { role: null, logged: true }), "/usage/conversation/c1": u.renderConversationPage(a.talk, null, "a"),
-      "/wiki/gardener": await g.renderWikiGardenerPage({ wikiBots: ["harbour"], selected: "harbour" }), "/plans": await p.renderPlansPage(b.buildBoardPayload(a.plans)),
+      "/wiki/gardener": await g.renderWikiGardenerPage({ wikiBots: ["harbour"], selected: "harbour" }), "/plans": await p.renderPlansPage(b.buildBoardPayload(a.plans)), "/plans/river": await (await import("./src/dashboard/views/plans-river-page.ts")).renderPlansRiverPage(),
       "/chat?as=user": await c.renderChatPage({ role: "user" }),
     }));
   `], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", maxBuffer: 20_000_000 }));
@@ -302,7 +314,11 @@ export const events = (page: Page) => page.evaluate(([error, now]) => {
   add({ id: "e3", type: "message_out", timestamp: now, text: "The ferry is.", botName: "harbourmaster", username: "ann", metadata: { startupMs: 900, apiMs: 4_000, inputTokens: 1_200, outputTokens: 30, model: "harbour-model" } });
 }, [ERROR, NOW] as const);
 
-export const size = (page: Page, width: number, height = 844) => page.setViewportSize({ width, height });
+/** A page that draws itself again for the new width has done so: that comes with the next frame. */
+export async function size(page: Page, width: number, height = 844): Promise<void> {
+  await page.setViewportSize({ width, height });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
 /** How far the page can be pushed sideways. */
 export const over = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 /** Opens the shelf. The page chooses the inbox itself when its rows come, so not before. */

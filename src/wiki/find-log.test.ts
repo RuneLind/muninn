@@ -38,6 +38,12 @@ test("what was opened last and the shortcuts are lines with nothing typed; a pag
   for (const opened of [null, open, { ...open, section: "local" }, { ...go, href: "//evil.example" }]) expect(findLogLine({ ...ok, q: "", shown: "", opened }, NOW), JSON.stringify(opened)).toBeNull();
 });
 
+test("a slide is a line by its video and second, also with nothing typed, and nothing else stands in for one", () => {
+  const slide = { section: "slide" as const, slide: "youtube/a-B_1/65", rank: 0 };
+  for (const q of ["", "crane"]) expect(findLogLine({ ...ok, q, shown: q, opened: slide }, NOW)).toMatchObject({ q, opened: slide });
+  for (const bad of ["youtube/a", "youtube/a/x", "youtube/../65", "youtube/a/65/6", "<b>/a/65", "", 5, undefined]) expect(findLogLine({ ...ok, opened: { ...slide, slide: bad } }, NOW), String(bad)).toBeNull();
+});
+
 test("a body that is not a line is refused", () => {
   for (const bad of [
     null,

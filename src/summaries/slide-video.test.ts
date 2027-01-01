@@ -324,9 +324,9 @@ describe("the row on a page", () => {
     for (const url of [undefined, "https://example.com/watch?v=aaaaaaaaaaa", "https://youtu.be/ccccccccccc", "https://youtu.be/bbbbbbbbbbb", "https://youtu.be/.."]) {
       expect(await pageSlides(url, "", root)).toBeNull();
     }
-    expect(await pageSlides(URL, `![Slide](/api/frames/youtube/${ID}/9.jpg)`, root)).toBeNull();
-    expect(await pageSlides("https://vimeo.com/77", "![Slide](/api/vimeo/frames/77/5.jpg)", root)).toBeNull();
-    expect(await pageSlides(URL, "![Slide](/api/frames/youtube/ccccccccccc/9.jpg)", root)).not.toBeNull();
-    expect(await pageSlides(URL, `\`![Slide](/api/frames/youtube/${ID}/9.jpg)\``, root)).not.toBeNull();
+    expect(await pageSlides(URL, `![Slide](/api/frames/youtube/${ID}/9.jpg)`, root)).toEqual({ src: "youtube", id: ID, seconds: [9, 10], inText: true });
+    expect(await pageSlides("https://vimeo.com/77", "![Slide](/api/vimeo/frames/77/5.jpg)", root)).toMatchObject({ inText: true });
+    expect(await pageSlides(URL, "![Slide](/api/frames/youtube/ccccccccccc/9.jpg)", root)).not.toHaveProperty("inText");
+    expect(await pageSlides(URL, `\`![Slide](/api/frames/youtube/${ID}/9.jpg)\``, root)).not.toHaveProperty("inText");
   });
 });
