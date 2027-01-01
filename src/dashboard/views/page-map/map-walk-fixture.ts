@@ -4,16 +4,27 @@ import { focusAfter, type Key } from "./map-focus.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
 import type { Layout } from "./map-layout.ts";
 import type { MapModel } from "./map-model.ts";
+import { createPictures, type Pictures, type Shown } from "./map-picture.ts";
 import { cardShown, foundIn, listsShown, pageOf, type MapEvent } from "./map-state.ts";
+import type { View } from "./map-view.ts";
+
+/** About as wide as the letters are, and always the same. */
+export const letters = (font: string, text: string) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55;
 
 interface Step {
   address: string;
   kept: Kept | null;
 }
 
-export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { address: "", kept: null }) {
+export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { address: "", kept: null }, names = false) {
   let now = 1000, focus: Key | null = null, scrolls: Scrolls = {}, steps: Step[] = [structuredClone(first)], at = 0, writes = 0, calm = false, refuses = false;
-  let keeper: Keeper;
+  let keeper: Keeper, pictures: Pictures, stale = true, painted: { view: View; shown: Shown | null } | null = null;
+  /** As the page does it: a picture only when something said that the last one is stale. */
+  const paint = () => {
+    if (!stale) return;
+    stale = false;
+    painted = { view: keeper.camera.view(), shown: names ? pictures.next([]) : null };
+  };
   /** What of the page can be seen: said from the state, as the panels are drawn from it. */
   const seen = (key: Key): boolean => {
     const s = keeper.state(), { folded } = keeper.layout(), [place, ...rest] = key.split(":"), id = rest.join(":");
@@ -43,7 +54,7 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
   };
   const boot = () => {
     keeper = createKeeper(map, layout, {
-      now: () => now, calm: () => calm, show: () => {}, sideHigh: () => (foundIn(map, keeper.state()) ? 330 : 60),
+      now: () => now, calm: () => calm, show: () => void ((stale = true), pictures.changed()), draw: () => void (stale = true), sent: () => pictures.changed(), sideHigh: () => (foundIn(map, keeper.state()) ? 330 : 60),
       focused: () => focus, keys: () => false,
       focus: (asked) => void (focus = focusAfter({ ...asked, seen })),
       scrolls: () => scrolls, scrollTo: (to) => void (scrolls = to),
@@ -57,13 +68,18 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
         steps[at] = structuredClone({ address, kept });
       },
     });
+    pictures = createPictures(map, keeper, letters);
     keeper.start(steps[at]!.address, steps[at]!.kept);
+    stale = true;
+    paint();
   };
   boot();
   return {
     get keeper() { return keeper; },
     get steps() { return steps; },
     get at() { return at; },
+    /** What one sees on the map. */
+    get painted() { return painted!; },
     get focus() { return focus; },
     set focus(key: Key | null) { focus = key; },
     get writes() { return writes; },
@@ -73,7 +89,17 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
     scroll: (to: Scrolls) => void (scrolls = to),
     /** The time goes on, a picture at a time. */
     wait(ms: number) {
-      for (const end = now + ms; now < end; ) keeper.tick((now += Math.min(16, end - now)));
+      for (const end = now + ms; now < end; ) {
+        const more = keeper.tick((now += Math.min(16, end - now)));
+        paint();
+        // The page asks for no more pictures then, so the rest would not come.
+        if (!more && !keeper.rests() && !keeper.camera.held()) throw new Error("The time stands still before the map rests");
+      }
+    },
+    /** The time goes on with no picture, as in a hidden tab, and then there is one. */
+    sleep(ms: number) {
+      keeper.tick((now += ms));
+      paint();
     },
     act(e: MapEvent) { keeper.act(e); },
     go(by: number) {

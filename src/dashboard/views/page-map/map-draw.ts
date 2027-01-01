@@ -14,6 +14,9 @@ export interface MapInks {
   areas: { fill: [string, string, string]; edge: string; mark: string; name: string }[];
 }
 
+/** How much of the ink a page from one source has: a little of the land shows through. */
+export const SOURCE_ALPHA = 0.72;
+
 /** An area's colours from its hue: the same in the two dark looks, and in the two light ones. */
 export const areaInks = (hue: number, dark: boolean): MapInks["areas"][number] =>
   dark
@@ -86,7 +89,7 @@ export function drawMap(cx: CanvasRenderingContext2D, p: Picture): void {
     if (hits?.has(q)) continue;
     const r = radiusOf(q, near), fresh = q.fresh && !hits, ink = fresh ? inks.fresh : inks.areas[q.inArea.index]!.mark;
     if (q.kind === "source") {
-      cx.globalAlpha = hits ? 0.22 : fresh ? 1 : 0.72;
+      cx.globalAlpha = hits ? 0.22 : fresh ? 1 : SOURCE_ALPHA;
       cx.fillStyle = ink;
       dot(q, fresh ? r + 0.7 : r);
       cx.fill();

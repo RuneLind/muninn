@@ -3,7 +3,8 @@
  * glide after a push. The time is passed in. Every goal goes through the same
  * limits before the flight starts, so where it ends the next small move changes
  * nothing. Nothing flies while a finger or the button is down: a flight waits,
- * and only what moves the map ends it. No DOM.
+ * and only what moves the map ends it. Each new view goes through `set`, which
+ * says that the picture is stale, so nothing can move the map unseen. No DOM.
  */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import { middleOf, type Frame, type Layout } from "./map-layout.ts";
@@ -21,8 +22,6 @@ export interface Camera {
   whole(): View;
   limits(): Limits;
   moving(): boolean;
-  /** It has a goal. A glide after a push has none. */
-  flies(): boolean;
   /** A finger or the button is down. */
   held(): boolean;
   size(layout: Layout): void;
@@ -51,19 +50,25 @@ export interface Camera {
 /** Less than one can see: a zoom by 1 comes back with the last digit changed. */
 const alike = (a: View, b: View) => Math.hypot(a.x - b.x, a.y - b.y) * b.k < 1e-6 && Math.abs(a.k / b.k - 1) < 1e-9;
 
-export function createCamera(reach: Box, first: Layout): Camera {
+/** `changed` is told of each new view. */
+export function createCamera(reach: Box, first: Layout, changed: () => void = () => {}): Camera {
   let layout = first, whole = wholeMap(reach, layout.rest), limits = limitsOf(reach, layout);
   let view = whole, stands: Place = "whole", held: number | null = null;
   let flight: { from: View; to: View; began: number; ms: number } | null = null;
   let glide: { speed: MapSpot; then: number } | null = null;
 
+  const set = (to: View) => {
+    if (to === view) return;
+    view = to;
+    changed();
+  };
   const viewOf = (at: Place) => (at === "whole" ? whole : at);
   const kept = (at: Place): Place => (at === "whole" ? at : settled(at, limits));
   const stop = () => {
     // Stopped on its way: it stands where it is, and not where it was going.
     if (flight || glide) {
       // A long flight goes out further than one can zoom by hand.
-      view = hold(view, limits);
+      set(hold(view, limits));
       stands = settled(view, limits);
     }
     flight = glide = null;
@@ -72,7 +77,7 @@ export function createCamera(reach: Box, first: Layout): Camera {
     const to = hold(asked, limits);
     if (alike(to, view)) return false;
     stop();
-    view = to;
+    set(to);
     stands = settled(view, limits);
     return true;
   };
@@ -88,7 +93,6 @@ export function createCamera(reach: Box, first: Layout): Camera {
     whole: () => whole,
     limits: () => limits,
     moving: () => held === null && (flight !== null || glide !== null),
-    flies: () => flight !== null,
     held: () => held !== null,
     size(l) {
       layout = l;
@@ -96,12 +100,12 @@ export function createCamera(reach: Box, first: Layout): Camera {
       limits = limitsOf(reach, l);
       flight = glide = null;
       stands = kept(stands);
-      view = viewOf(stands);
+      set(viewOf(stands));
     },
     stand(at) {
       flight = glide = null;
       stands = kept(at);
-      view = viewOf(stands);
+      set(viewOf(stands));
     },
     goal(aim, room) {
       const { rest } = layout, from = viewOf(stands);
@@ -123,7 +127,7 @@ export function createCamera(reach: Box, first: Layout): Camera {
       glide = null;
       stands = kept(at);
       flight = ms > 0 ? { from: view, to, began: now, ms } : null;
-      if (!flight) view = to;
+      if (!flight) set(to);
     },
     press(now) {
       glide = null;
@@ -149,11 +153,11 @@ export function createCamera(reach: Box, first: Layout): Camera {
       if (held !== null) return false;
       if (flight) {
         const u = Math.min(1, Math.max(0, now - flight.began) / flight.ms);
-        view = between(flight.from, flight.to, u, layout.rest.w);
+        set(between(flight.from, flight.to, u, layout.rest.w));
         if (u >= 1) flight = null;
       } else if (glide) {
         const { speed: [vx, vy] } = glide, ms = Math.max(0, Math.min(40, now - glide.then));
-        view = hold({ x: view.x - (vx * ms) / view.k, y: view.y + (vy * ms) / view.k, k: view.k }, limits);
+        set(hold({ x: view.x - (vx * ms) / view.k, y: view.y + (vy * ms) / view.k, k: view.k }, limits));
         stands = settled(view, limits);
         const speed: MapSpot = [vx * 0.994 ** ms, vy * 0.994 ** ms];
         glide = Math.hypot(...speed) > 0.02 ? { speed, then: now } : null;

@@ -31,14 +31,16 @@ interface Drawn {
   /** The points of a line or of a land, in the window's pixels. */
   spots: MapSpot[];
   text: string;
+  font: string;
+  align: string;
 }
-/** A canvas that writes down what it is asked to draw. What it does not know throws, so nothing is drawn in a way these tests cannot see. */
+/** A canvas that writes down what it is asked to draw. A way to draw that it does not know throws. How lines are joined, the line a text stands on and the rule for holes in the land it takes and does not write down. */
 function paper(dense: number) {
   const drawn: Drawn[] = [];
   let at = [1, 0, 0, 1, 0, 0], round: Drawn["round"] = null, spots: MapSpot[] = [];
   const px = (x: number, y: number): MapSpot => [(at[0]! * x + at[4]!) / dense, (at[3]! * y + at[5]!) / dense];
   const pen = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 1, lineJoin: "", font: "", textAlign: "", textBaseline: "" };
-  const put = (how: Drawn["how"], more: Partial<Drawn>) => void drawn.push({ how, ink: how.startsWith("stroke") ? pen.strokeStyle : pen.fillStyle, alpha: pen.globalAlpha, width: pen.lineWidth, round: null, spots: [], text: "", ...more });
+  const put = (how: Drawn["how"], more: Partial<Drawn>) => void drawn.push({ how, ink: how.startsWith("stroke") ? pen.strokeStyle : pen.fillStyle, alpha: pen.globalAlpha, width: pen.lineWidth, round: null, spots: [], text: "", font: pen.font, align: pen.textAlign, ...more });
   const shape = (path: unknown): Partial<Drawn> => (path instanceof Lines ? { spots: path.spots.map((s) => px(...s)) } : { round, spots });
   const cx = Object.assign(pen, {
     setTransform: (...m: number[]) => void (at = m),
@@ -120,12 +122,16 @@ test("the open page and the one under the mouse have a ring around their dot, an
   }
 });
 
-test("the title of the page under the mouse is on a sign inside the window, and the open page's is not", () => {
-  const q = page(LONE), signs = (more: Partial<Picture>) => look(more).drawn.filter((d) => d.how === "fillText");
+test("the title of the page under the mouse is on a sign with a box of its own inside the window, and the open page's is not", () => {
+  const q = page(LONE), { drawn } = look({ hover: q }), signs = (more: Partial<Picture>) => look(more).drawn.filter((d) => d.how === "fillText");
   const [sign] = signs({ hover: q });
   expect([sign?.text, sign?.ink]).toEqual([q.title, inks.page]);
   const [x, y] = sign!.spots[0]!;
   expect(x > 0 && x < frame.w && y > 0 && y < frame.h).toBe(true);
+  const i = drawn.findIndex((d) => d.how === "fillText"), box = drawn.slice(0, i).findLast((d) => d.how === "fill" && !d.round), width = sign!.text.length * 7;
+  expect([box?.ink, sign!.align, /\d+px/.test(sign!.font)]).toEqual([inks.text, "left", true]);
+  const [[l, t], [r, b]] = box!.spots as [MapSpot, MapSpot];
+  expect(l < x && x + width < r && t < y && y < b && l >= 0 && r <= frame.w && t >= 0 && b <= frame.h).toBe(true);
   expect(signs({ hover: q, chosen: q })).toEqual([]);
 });
 
@@ -158,7 +164,7 @@ test("with an area open the others' land is faint", () => {
 
 test("each name is written over the dots, inside its box, in its own ink with the ground's around it, and a number on a round in its area's ink", () => {
   const kinds = { area: 0, place: 0, page: 0, number: 0 };
-  const asked: NamesAsked = { map, view: whole, frame, measure: (font, text) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55, covered: [], chosen: null, hits: null, named: [], numbers: numbersRoom(layout, { card: false, searching: false }), flies: false, memory: null };
+  const asked: NamesAsked = { map, view: whole, frame, measure: (font, text) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55, covered: [], chosen: null, hits: null, named: [], numbers: numbersRoom(layout, { card: false, searching: false }), moves: false, whole: null, memory: null };
   for (const zoom of [0.3, 0.7, 1.6, 5]) {
     const view = { x: 0, y: 0, k: zoom * UNIT }, names = namesOf({ ...asked, view }).names, { drawn } = look({ view, names });
     const dots = drawn.findLastIndex((d) => d.round && d.how === "stroke" && d.ink !== inks.page);
@@ -167,9 +173,15 @@ test("each name is written over the dots, inside its box, in its own ink with th
       for (const text of n.lines) {
         const i = drawn.findIndex((d) => d.how === "fillText" && d.text === text && inside(d)), d = drawn[i];
         expect({ key: n.key, ink: d?.ink, over: i > dots }).toEqual({ key: n.key, ink: n.number !== undefined ? inks.page : own ? own.name : inks.text, over: true });
-        const under = drawn[i - (n.number !== undefined ? 2 : 1)]!;
-        if (n.number === undefined) expect([under.how, under.ink, under.text]).toEqual(["strokeText", inks.page, text]);
-        else expect([under.how, under.ink, under.round]).toEqual(["fill", own!.mark, { x: (l + r) / 2, y: (t + b) / 2, r: (r - l) / 2 }]);
+        // Centred letters stand on the middle of the box, the others begin at its left.
+        expect([d!.font, d!.align, d!.spots[0]![0]]).toEqual([n.font, n.centred ? "center" : "left", n.centred ? (l + r) / 2 : l]);
+        if (n.number === undefined) {
+          const under = drawn[i - 1]!;
+          expect([under.how, under.ink, under.text, under.font, under.align]).toEqual(["strokeText", inks.page, text, d!.font, d!.align]);
+        } else {
+          const round = drawn.slice(0, i).findLast((u) => u.how === "fill");
+          expect([round?.ink, round?.round]).toEqual([own!.mark, { x: (l + r) / 2, y: (t + b) / 2, r: (r - l) / 2 }]);
+        }
       }
       kinds[n.number !== undefined ? "number" : "area" in n.of ? "area" : "place" in n.of ? "place" : "page"]++;
     }

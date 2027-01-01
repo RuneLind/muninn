@@ -10,7 +10,7 @@
  * One instance of its own with the made-up harbour wiki. No model calls; nothing leaves the process.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { areaInks, freshInks } from "../src/dashboard/views/page-map/map-draw.ts";
+import { areaInks, freshInks, SOURCE_ALPHA } from "../src/dashboard/views/page-map/map-draw.ts";
 import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { card, cardName, countSteps, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
@@ -88,7 +88,7 @@ test.describe("what stands on the canvas", () => {
           seen.subject++;
         } else {
           // A dot lets a little of the land under it through, which can be another height than beside it.
-          const dots = q.fresh ? [[fresh]] : fill.map((f) => [f, mark.replace(")", " / .72)")]);
+          const dots = q.fresh ? [[fresh]] : fill.map((f) => [f, mark.replace(")", ` / ${SOURCE_ALPHA})`)]);
           expect(Math.max(...(await Promise.all(dots.map((d) => count(page, middle, ...d)))).flat()), q.path).toBeGreaterThan(0);
           seen.source++;
         }
@@ -272,7 +272,9 @@ test.describe("every control", () => {
     await standAt(page, HUB, 1.8);
     const place = await page.evaluate(() => {
       const m = window.__pageMap!, c = document.getElementById("mapCanvas")!.getBoundingClientRect();
-      return m.names().find((n) => "place" in n.of && document.elementFromPoint(c.left + (n.box[0] + n.box[2]) / 2, c.top + (n.box[1] + n.box[3]) / 2)?.id === "mapCanvas")!.key;
+      // With no page under its middle: a press there opens the page.
+      const v = m.view(), f = m.frame(), alone = ([l, t, r, b]: readonly number[]) => !m.map.pages.some((q) => Math.hypot((f.left + f.w - f.right) / 2 + (q.at[0] - v.x) * v.k - (l! + r!) / 2, (f.top + f.h - f.bottom) / 2 - (q.at[1] - v.y) * v.k - (t! + b!) / 2) < 20);
+      return m.names().find((n) => "place" in n.of && alone(n.box) && document.elementFromPoint(c.left + (n.box[0] + n.box[2]) / 2, c.top + (n.box[1] + n.box[3]) / 2)?.id === "mapCanvas")!.key;
     });
     const before = await zoomOf(page), p = (await nameAt(page, place))!;
     await page.mouse.click(p.x, p.y);
@@ -317,6 +319,70 @@ test.describe("every control", () => {
       await page.getByRole("button", { name: "Whole map" }).click();
       await still(page);
       expect(await page.evaluate(() => JSON.stringify(window.__pageMap!.names().map((n) => [n.key, n.box]))), `${rel} at ${zoom}`).toBe(first);
+    }
+  });
+
+  test("while the map is dragged its names go with it or go away, and when the hand is up those that are missing come and the others stand still", async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1100 });
+    await open(page);
+    await standAt(page, HUB, 1.2);
+    await still(page);
+    /** Each name and how far its middle is from its own spot on the land. */
+    const names = () => page.evaluate(() => {
+      const m = window.__pageMap!, v = m.view();
+      return Object.fromEntries(m.names().map((n) => {
+        const [x, y] = ("page" in n.of ? n.of.page : "area" in n.of ? n.of.area : n.of.place).at;
+        return [n.key, [Math.round((n.box[0] + n.box[2]) / 2 - (x - v.x) * v.k), Math.round((n.box[1] + n.box[3]) / 2 + (y - v.y) * v.k)]];
+      }));
+    });
+    const same = (a: number[], b: number[]) => Math.abs(a[0]! - b[0]!) <= 1 && Math.abs(a[1]! - b[1]!) <= 1;
+    const first = await names();
+    await page.mouse.move(420, 380);
+    await page.mouse.down();
+    await page.mouse.move(720, 560, { steps: 25 });
+    // The hand rests before it goes up, or the map would glide on.
+    await page.waitForTimeout(300);
+    const during = await names();
+    expect(Object.keys(during).length).toBeGreaterThan(1);
+    for (const [key, at] of Object.entries(during)) expect([key, first[key] && same(first[key], at)]).toEqual([key, true]);
+    await page.mouse.up();
+    await still(page);
+    const rest = await names();
+    expect(Object.keys(rest).length).toBeGreaterThan(Object.keys(during).length);
+    for (const [key, at] of Object.entries(during)) if (rest[key]) expect([key, same(rest[key], at)]).toEqual([key, true]);
+  });
+
+  test("with less motion one sees at once where the map has gone, and a press opens what one sees there", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      const real = CanvasRenderingContext2D.prototype.setTransform as (...a: unknown[]) => void;
+      // The land is the only thing drawn with its y upwards: this is where the map was drawn last.
+      CanvasRenderingContext2D.prototype.setTransform = function (this: CanvasRenderingContext2D, ...a: unknown[]) {
+        if (this.canvas.id === "mapCanvas" && Number(a[3]) < 0) (window as unknown as { drawnAt: unknown[] }).drawnAt = a;
+        return real.apply(this, a);
+      } as typeof CanvasRenderingContext2D.prototype.setTransform;
+    });
+    await open(page);
+    /** The zoom that is drawn, and how far what is drawn lies from where the map stands. */
+    const off = () => page.evaluate(() => {
+      const [k, , , , x, y] = (window as unknown as { drawnAt: number[] }).drawnAt as [number, number, number, number, number, number], m = window.__pageMap!, v = m.view(), f = m.frame(), c = document.getElementById("mapCanvas") as HTMLCanvasElement, d = c.width / c.clientWidth;
+      return Math.round(Math.abs(k / d - v.k) + Math.abs(x / d - ((f.left + f.w - f.right) / 2 - v.x * v.k)) + Math.abs(y / d - ((f.top + f.h - f.bottom) / 2 + v.y * v.k)));
+    });
+    const whole = (await view(page)).k;
+    await page.locator("#mapFind").fill("lantern");
+    await expect.poll(async () => (await view(page)).k).toBeGreaterThan(whole * 1.05);
+    await still(page);
+    expect(await off()).toBe(0);
+    const name = await page.evaluate(() => window.__pageMap!.names().find((n) => "area" in n.of && n.number === undefined)!.key);
+    const at = (await nameAt(page, name))!;
+    await page.mouse.click(at.x, at.y);
+    await expect(cardName(page)).toHaveText(map.areas.find((a) => `area:${a.id}` === name)!.name);
+    await still(page);
+    expect(await off()).toBe(0);
+    for (const go of [() => page.getByRole("button", { name: "Zoom in" }).click(), () => page.goBack(), () => page.goForward()]) {
+      await go();
+      await still(page);
+      expect(await off()).toBe(0);
     }
   });
 

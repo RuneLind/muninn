@@ -13,24 +13,24 @@ import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
 import { underHand, type By } from "./map-hand.ts";
-import { answerAreas } from "./map-find.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
-import { layoutOf, middleOf, numbersRoom, type Frame, type Layout } from "./map-layout.ts";
+import { layoutOf, middleOf, type Frame, type Layout } from "./map-layout.ts";
 import { madeText, pagesText, waitingText } from "./map-lists.ts";
 import { mapModel, type Box, type MapModel, type MapPage } from "./map-model.ts";
-import { isClose, namesOf, SANS, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
+import { SANS, type DrawnName } from "./map-names.ts";
 import { el, mapPanels, searchInside } from "./map-panels.ts";
+import { createPictures, type Shown } from "./map-picture.ts";
 import { readPages } from "./map-read.ts";
 import { usesKeys, watchUse } from "./map-used.ts";
-import { areaOf, cardShown, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
-import { nearest, project, UNIT, type View } from "./map-view.ts";
+import { areaOf, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
+import { nearest, project, type View } from "./map-view.ts";
 
 declare global {
   interface Window {
     /** The page asks for the map before this script has come. */
     __PAGE_MAP__?: { wiki: string; asked: Promise<Response> };
     /** For the page's tests: what is drawn, and a way to stand anywhere. */
-    __pageMap?: { names(): DrawnName[]; view(): View; frame(): Frame; room(): Frame; state(): MapState; moving(): boolean; look(view: View): void; whole(): View; ms: number[]; map: MapModel };
+    __pageMap?: { names(): readonly DrawnName[]; view(): View; frame(): Frame; room(): Frame; state(): MapState; moving(): boolean; look(view: View): void; whole(): View; ms: number[]; map: MapModel };
   }
 }
 
@@ -120,10 +120,10 @@ function run(map: MapModel, wiki: string): void {
       const s = keeper.state();
       panels.show(s, keeper.layout());
       late.open(pageOf(map, s));
-      // What came or went makes room for other names: none is held back for having been there a moment ago.
-      if (memory) memory = { ...memory, lost: new Map(), view: null };
       cover();
     },
+    draw: () => draw(),
+    sent: () => pictures.changed(),
     sideHigh: () => el("mapSide").offsetHeight,
     focused: panels.focused,
     keys: () => usesKeys(root),
@@ -140,19 +140,6 @@ function run(map: MapModel, wiki: string): void {
   });
 
   // ── One picture ──
-  let names: DrawnName[] = [], memory: NamesMemory | null = null, hover: MapPage | null = null, keys = false, close = false, frame = 0, stale = true;
-  const ms: number[] = [];
-  function draw(): void {
-    stale = true;
-    wake();
-  }
-  const wake = () => void (frame ||= requestAnimationFrame(step));
-  const step = said(() => {
-    frame = 0;
-    const flies = camera.moving(), more = keeper.tick(performance.now());
-    if (stale || flies || camera.moving()) paint();
-    if (more) wake();
-  });
   const widths = new Map<string, number>();
   const wide = (font: string, text: string) => {
     const key = `${font}\n${text}`;
@@ -163,36 +150,33 @@ function run(map: MapModel, wiki: string): void {
     }
     return w;
   };
+  const pictures = createPictures(map, keeper, wide), ms: number[] = [];
+  let names: Shown["names"] = [], hover: MapPage | null = null, keys = false, frame = 0, stale = true;
+  function draw(): void {
+    stale = true;
+    wake();
+  }
+  const wake = () => void (frame ||= requestAnimationFrame(step));
+  const step = said(() => {
+    frame = 0;
+    // What moves the map says itself that the picture is stale.
+    const more = keeper.tick(performance.now());
+    if (stale) paint();
+    if (more) wake();
+  });
   /** What lies over the map, so that no name runs in under it. */
   function cover(): void {
-    const { where, rest } = keeper.layout();
     covered = panels.covered();
-    // The line that says where one is changes its length with every step, so it has a fixed place.
-    if (close && !keeper.state().open) covered.push([where[0], where[1], Math.min(rest.w - 8, where[0] + 340), where[1] + 32]);
+    pictures.changed();
     draw();
   }
   function paint(): void {
     stale = false;
-    const from = performance.now(), s = keeper.state(), layout = keeper.layout(), view = camera.view(), found = foundIn(map, s), hits = found?.pages ?? null, open = cardShown(s, layout.folded), lists = listsShown(s, layout.folded);
-    const now = isClose(view.k / UNIT, close);
-    if (now !== close) {
-      close = now;
-      cover();
-      stale = false;
-    }
-    const room = lists ? null : numbersRoom(layout, { card: open, searching: found !== null });
-    const asked: NamesAsked = { map, view, frame: layout.rest, measure: wide, covered, chosen: pageOf(map, s), hits, named: found ? answerAreas(found) : [], numbers: room, flies: camera.flies(), memory };
-    // The whole map with nothing open always has the names it came with, and on the way there they go to their spots.
-    if (s.at === "whole" && !open && !found) {
-      if (camera.moving()) {
-        const there = namesOf({ ...asked, view: camera.whole(), memory: null }).memory.names;
-        asked.memory = memory && { ...memory, names: new Map([...memory.names, ...there]) };
-      } else asked.memory = null;
-    }
-    ({ names, memory } = namesOf(asked));
-    drawMap(cx, { map, paths, inks, view, frame: layout.rest, dense, names, chosen: asked.chosen, area: areaOf(map, s), hits: hits && new Set(hits), hover, cross: keys ? middleOf(keeper.room()) : null });
-    panels.numbers(names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area] : [])), room, lists, (size, text) => wide(`${size}px ${SANS}`, text));
-    panels.where(close && !open && !lists && !(layout.folded && found) ? (nearest(map.pages, project(view, layout.rest), ...middleOf(layout.rest), 0.06 * view.k)?.page ?? null) : null);
+    const from = performance.now(), s = keeper.state(), layout = keeper.layout(), now = pictures.next(covered), { view, hits } = now;
+    names = now.names;
+    drawMap(cx, { map, paths, inks, view, frame: layout.rest, dense, names, chosen: now.chosen, area: areaOf(map, s), hits: hits && new Set(hits), hover, cross: keys ? middleOf(keeper.room()) : null });
+    panels.numbers(names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area] : [])), now.numbers, now.lists, (size, text) => wide(`${size}px ${SANS}`, text));
+    panels.where(now.where ? (nearest(map.pages, project(view, layout.rest), ...middleOf(layout.rest), 0.06 * view.k)?.page ?? null) : null);
     ms.push(performance.now() - from);
     if (ms.length > 600) ms.shift();
   }
@@ -216,15 +200,16 @@ function run(map: MapModel, wiki: string): void {
     hover = over;
     draw();
   }
-  /** Moved by hand. */
+  /** Moved by hand: the time has to go on, also when the map stays. */
   const moves = <A extends unknown[]>(move: (...a: A) => void) => said((...a: A) => {
     move(...a);
-    draw();
+    wake();
   });
   const byHand = { press: moves(keeper.press), release: moves(keeper.release), drag: moves(keeper.drag), zoom: moves(keeper.zoom), nudge: moves(keeper.nudge), push: moves(keeper.push), zoomTo: moves(keeper.zoomTo) };
   listenToHands(canvas, root, {
     ...byHand, tap, point,
     press() {
+      if (keys) draw();
       keys = false;
       byHand.press();
     },
@@ -237,6 +222,7 @@ function run(map: MapModel, wiki: string): void {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const arrow = ARROWS[e.key], was = keys;
     keys = true;
+    if (!was) draw();
     if (arrow) byHand.nudge(...arrow);
     else if (e.key === "+" || e.key === "=") byHand.zoomTo(1.4);
     else if (e.key === "-") byHand.zoomTo(1 / 1.4);
@@ -336,12 +322,14 @@ function run(map: MapModel, wiki: string): void {
   keeper.start(location.hash, kept());
   paint();
   window.__pageMap = {
-    names: () => names, view: camera.view, frame: () => keeper.layout().rest, room: keeper.room, state: keeper.state, moving: camera.moving, whole: camera.whole, ms, map,
+    names: () => names, view: camera.view, frame: () => keeper.layout().rest, room: keeper.room, state: keeper.state, moving: () => !keeper.rests(), whole: camera.whole, ms, map,
     look: (v) => {
       keeper.press();
       camera.stand(v);
       keeper.release();
       keeper.tick(performance.now());
+      // At once, as an address does.
+      pictures.changed();
       paint();
       wake();
     },

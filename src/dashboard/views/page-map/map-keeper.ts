@@ -9,7 +9,7 @@ import { createCamera, type Camera } from "./map-camera.ts";
 import type { Key } from "./map-focus.ts";
 import { middleOf, roomOf, type Frame, type Layout } from "./map-layout.ts";
 import type { MapModel } from "./map-model.ts";
-import { cardShown, foundIn, next, pageOf, same, START, type Aim, type MapEvent, type MapState } from "./map-state.ts";
+import { cardShown, foundIn, next, pageOf, same, START, type Aim, type MapEvent, type MapState, type Place } from "./map-state.ts";
 
 export interface KeeperPorts {
   now(): number;
@@ -17,6 +17,10 @@ export interface KeeperPorts {
   calm(): boolean;
   /** Draw the lists and the card from the state. */
   show(): void;
+  /** The picture of the map is stale. */
+  draw(): void;
+  /** The map goes to what was opened or found: the names of that come first when it is there. */
+  sent(): void;
   /** The height of the panel with the search. */
   sideHigh(): number;
   /** What has the focus. */
@@ -33,6 +37,8 @@ export interface KeeperPorts {
 
 /** The map goes to the hits when the typing has rested this long, and the address is written when the map has. */
 export const TYPING_RESTS_MS = 350, ADDRESS_RESTS_MS = 250;
+/** After the last step by hand the map rests when this long has gone, so that the steps of a wheel are one movement. */
+export const HAND_RESTS_MS = 150;
 /** The browser did not take the address (Safari, more than 100 times in ten seconds): ask again after this long. */
 const AGAIN_MS = 1000;
 
@@ -50,6 +56,8 @@ export interface Keeper {
   /** What the open card and the search leave free. */
   room(): Frame;
   act(e: MapEvent): void;
+  /** The hand is up, nothing flies or glides, and the last picture had this view: then what is missing on the map is added. */
+  rests(): boolean;
   /** A finger or the button goes down, and up. */
   press(): void;
   release(): void;
@@ -73,11 +81,12 @@ export interface Keeper {
 }
 
 export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): Keeper {
-  const camera = createCamera(map.reach, first);
+  const camera = createCamera(map.reach, first, ports.draw);
   let layout = first, state = START;
   /** When the map goes to the hits, which any other thing one does takes away. */
   let later: number | null = null;
   let write: number | null = null;
+  let resting = true, hand = -Infinity;
   /** What the history has not got yet, the oldest first: most often nothing. */
   let unsent: Write[] = [];
 
@@ -103,12 +112,21 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
   const rests = () => (write = ports.now() + ADDRESS_RESTS_MS);
   const moved = () => {
     later = null;
+    hand = ports.now();
+    resting = false;
     stands(true);
     rests();
   };
+  const fly = (to: { at: Place; ms: number }) => {
+    camera.fly(ports.calm() ? { ...to, ms: 0 } : to, ports.now());
+    if (camera.moving()) resting = false;
+  };
   const go = (aim: Aim) => {
     const to = camera.goal(aim, room());
-    if (to) camera.fly(ports.calm() ? { ...to, ms: 0 } : to, ports.now());
+    if (to) {
+      fly(to);
+      ports.sent();
+    }
     stands();
   };
 
@@ -135,6 +153,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     touched: () => void rests(),
     state: () => state,
     layout: () => layout,
+    rests: () => resting,
     act(e) {
       later = null;
       const was = state, had = ports.focused(), o = next(map, layout.folded, was, e), before = o.step ? written(false) : null;
@@ -164,12 +183,13 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       if (camera.nudge(dx, dy)) moved();
     },
     zoomTo(factor, about = middleOf(room())) {
-      const to = camera.zoomTo(factor, about);
-      camera.fly(ports.calm() ? { ...to, ms: 0 } : to, ports.now());
+      fly(camera.zoomTo(factor, about));
       moved();
     },
     push(speed) {
-      if (!ports.calm()) camera.push(speed, ports.now());
+      if (ports.calm()) return;
+      camera.push(speed, ports.now());
+      if (camera.moving()) resting = false;
     },
     start(address, was) {
       read(address, was, () => {
@@ -203,13 +223,17 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
         if (o.aim) go(o.aim);
         rests();
       }
-      const { at } = state;
+      const { at } = state, view = camera.view();
       camera.tick(now);
       stands();
+      if (!resting && view === camera.view() && !camera.moving() && !camera.held() && now >= hand + HAND_RESTS_MS) {
+        resting = true;
+        ports.draw();
+      }
       // It glides on after the last writing.
       if (state.at !== at && write === null) rests();
       if (write !== null && now >= write && !camera.held()) flush();
-      return camera.moving() || later !== null || write !== null;
+      return camera.moving() || later !== null || write !== null || (!resting && !camera.held());
     },
   };
 }
