@@ -285,6 +285,12 @@ export async function renderLogsPage(): Promise<string> {
       searchTimeout = setTimeout(applyFilters, 200);
     });
 
+    // The log files are named by the local day, not the UTC one.
+    function localToday() {
+      const d = new Date(), two = (n) => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+    }
+
     // --- Live tail ---
     document.getElementById('liveTail').addEventListener('change', (e) => {
       if (e.target.checked) startTail();
@@ -294,7 +300,7 @@ export async function renderLogsPage(): Promise<string> {
     function startTail() {
       stopTail();
       const dateSelect = document.getElementById('dateSelect');
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localToday();
       if (dateSelect.value !== today) return;
       tailTimer = setInterval(pollTail, 5000);
     }
@@ -305,7 +311,7 @@ export async function renderLogsPage(): Promise<string> {
 
     async function pollTail() {
       const dateSelect = document.getElementById('dateSelect');
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localToday();
       if (dateSelect.value !== today) { stopTail(); return; }
       if (allEntries.length === 0) return;
       const lastTs = allEntries[allEntries.length - 1].ts;
@@ -330,7 +336,7 @@ export async function renderLogsPage(): Promise<string> {
           select.innerHTML = '<option value="">No logs found</option>';
           return;
         }
-        const today = new Date().toISOString().slice(0, 10);
+        const today = localToday();
         select.innerHTML = data.dates.map((d, i) =>
           '<option value="' + esc(d) + '"' + (i === 0 ? ' selected' : '') + '>' + esc(d) + (d === today ? ' (today)' : '') + '</option>'
         ).join('');
@@ -354,7 +360,7 @@ export async function renderLogsPage(): Promise<string> {
         applyFilters();
 
         // Enable/disable live tail based on date
-        const today = new Date().toISOString().slice(0, 10);
+        const today = localToday();
         const tailCheckbox = document.getElementById('liveTail');
         if (date === today) {
           tailCheckbox.disabled = false;

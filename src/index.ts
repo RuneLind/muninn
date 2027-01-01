@@ -653,7 +653,12 @@ for (const botConfig of botConfigs) {
   if (botConfig.slackBotToken && botConfig.slackAppToken) {
     activityLog.push("system", `Starting ${botConfig.name} Slack app...`);
 
-    startSlackApp(config, botConfig, (reason) => {
+    startSlackApp(config, botConfig, (reason, turnedOff) => {
+      if (turnedOff) {
+        log.warn("The Slack account is turned off at Slack (account_inactive); the app connects if it is turned on again", { botName: botConfig.name });
+        activityLog.push("system", `${botConfig.name} Slack account is turned off at Slack`);
+        return;
+      }
       log.error("Slack app is not connected, still trying: {error}", { botName: botConfig.name, error: reason });
       activityLog.push("error", `${botConfig.name} Slack app is not connected, still trying: ${reason}`);
     })

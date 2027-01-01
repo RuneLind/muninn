@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { resolve, dirname } from "node:path";
 import { mkdir } from "node:fs/promises";
 import type { Config } from "../config.ts";
-import type { BotConfig } from "../bots/config.ts";
+import { findSummarizerBot, type BotConfig } from "../bots/config.ts";
 import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
@@ -213,7 +213,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // resolves over the live `discoverAllBots()`. Two lookups for one answer is
     // the same class of drift this field exists to remove one layer up.
     const jiraBot = resolveJiraBotLive()?.name ?? null;
-    return c.json({ bots, connectors, ...(connectorsUnread ? { connectorsUnread } : {}), jiraBot });
+    // The bot a browser with none remembered opens on: the list itself has the disk's order.
+    const firstBot = findSummarizerBot(botConfigs).bot?.name ?? null;
+    return c.json({ bots, connectors, ...(connectorsUnread ? { connectorsUnread } : {}), jiraBot, firstBot });
   });
 
   /**
