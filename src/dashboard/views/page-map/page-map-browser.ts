@@ -191,7 +191,7 @@ function run(map: MapModel, wiki: string): void {
     else if (!what) byHand.beside();
     else if ("page" in what) act({ do: "page", path: what.page.path, from: "map", quiet: true });
     else if ("place" in what) act({ do: "place", id: what.place.id });
-    else act({ do: "area", id: what.area.id, from: "map", quiet: true });
+    else act({ do: "area", id: ("line" in what ? what.line.to : what.area).id, from: "map", quiet: true });
     return what ? "opened" : open && !keeper.state().open ? "closed" : null;
   }
   function point(at: MapSpot | null): void {
@@ -269,10 +269,11 @@ function run(map: MapModel, wiki: string): void {
   root.addEventListener("click", (e) => {
     const b = (e.target as Element).closest<HTMLElement>("button, a[data-read]");
     if (!b) return;
-    const { page, area, key = "", tab, zoom } = b.dataset, place = key.split(":")[0];
+    const { page, area, place, key = "", tab, zoom } = b.dataset, list = key.split(":")[0];
     if (b.dataset.read) return opensInReader(b.dataset.read);
-    if (page) act({ do: "page", path: page, from: key, near: place === "new" || place === "hits" });
+    if (page) act({ do: "page", path: page, from: key, near: list === "new" || list === "hits" });
     else if (area) act({ do: "area", id: area, from: key });
+    else if (place) act({ do: "place", id: place });
     else if (tab === "new" || tab === "areas") act({ do: "list", list: tab });
     else if (zoom) zoom === "0" ? act({ do: "whole" }) : byHand.zoomTo(Number(zoom));
     else if (key === "lists") act({ do: "lists" });

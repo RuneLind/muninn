@@ -5,12 +5,12 @@
  */
 import { answerAreas } from "./map-find.ts";
 import type { Keeper } from "./map-keeper.ts";
-import { numbersRoom, type NumbersRoom } from "./map-layout.ts";
-import type { Box, MapModel, MapPage } from "./map-model.ts";
+import { middleOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
+import type { Box, MapModel, MapPage, MapPlace } from "./map-model.ts";
 import { isClose, type DrawnName, type NamesAsked } from "./map-names.ts";
 import { nextNames, type Kept } from "./map-rest.ts";
-import { cardShown, foundIn, listsShown, pageOf } from "./map-state.ts";
-import { UNIT, type View } from "./map-view.ts";
+import { areaOf, cardShown, foundIn, listsShown, pageOf } from "./map-state.ts";
+import { project, UNIT, type View } from "./map-view.ts";
 
 export interface Shown {
   view: View;
@@ -30,6 +30,11 @@ export interface Pictures {
 
 export function createPictures(map: MapModel, keeper: Keeper, measure: NamesAsked["measure"]): Pictures {
   let kept: Kept | null = null, close = false;
+  /** The place nearest the middle of the free room. One that was pressed is there, and is there again after a reload. */
+  const inTheMiddle = (): MapPlace | null => {
+    const at = project(keeper.camera.view(), keeper.layout().rest), [x, y] = middleOf(keeper.room()), off = (p: MapPlace) => Math.hypot(at.x(p.at) - x, at.y(p.at) - y);
+    return map.places.reduce<MapPlace | null>((a, b) => (a && off(a) <= off(b) ? a : b), null);
+  };
   return {
     next(covered) {
       const { camera } = keeper, s = keeper.state(), layout = keeper.layout(), view = camera.view(), moves = !keeper.rests(), found = foundIn(map, s), hits = found?.pages ?? null;
@@ -37,9 +42,9 @@ export function createPictures(map: MapModel, keeper: Keeper, measure: NamesAske
       close = isClose(view.k / UNIT, moves && close);
       // The line that says where one is changes its length with every step, so it has a fixed place.
       const over: readonly Box[] = close && !s.open ? [...covered, [where[0], where[1], Math.min(rest.w - 8, where[0] + 340), where[1] + 32]] : covered;
-      const numbers = lists ? null : numbersRoom(layout, { card, searching: found !== null }), chosen = pageOf(map, s);
+      const numbers = lists ? null : numbersRoom(layout, { card, searching: found !== null }), chosen = pageOf(map, s), area = areaOf(map, s);
       kept = nextNames({
-        map, view, frame: rest, measure, covered: over, chosen, hits, named: found ? answerAreas(found) : [], numbers, moves,
+        map, view, frame: rest, measure, covered: over, chosen, hits, named: found ? answerAreas(found) : [], lines: area?.lines ?? [], place: area && inTheMiddle(), numbers, moves,
         open: JSON.stringify([keeper.sent(), covered, layout, s.open, found && s.find, lists]), whole: s.at === "whole" && !card && !found ? camera.whole() : null,
       }, kept);
       return { view, names: kept.names, chosen, hits, numbers, lists, where: close && !card && !lists && !(layout.folded && found) };

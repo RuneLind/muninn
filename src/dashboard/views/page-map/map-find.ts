@@ -1,5 +1,5 @@
 /** The search and the lists: which areas and pages, in which order. No DOM. */
-import { wordsOf, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
+import { wordsOf, type MapArea, type MapModel, type MapPage, type MapPlace } from "./map-model.ts";
 
 /** So many hits are shown before one asks for all. */
 export const HITS_FIRST = 30;
@@ -82,4 +82,4 @@ export function newByDay(map: MapModel): { day: string; pages: MapPage[] }[] {
   return [...Map.groupBy(fresh, (p) => p.day)].map(([day, pages]) => ({ day, pages }));
 }
 
-export const largestFirst = (areas: readonly MapArea[]): MapArea[] => [...areas].sort((a, b) => b.count - a.count || a.index - b.index);
+export const largestFirst = <T extends MapArea | MapPlace>(some: readonly T[]): T[] => [...some].sort((a, b) => b.count - a.count || a.index - b.index);

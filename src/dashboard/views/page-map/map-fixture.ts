@@ -17,3 +17,9 @@ function answerOf(wiki: string, { map, pages }: { map: PageMap; pages: readonly 
 }
 
 export const crowdedAnswer = (): Promise<PageMapAnswer> => answerOf("valley", crowdedMap(TODAY));
+
+/** The crowded map, whose pages link only inside their own area, with made-up links from each area to eight others, near and far. */
+export async function linedAnswer(): Promise<PageMapAnswer> {
+  const crowd = await crowdedAnswer();
+  return { ...crowd, areas: crowd.areas.map((a, i, all) => ({ ...a, joined: [1, 3, 4, 7, 11, 16, 20, 23].map((by, n) => ({ area: all[(i + by) % all.length]!.id, pairs: 900 - n * 110 })) })) };
+}

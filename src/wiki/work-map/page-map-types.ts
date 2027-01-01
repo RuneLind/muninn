@@ -58,6 +58,8 @@ export interface PageMapArea extends PageMapName {
   land: [low: MapRing[], middle: MapRing[], high: MapRing[]];
   /** Paths of its most linked subjects, people and products, the most linked first; at most five. */
   subjects: string[];
+  /** The other areas its pages link with, and how many pairs of pages do: the most first. A pair counts once, whichever of the two has the link. */
+  joined: { area: string; pairs: number }[];
 }
 
 export interface PageMapPlace extends PageMapName {

@@ -43,8 +43,9 @@ export function newListHtml(map: MapModel, read: ReadPages): string {
     .join("");
 }
 
+/** In the list of all areas the open one is marked. */
 const areaButton = (list: string, a: MapArea, open: MapArea | null, small = ""): string =>
-  `<button type="button" data-area="${escAttr(a.id)}" data-key="${escAttr(`${list}:${a.id}`)}"${list === "hits" ? "" : ` aria-pressed="${a === open}"`}>${mark(a)}<span>${escHtml(a.name)}${small}</span>`;
+  `<button type="button" data-area="${escAttr(a.id)}" data-key="${escAttr(`${list}:${a.id}`)}"${list === "areas" ? ` aria-pressed="${a === open}"` : ""}>${mark(a)}<span>${escHtml(a.name)}${small}</span>`;
 
 export const areaListHtml = (map: MapModel, open: MapArea | null): string =>
   largestFirst(map.areas).map((a) => `<li>${areaButton("areas", a, open)}<b>${number(a.count)}</b></button></li>`).join("");
@@ -107,8 +108,17 @@ export function areaCardHtml(map: MapModel, area: MapArea, read: ReadPages, fold
   const subjects = area.subjects.map((path) => map.byPath.get(path.normalize("NFC"))).filter((p) => p !== undefined);
   return frame(`${heading(area.name)}
     <p class="pm-small">${mark(area)}${pagesText(area.count)}, ${area.newCount ? `${number(area.newCount)} new in 14 days` : "none new in 14 days"}.${named}</p>
+    ${area.single ? "" : `<h3>In it</h3><ul class="pm-list">${largestFirst(map.places.filter((p) => p.inArea === area)).map((p) => `<li><button type="button" data-place="${escAttr(p.id)}" data-key="${escAttr(`card:place:${p.id}`)}"><span>${escHtml(p.name)}</span><b>${number(p.count)}</b></button></li>`).join("")}</ul>`}
+    ${linesHtml(area)}
     ${subjects.length ? `<h3>Most linked</h3><ul class="pm-list">${subjects.map((p) => `<li>${pageButton("card", p, read, `${pagesText(p.links)} ${p.links === 1 ? "links" : "link"} to it`)}</li>`).join("")}</ul>` : ""}
     <details class="pm-all"${fold ? " open" : ""}><summary data-key="card:fold">All its pages, the newest first</summary><ul class="pm-list">${fold ? areaPagesHtml(map, area, read) : ""}</ul></details>`);
+}
+/** The areas its lines lead to, and what the numbers are. */
+function linesHtml({ lines, joined }: MapArea): string {
+  if (!lines.length) return "";
+  const rest = joined.slice(lines.length), pairs = rest.reduce((n, j) => n + j.pairs, 0), areas = `${number(rest.length)} other ${rest.length === 1 ? "area" : "areas"}`;
+  return `<h3>Most links with</h3><ul class="pm-list">${lines.map(({ to, pairs }) => `<li>${areaButton("card", to, null)}<b>${number(pairs)}</b></button></li>`).join("")}</ul>
+    <p class="pm-small">How many pairs of pages link across.${rest.length ? ` ${number(pairs)} more ${pairs === 1 ? "goes" : "go"} to ${areas}.` : ""}</p>`;
 }
 export const areaPagesHtml = (map: MapModel, area: MapArea, read: ReadPages): string => [...area.pages].sort(byNewest).map((p) => `<li>${pageButton("card:all", p, read, dayText(p.day, map.answer.newSince))}</li>`).join("");
 

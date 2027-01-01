@@ -52,6 +52,7 @@ function paper(dense: number) {
     },
     moveTo: (x: number, y: number) => void spots.push(px(x, y)),
     lineTo: (x: number, y: number) => void spots.push(px(x, y)),
+    quadraticCurveTo: (...v: [number, number, number, number]) => void spots.push(px(v[0], v[1]), px(v[2], v[3])),
     roundRect: (x: number, y: number, w: number, h: number) => void spots.push(px(x, y), px(x + w, y + h)),
     fillRect: (x: number, y: number, w: number, h: number) => put("fillRect", { spots: [px(x, y), px(x + w, y + h)] }),
     fill: (path?: unknown) => put("fill", shape(path)),
@@ -184,9 +185,26 @@ test("with an area open the others' land is faint", () => {
   for (const a of map.areas) expect(drawn.find((d) => d.how === "fill" && isLand(d, a.land[0], at))!.alpha < 0.6).toBe(a !== area);
 });
 
+test("the open area's lines go from its name's spot to the others', bent and under every dot, the thicker the more links; without one there are none", () => {
+  const bent = (d: Drawn) => d.how === "stroke" && !d.round && d.spots.length === 3, area = map.areas[0]!, far = { x: 0.3, y: -0.2, k: 4 * UNIT };
+  expect([look().drawn.filter(bent), look({ area: { ...area, lines: [] } }).drawn.filter(bent)]).toEqual([[], []]);
+  expect(area.lines).toHaveLength(6);
+  for (const view of [whole, far]) {
+    const { drawn, at } = look({ area, view }), lines = drawn.filter(bent), to = (s: MapSpot) => [at.x(s), at.y(s)];
+    expect(lines.map(({ spots: [a, , b], ink }) => [a, b, ink])).toEqual(area.lines.map((l) => [to(area.at), to(l.to.at), inks.text]) as never);
+    // Pulled to the side by about a tenth of its length.
+    for (const [a, p, b] of lines.map((d) => d.spots as [MapSpot, MapSpot, MapSpot])) expect(Math.hypot(p[0] - (a[0] + b[0]) / 2, p[1] - (a[1] + b[1]) / 2) / Math.hypot(b[0] - a[0], b[1] - a[1])).toBeCloseTo(0.12, 5);
+    expect(drawn.findLastIndex(bent)).toBeLessThan(drawn.findIndex((d) => d.round));
+    expect(lines.every((d) => d.alpha > 0.3 && d.alpha < 0.7)).toBe(true);
+  }
+  const widths = [1, 30, 100, 5000].map((pairs) => look({ area: { ...area, lines: [{ ...area.lines[0]!, pairs }] } }).drawn.find(bent)!.width);
+  expect([widths, widths[0]! >= 1, widths[3]! < 10]).toEqual([[...widths].sort((a, b) => a - b), true, true]);
+  expect(new Set(widths).size).toBe(4);
+});
+
 test("each name is written over the dots, inside its box, in its own ink with the ground's around it, and a number on a round in its area's ink", () => {
-  const kinds = { area: 0, place: 0, page: 0, number: 0 };
-  const asked: NamesAsked = { map, view: whole, frame, measure: (font, text) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55, covered: [], chosen: null, hits: null, named: [], numbers: numbersRoom(layout, { card: false, searching: false }), moves: false, before: null };
+  const kinds = { area: 0, place: 0, page: 0, line: 0, number: 0 };
+  const asked: NamesAsked = { map, view: whole, frame, measure: (font, text) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55, covered: [], chosen: null, hits: null, named: [], lines: map.areas[0]!.lines, place: null, numbers: numbersRoom(layout, { card: false, searching: false }), moves: false, before: null };
   for (const zoom of [0.3, 0.7, 1.6, 5]) {
     const view = { x: 0, y: 0, k: zoom * UNIT }, names = namesOf({ ...asked, view }).names, { drawn } = look({ view, names });
     const dots = drawn.findLastIndex((d) => d.round && d.how === "stroke" && d.ink !== inks.page);
@@ -205,7 +223,7 @@ test("each name is written over the dots, inside its box, in its own ink with th
           expect([round?.ink, round?.round]).toEqual([own!.mark, { x: (l + r) / 2, y: (t + b) / 2, r: (r - l) / 2 }]);
         }
       }
-      kinds[n.number !== undefined ? "number" : "area" in n.of ? "area" : "place" in n.of ? "place" : "page"]++;
+      kinds[n.number !== undefined ? "number" : "area" in n.of ? "area" : "place" in n.of ? "place" : "line" in n.of ? "line" : "page"]++;
     }
   }
   expect(Object.entries(kinds).filter(([, n]) => !n)).toEqual([]);

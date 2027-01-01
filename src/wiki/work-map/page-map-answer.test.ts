@@ -144,6 +144,20 @@ test("an area's most linked subjects: concepts and entities that something links
   expect(trees.slice(0, 4).map((p) => pageOf(answer, p)!.kind)).toEqual(["concept", "entity", "concept", "analysis"]);
 });
 
+test("the areas an area's pages link with, and how many pairs of pages do: a pair counts once, whoever links and how often", async () => {
+  const map = gardenMap();
+  // A third area with two of the trees' pages, and in the file before the one with more links.
+  map.areas.splice(1, 0, { ...map.areas[0]!, id: "tools", name: "Tools" });
+  map.places.push({ ...map.places[0]!, id: "tools-1", area: "tools" });
+  for (const l of map.pages.filter((l) => l.area === "trees").slice(-2)) Object.assign(l, { area: "tools", place: "tools-1" });
+  const [t1, t2] = map.pages.filter((l) => l.area === "trees").map((l) => l.path), [b1, b2] = map.pages.filter((l) => l.area === "bread").map((l) => l.path), [w1] = map.pages.filter((l) => l.area === "tools").map((l) => l.path);
+  const links: [string, string][] = [[t1!, b1!], [b1!, t1!], [t2!, b1!], [t2!, b1!], [b2!, t2!], [w1!, t1!], [t1!, t2!], ["index.md", b1!], [b1!, "index.md"]];
+  const joined = async (more: Parameters<typeof garden>[0] = {}) => Object.fromEntries((await garden(more, links, map).answer()).areas.map((a) => [a.id, a.joined]));
+  expect(await joined()).toEqual({ trees: [{ area: "bread", pairs: 3 }, { area: "tools", pairs: 1 }], bread: [{ area: "trees", pairs: 3 }], tools: [{ area: "trees", pairs: 1 }] });
+  // A page that is gone takes its links with it.
+  expect(await joined({ [b1!]: null, [w1!]: null })).toEqual({ trees: [{ area: "bread", pairs: 1 }], bread: [{ area: "trees", pairs: 1 }], tools: [] });
+});
+
 test("a name keeps its spot from the file, and moves only when that is off its own area's land", async () => {
   const map = gardenMap();
   map.areas[0]!.at = [0.07, 0.05];

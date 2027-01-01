@@ -2,6 +2,7 @@
 import type { MapRing, MapSpot, PageMapAnswer, PageMapArea, PageMapPage, PageMapPlace } from "../../../wiki/work-map/page-map-types.ts";
 import { foldText as fold } from "../components/wiki-find.ts";
 import { groundOf, type Ground } from "./map-ground.ts";
+import { LINES_MOST, type MapLine } from "./map-lines.ts";
 
 /** Left, top, right and bottom: on the screen in pixels, on the map in its units. */
 export type Box = [number, number, number, number];
@@ -32,6 +33,8 @@ export interface MapArea extends PageMapArea, Named {
   reach: Box;
   /** It has one place only, and so a name for that would say nothing more. */
   single: boolean;
+  /** To the areas it has most links with, the most first: drawn when it is open. */
+  lines: MapLine[];
 }
 export interface MapPlace extends PageMapPlace, Named {
   index: number;
@@ -73,8 +76,9 @@ function grow(box: Box, [x, y]: MapSpot): void {
 }
 
 export function mapModel(answer: PageMapAnswer): MapModel {
-  const areas = answer.areas.map((a, index): MapArea => ({ ...a, index, number: index + 1, words: new Set([...wordsOf(a.name), ...wordsOf(a.short ?? "")]), reach: boxAround(a.land[0]), single: answer.places.filter((p) => p.area === a.id).length < 2, pages: [], namesake: null }));
+  const areas = answer.areas.map((a, index): MapArea => ({ ...a, index, number: index + 1, words: new Set([...wordsOf(a.name), ...wordsOf(a.short ?? "")]), reach: boxAround(a.land[0]), single: answer.places.filter((p) => p.area === a.id).length < 2, pages: [], namesake: null, lines: [] }));
   const areaOf = new Map(areas.map((a) => [a.id, a]));
+  for (const from of areas) from.lines = from.joined.slice(0, LINES_MOST).map(({ area, pairs }) => ({ from, to: areaOf.get(area)!, pairs }));
   const places = answer.places.map((p, index): MapPlace => ({ ...p, index, inArea: areaOf.get(p.area)!, pages: [], namesake: null }));
   const placeOf = new Map(places.map((p) => [p.id, p]));
   const pages = answer.pages.map((p): MapPage => {

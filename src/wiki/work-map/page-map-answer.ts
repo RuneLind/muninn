@@ -60,6 +60,21 @@ export function firstLines(content: string): string {
   return `${first.slice(0, FIRST_MAX + 1).replace(/\s+\S*$/, "").replace(/[\s,;:–—(-]+$/, "").slice(0, FIRST_MAX)}…`;
 }
 
+/** For each area the others its pages link with, and how many pairs of pages do. */
+function joinedAreas(pages: readonly PageMapPage[], backlinks: MapIndex["backlinks"]): Map<string, Map<string, number>> {
+  const areaOf = new Map(pages.map((p) => [normalizeRelPath(p.path), p.area])), joined = new Map<string, Map<string, number>>();
+  for (const [to, area] of areaOf) for (const from of new Set(backlinks.get(to))) {
+    const other = areaOf.get(from);
+    // Two that link to each other are one pair, counted where the path comes first.
+    if (!other || other === area || (from > to && backlinks.get(from)?.includes(to))) continue;
+    for (const [x, y] of [[area, other], [other, area]] as const) {
+      const own = joined.get(x) ?? new Map<string, number>();
+      joined.set(x, own.set(y, (own.get(y) ?? 0) + 1));
+    }
+  }
+  return joined;
+}
+
 export async function pageMapAnswer(wiki: string, map: PageMap, index: MapIndex, today: string): Promise<PageMapAnswer> {
   const lines = new Map(map.pages.map((l) => [coverageKey(l.path), l]));
   const drawn: { page: WikiPageMeta; line: PageMapLine }[] = [];
@@ -99,6 +114,7 @@ export async function pageMapAnswer(wiki: string, map: PageMap, index: MapIndex,
   const newOf = (some: readonly PageMapPage[]) => some.filter((p) => p.day >= newSince).length;
   const land = await drawLand(pages satisfies LandPage[]);
   const byArea = Map.groupBy(pages, (p) => p.area);
+  const joined = joinedAreas(pages, index.backlinks);
   const byPlace = Map.groupBy(pages, (p) => p.place);
 
   const areas = map.areas.flatMap((a): PageMapArea[] => {
@@ -113,6 +129,7 @@ export async function pageMapAnswer(wiki: string, map: PageMap, index: MapIndex,
         newCount: newOf(own),
         land: land.areas.get(a.id)!,
         subjects: subjects.slice(0, SUBJECTS_MAX).map((p) => p.path),
+        joined: map.areas.flatMap(({ id }) => { const pairs = joined.get(a.id)?.get(id); return pairs ? [{ area: id, pairs }] : []; }).sort((x, y) => y.pairs - x.pairs),
       },
     ];
   });

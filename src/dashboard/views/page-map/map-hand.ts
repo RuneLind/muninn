@@ -23,13 +23,15 @@ export const isSecondHalf = (first: Press | null, at: MapSpot, now: number): boo
 
 /** What a press here opens, or `nearer` where a finger cannot tell the pages apart; null when there is nothing. */
 export function underHand(pages: readonly MapPage[], names: readonly DrawnName[], at: Projection, [x, y]: MapSpot, by: By): DrawnName["of"] | "nearer" | null {
-  const name = names.find(({ box: b, number }) => {
-    const more = number !== undefined && by === "finger" ? 13 : 2;
-    return x >= b[0] - more && x <= b[2] + more && y >= b[1] - more && y <= b[3] + more;
-  })?.of;
+  const isOn = ({ box: b }: DrawnName, more: number) => x >= b[0] - more && x <= b[2] + more && y >= b[1] - more && y <= b[3] + more;
+  // The words of a line come before all: they lie over pages that one cannot see to aim at, and within a finger's reach of an area's number.
+  const words = names.find((n) => "line" in n.of && isOn(n, 2));
+  if (words) return words.of;
+  const name = names.find((n) => isOn(n, n.number !== undefined && by === "finger" ? 13 : 2))?.of;
   // Far out the names of areas come first, close by the pages.
   if (name && !("page" in name) && at.zoom < 1.6) return name;
   const hit = tapped(pages, at, x, y, by);
+  // A page's title gives way only to a page whose middle is right under the hand.
   if (name && "page" in name && !(hit && hit !== "nearer" && hit.off < (by === "mouse" ? 5 : 10))) return name;
   return hit === "nearer" ? hit : hit ? { page: hit.page } : (name ?? null);
 }
