@@ -166,6 +166,9 @@ const STYLES = `
     .pm-scroll { outline-offset: -3px; }
     .pm-card img { display: block; width: 100%; margin-bottom: 10px; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; border-radius: 8px; background: var(--bg-inset); }
     .pm-card p { margin-bottom: 10px; }
+    /* Two lines, so that the sentence in place of the first lines moves nothing. */
+    .pm-card [data-late] { display: flow-root; min-height: 2.9em; }
+    .pm-card [data-late] > :last-child { margin-bottom: 0; }
     .pm-card h2 { margin: 0 40px 6px 0; font-size: 17px; font-weight: 650; line-height: 1.3; color: var(--text-primary); overflow-wrap: break-word; outline-offset: 3px; }
     .pm-card h3 { margin: 14px 0 2px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
     .pm-card .pm-list { margin: 0 -8px; }
@@ -175,6 +178,7 @@ const STYLES = `
     .pm-isnew::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 5px 1px 2px; border-radius: 50%; background: var(--pm-new); }
     .pm-link { font: inherit; padding: 0; color: var(--accent-light); background: none; border: 0; text-align: left; cursor: pointer; }
     .pm-link:hover { text-decoration: underline; }
+    .pm-link[aria-disabled] { color: var(--text-muted); text-decoration: none; cursor: default; }
     .pm-go { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; font-weight: 600; color: var(--on-accent); background: var(--accent); border-radius: 8px; text-decoration: none; }
     .pm-go:hover { background: var(--accent-hover); }
     .pm .pm-go { outline-offset: 2px; }

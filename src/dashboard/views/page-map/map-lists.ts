@@ -3,7 +3,7 @@ import { articleUrl } from "../../../wiki/core/wiki-filter.ts";
 import type { PageMapCard } from "../../../wiki/work-map/page-map-types.ts";
 import { escAttr, escHtml } from "../components/escape.ts";
 import { byNewest, HITS_FIRST, largestFirst, mostIn, newByDay, type Found } from "./map-find.ts";
-import type { MapArea, MapModel, MapPage } from "./map-model.ts";
+import { pathKey, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
 import { neighbours } from "./map-view.ts";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -18,8 +18,10 @@ export function dayText(day: string, near: string): string {
 
 export const readerHref = (map: MapModel, page: MapPage): string => articleUrl(map.answer.wiki, "relPath", page.path, "");
 
-/** The paths of the pages one has opened in the reader from here. */
+/** The pages one has opened in the reader from here, by `pathKey`. */
 export type ReadPages = ReadonlySet<string>;
+/** At the end of a row's small line. */
+export const readMark = (after: boolean): string => `${after ? " · " : ""}<i class="pm-read">read</i>`;
 
 /** An area's number, always before its name and the same as on the map. The colour is in a class, so a change of theme draws no list again. */
 const mark = (area: MapArea): string => `<b class="pm-no pm-area-${area.index}" aria-hidden="true">${area.number}</b>`;
@@ -27,7 +29,7 @@ const inArea = (area: MapArea): string => `${mark(area)}${escHtml(area.name)}`;
 
 /** A page in a list named `list`, with a small line that is HTML. */
 function pageButton(list: string, p: MapPage, read: ReadPages, small = ""): string {
-  const line = [small, read.has(p.path) ? `<i class="pm-read">read</i>` : ""].filter(Boolean).join(" · ");
+  const line = small + (read.has(pathKey(p.path)) ? readMark(small !== "") : "");
   return `<button type="button" data-page="${escAttr(p.path)}" data-key="${escAttr(`${list}:${p.path}`)}"><span>${escHtml(p.title)}${line ? `<small>${line}</small>` : ""}</span></button>`;
 }
 
@@ -80,7 +82,7 @@ const KINDS = { source: "Source", concept: "Subject", entity: "Person or product
 const frame = (inner: string): string => `<button type="button" class="pm-close" data-close data-key="card:close" aria-label="Close the card">×</button><div class="pm-scroll" data-scroll="card" data-key="card:text" tabindex="-1">${inner}</div>`;
 const heading = (text: string): string => `<h2 id="mapCardName" tabindex="-1" data-key="card">${escHtml(text)}</h2>`;
 
-/** The whole card at once; what the server knows comes in the empty `data-late`, however late, and nothing above it moves. */
+/** The whole card at once; what the server knows comes in the empty `data-late`, however late, and nothing above it moves. Empty it has room for the two lines of `lateFailedHtml`. */
 export function pageCardHtml(map: MapModel, page: MapPage, read: ReadPages): string {
   const near = neighbours(map.pages, page);
   return frame(`${heading(page.title)}
@@ -93,6 +95,9 @@ export function pageCardHtml(map: MapModel, page: MapPage, read: ReadPages): str
 export function lateHtml({ first, picture: pic }: PageMapCard): string {
   return `${first ? `<p>${escHtml(first)}</p>` : ""}${pic ? `<img src="/api/frames/${encodeURIComponent(pic.src)}/${encodeURIComponent(pic.id)}/${Number(pic.second)}.jpg" alt="A slide from the video">` : ""}`;
 }
+
+export const lateFailedHtml = (again: boolean): string =>
+  `<p>The first lines could not be read. <button type="button" class="pm-link" data-again data-key="card:again"${again ? ' aria-disabled="true"' : ""}>${again ? "Trying again…" : "Try again"}</button></p>`;
 
 export function areaCardHtml(map: MapModel, area: MapArea, read: ReadPages, fold: boolean): string {
   const from = area.by === "page" && area.ref ? map.byPath.get(area.ref.normalize("NFC")) : undefined;

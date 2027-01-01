@@ -4,10 +4,11 @@
  * `map-state.ts`, where the map stands in `map-camera.ts`, and `map-keeper.ts`
  * is the only place where they change.
  */
-import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type MapSpot, type PageMapAnswer, type PageMapCard, type PageMapOpened } from "../../../wiki/work-map/page-map-types.ts";
+import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type MapSpot, type PageMapAnswer, type PageMapOpened } from "../../../wiki/work-map/page-map-types.ts";
 import { withWikiParam } from "../components/wiki-param.ts";
 import type { Kept } from "./map-address.ts";
 import { askWhileReading } from "./map-ask.ts";
+import { askForCards } from "./map-late.ts";
 import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
@@ -49,7 +50,7 @@ async function start(): Promise<void> {
   watchUse(window, el("map"), (history.state as Partial<Kept> | null)?.keys === true);
   let answer: PageMapAnswer;
   try {
-    answer = await askWhileReading<PageMapAnswer>(asked, () => fetch(withWikiParam(PAGE_MAP_PATH, wiki)), () => (el("mapSaid").textContent = "The wiki is being read. The map comes by itself in a moment."));
+    answer = await askWhileReading<PageMapAnswer>(asked, () => fetch(withWikiParam(PAGE_MAP_PATH, wiki)), { reading: () => (el("mapSaid").textContent = "The wiki is being read. The map comes by itself in a moment.") });
   } catch (err) {
     return sayWhyNot((err as Error).message);
   }
@@ -105,23 +106,10 @@ function run(map: MapModel, wiki: string): void {
   }
 
   // ── What the server knows of a page ──
-  const cards = new Map<MapPage, Promise<PageMapCard | null>>();
-  let asked: MapPage | null = null;
-  function askFor(page: MapPage | null): void {
-    if (page === asked) return;
-    asked = page;
-    if (!page) return;
-    const ask = () => fetch(withWikiParam(`${PAGE_MAP_CARD_PATH}?relPath=${encodeURIComponent(page.path)}`, wiki));
-    const more = cards.get(page) ?? askWhileReading<PageMapCard>(ask(), ask).catch(() => null);
-    cards.set(page, more);
-    void more.then((card) => {
-      if (!card) cards.delete(page);
-      else {
-        panels.late(page, card);
-        cover();
-      }
-    });
-  }
+  const late = askForCards((page, signal) => fetch(withWikiParam(`${PAGE_MAP_CARD_PATH}?relPath=${encodeURIComponent(page.path)}`, wiki), { signal }), said((what) => {
+    panels.late(what);
+    cover();
+  }));
 
   // ── The state ──
   const keeper: Keeper = createKeeper(map, measure(), {
@@ -130,7 +118,7 @@ function run(map: MapModel, wiki: string): void {
     show() {
       const s = keeper.state();
       panels.show(s, keeper.layout());
-      askFor(pageOf(map, s));
+      late.open(pageOf(map, s));
       // What came or went makes room for other names: none is held back for having been there a moment ago.
       if (memory) memory = { ...memory, lost: new Map() };
       cover();
@@ -302,6 +290,7 @@ function run(map: MapModel, wiki: string): void {
     else if (key === "lists") act({ do: "lists" });
     else if (b.hasAttribute("data-close")) act({ do: "close" });
     else if (b.hasAttribute("data-all")) act({ do: "all" });
+    else if (b.hasAttribute("data-again")) late.again();
     else if (b.id === "mapInside") searchInside(keeper.state().find.trim());
   });
   root.addEventListener("auxclick", (e) => {
@@ -325,10 +314,9 @@ function run(map: MapModel, wiki: string): void {
     if (open === keeper.state().fold) return;
     act({ do: "fold", open });
   }, true);
-  // A slide that is gone leaves no hole.
-  root.addEventListener("error", (e) => {
+  for (const how of ["load", "error"]) root.addEventListener(how, (e) => {
     if ((e.target as Element).tagName !== "IMG") return;
-    (e.target as Element).remove();
+    panels.picture(e.target as Element, how === "load");
     cover();
   }, true);
   root.addEventListener("scroll", () => {

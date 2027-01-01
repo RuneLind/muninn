@@ -19,7 +19,8 @@ export function readPages(wiki: string, store: () => Store): { paths(): Readonly
   return {
     paths: () => new Set([...load(), ...own].map(pathKey)),
     add(path) {
-      own = [...load().filter((p) => p !== path), path].slice(-MOST);
+      const key = pathKey(path);
+      own = [...load().filter((p) => pathKey(p) !== key), key].slice(-MOST);
       try {
         store().setItem(keyOf(wiki), JSON.stringify(own));
       } catch {

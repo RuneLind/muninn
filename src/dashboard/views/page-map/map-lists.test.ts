@@ -122,6 +122,18 @@ describe("the lists", () => {
   });
 });
 
+test("a page whose path has «å» as two signs is read in every list, and is kept once", () => {
+  let text = "[]";
+  const path = "sources/a\u030al.md", odd = withPages({ path, title: "Eel", day: answer.newSince }, { path: "b", title: "Cod" }), read = readPages("odd", () => ({ getItem: () => text, setItem: (_, t) => void (text = t) }));
+  const lists = () => [newListHtml(odd, read.paths()), hitsHtml(findOnMap(odd, "eel"), false, read.paths()), areaPagesHtml(odd, odd.areas[0]!, read.paths()), pageCardHtml(odd, odd.byPath.get("b")!, read.paths())].map((h) => h.split(">read<").length - 1);
+  expect(lists()).toEqual([0, 0, 0, 0]);
+  read.add(path);
+  expect(lists()).toEqual([1, 1, 1, 1]);
+  // As it was remembered before.
+  text = JSON.stringify([path]);
+  read.add(path.normalize("NFC"));
+  expect(JSON.parse(text)).toHaveLength(1);
+});
 test("what is read is remembered for the wiki, at most 300 pages, and a browser that refuses is no error", () => {
   const kept = new Map<string, string>(), store = () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
   const read = readPages("harbour", store);

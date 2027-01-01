@@ -1,19 +1,22 @@
 /** The panels over the map: they are drawn from the state, and nothing here decides anything. */
-import type { PageMapCard } from "../../../wiki/work-map/page-map-types.ts";
 import { FIND_INPUT_ID, NAV_FIND_ID } from "../components/wiki-find-view.ts";
 import type { Scrolls } from "./map-address.ts";
 import { focusAfter, type FocusAsked, type Key } from "./map-focus.ts";
 import { numbersRoom, type Layout, type NumbersRoom } from "./map-layout.ts";
+import type { Late } from "./map-late.ts";
 import * as html from "./map-lists.ts";
-import type { Box, MapArea, MapModel, MapPage } from "./map-model.ts";
+import { pathKey, type Box, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
+import { scrollMemory, type Scroller } from "./map-scroll.ts";
 import { areaOf, cardShown, foundIn, listsShown, pageOf, type MapState } from "./map-state.ts";
 
 export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 export interface Panels {
   show(s: MapState, l: Layout): void;
-  /** What the server knows of the open page has come. */
-  late(page: MapPage, card: PageMapCard): void;
+  /** What the server knows of the open page has come, or has not. */
+  late(what: Late): void;
+  /** A picture has come, or is not there. */
+  picture(img: Element, came: boolean): void;
   numbers(areas: readonly MapArea[], room: NumbersRoom | null, hidden: boolean): void;
   where(at: MapPage | null): void;
   /** What lies over the map, in the drawing's pixels. */
@@ -60,29 +63,45 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
     canvas.tabIndex = open && l.side.openW * 2 > l.rest.w ? -1 : 0;
   }
 
-  let filled = "";
+  /** What was read since the card was drawn. */
+  function markRead(): void {
+    const paths = read();
+    for (const row of card.querySelectorAll<HTMLElement>("li [data-page]")) {
+      if (row.querySelector(".pm-read") || !paths.has(pathKey(row.dataset.page!))) continue;
+      const small = row.querySelector("small") ?? row.querySelector("span")!.appendChild(document.createElement("small"));
+      small.insertAdjacentHTML("beforeend", html.readMark(small.hasChildNodes()));
+    }
+  }
+
+  /** The card that is drawn, and what stands in the place for what the server knows. */
+  let filled = "", slot: Late | null = null;
   function fillCard(s: MapState): void {
     const page = pageOf(map, s), area = areaOf(map, s), now = JSON.stringify(s.open);
     if (now === filled) {
       const all = card.querySelector("details");
       if (all && all.open !== s.fold) all.open = s.fold;
       if (area && all && s.fold && !all.querySelector("li")) all.querySelector("ul")!.innerHTML = html.areaPagesHtml(map, area, read());
+      markRead();
       return;
     }
-    filled = now;
+    [filled, slot] = [now, null];
     card.innerHTML = page ? html.pageCardHtml(map, page, read()) : area ? html.areaCardHtml(map, area, read(), s.fold) : "";
   }
 
+  /** Its text has come, and its picture or the word that there is none. */
+  const cardIsWhole = () => (slot !== null && typeof slot !== "string" ? [...card.querySelectorAll("img")].every((i) => i.complete) : !card.querySelector("[data-late]"));
   const scrollers = () => [...root.querySelectorAll<HTMLElement>("[data-scroll]")].filter(isSeen);
-  // A list that is hidden forgets how far it was scrolled.
-  const kept: Scrolls = {};
-  const scrollTo = (to: Scrolls) => {
-    for (const e of scrollers()) e.scrollTop = to[e.dataset.scroll!] ?? 0;
-  };
+  const scrolls = scrollMemory(() => scrollers().map((e): Scroller => ({
+    name: e.dataset.scroll!,
+    whole: e.dataset.scroll !== "card" || cardIsWhole(),
+    get scrollTop() { return e.scrollTop; },
+    set scrollTop(to) { e.scrollTop = to; },
+  })));
 
   let shown = new Set<string>(), searched = "";
   return {
     show(s, l) {
+      scrolls.read();
       lay(l);
       const found = foundIn(map, s), open = listsShown(s, l.folded), cards = cardShown(s, l.folded), area = areaOf(map, s);
       place(side, { left: l.side.left, top: l.side.top, width: open ? l.side.openW : l.side.w, "max-height": open ? l.rest.h - 16 : l.side.high });
@@ -95,7 +114,10 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       const none = found !== null && !found.pages.length && !found.areas.length;
       inside.hidden = !none || !window.__find || !document.getElementById(NAV_FIND_ID);
       if (found) put(hits, html.hitsHtml(found, s.all, read()));
-      if (searched !== s.find) hits.scrollTop = kept.hits = 0;
+      if (searched !== s.find) {
+        hits.scrollTop = 0;
+        scrolls.forget("hits");
+      }
       searched = s.find;
       hits.hidden = !found || none || (l.folded && cards);
       el("mapMore").hidden = found !== null || (l.folded && !open);
@@ -106,17 +128,33 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       el("mapAreas").hidden = s.list !== "areas";
       const was = filled;
       if (s.open) fillCard(s);
+      else filled = "";
       card.hidden = !cards;
       uncover(l, open, cards);
-      if (was !== filled) delete kept.card;
+      if (was !== filled) {
+        scrolls.forget("card");
+        shown.delete("card");
+      }
       // What has come into sight stands where it was left.
-      const now = scrollers(), before = shown;
-      shown = new Set(now.map((e) => e.dataset.scroll!));
-      for (const e of now) if (!before.has(e.dataset.scroll!) || (e.dataset.scroll === "card" && was !== filled)) e.scrollTop = kept[e.dataset.scroll!] ?? 0;
+      const now = scrollers().map((e) => e.dataset.scroll!);
+      scrolls.give(now.filter((name) => !shown.has(name)));
+      scrolls.settle();
+      shown = new Set(now);
     },
-    late(page, more) {
-      const slot = card.querySelector<HTMLElement>("[data-late]");
-      if (slot && !slot.childElementCount && filled === JSON.stringify({ page: page.path })) slot.innerHTML = html.lateHtml(more);
+    late(what) {
+      const had = this.focused();
+      what === "again" ? scrolls.stay("card") : scrolls.read();
+      slot = what;
+      put(card.querySelector<HTMLElement>("[data-late]")!, typeof what === "string" ? html.lateFailedHtml(what === "again") : html.lateHtml(what));
+      // The button one pressed may be gone. What scrolls around it takes the focus and nothing moves.
+      if (had === "card:again") this.focus({ had, go: null, back: "card:text" });
+      scrolls.settle();
+    },
+    picture(img, came) {
+      scrolls.read();
+      // A slide that is gone leaves no hole.
+      if (!came) img.remove();
+      scrolls.settle();
     },
     numbers(areas, room, hidden) {
       const had = this.focused();
@@ -150,15 +188,8 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       const a = to.getBoundingClientRect(), b = list.getBoundingClientRect();
       if (a.top < b.top || a.bottom > b.bottom) list.scrollTop += a.top - b.top - Math.max(0, (b.height - a.height) / 2);
     },
-    scrolls() {
-      for (const e of scrollers()) kept[e.dataset.scroll!] = Math.round(e.scrollTop);
-      return { ...kept };
-    },
-    scrollTo(to) {
-      for (const name of Object.keys(kept)) delete kept[name];
-      Object.assign(kept, to);
-      scrollTo(kept);
-    },
+    scrolls: scrolls.read,
+    scrollTo: scrolls.set,
   };
 }
 

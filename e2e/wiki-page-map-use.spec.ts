@@ -516,8 +516,7 @@ test.describe("the card", () => {
       await r.continue().catch(() => {});
     });
     await open(page, link(LONE));
-    await page.waitForTimeout(300);
-    await expect(card(page).locator("[data-late]")).toBeEmpty();
+    await expect(card(page).locator("[data-late]")).toHaveText("The first lines could not be read. Try again");
     await card(page).locator(".pm-list [data-page]").first().click();
     await page.goBack();
     await expect(cardName(page)).toHaveText("The lone buoy");
@@ -527,6 +526,131 @@ test.describe("the card", () => {
     expect(await card(page).locator("[data-late]").innerText()).toBe("");
     await expect(card(page).locator("[data-late]")).toContainText(other);
     expect(asked).toBe(2);
+  });
+
+  test("stands as far down as it was when it is whole again: Back, Back from the reader and a reload; a hand on it wins, and opened anew it starts at its top", async ({ page }) => {
+    let held: Promise<void> | null = null, go = () => {}, pictured = true;
+    const LONG = "It lies far out and rings when the sea is high. ".repeat(6).trim();
+    const hold = () => void (held = new Promise((r) => (go = r)));
+    await page.route("**/api/wiki/page-map/card?*", async (r) => {
+      await held;
+      const res = await r.fetch().catch(() => null);
+      if (res) await r.fulfill({ response: res, json: { ...(await res.json()), first: LONG, ...(pictured ? { picture: { src: "youtube", id: "made-up", second: 3 } } : {}) } }).catch(() => {});
+    });
+    await page.route("**/api/frames/**", async (r) => {
+      await held;
+      await new Promise((done) => setTimeout(done, 200));
+      await r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' }).catch(() => {});
+    });
+    const scroll = card(page).locator(".pm-scroll"), top = () => scroll.evaluate((e) => e.scrollTop), down = (to: number) => scroll.evaluate((e, to) => (e.scrollTop = to), to);
+    const whole = async () => {
+      await expect(card(page).locator("[data-late]")).toContainText(LONG);
+      if (pictured) await expect.poll(() => card(page).locator("img").evaluateAll((all) => all.length === 1 && (all[0] as HTMLImageElement).naturalWidth > 0)).toBe(true);
+    };
+    for (const [width, height] of [[390, 844], [844, 390], [1440, 620]] as const) {
+      pictured = width !== 844;
+      await page.setViewportSize({ width, height });
+      await page.goto("about:blank");
+      await open(page, link(LONE));
+      await whole();
+      await down(9999);
+      const was = await top(), same = async (when: string) => {
+        await whole();
+        await expect.poll(async () => [width, when, Math.abs((await top()) - was) < 2]).toEqual([width, when, true]);
+      };
+      expect(was).toBeGreaterThan(40);
+      await card(page).locator(".pm-list [data-page]").last().click();
+      await expect(cardName(page)).not.toHaveText("The lone buoy");
+      expect(await top()).toBe(0);
+      await page.goBack();
+      await same("Back");
+      // A press by hand would bring the link into sight first.
+      await card(page).locator(".pm-go").evaluate((a: HTMLElement) => a.click());
+      await expect(page.locator(".wiki-article-head h1")).toBeVisible();
+      hold();
+      await page.goBack();
+      await drawn(page);
+      // The address is written in between, and the card is still short.
+      await still(page);
+      expect(await top()).toBeLessThan(was - 2);
+      go();
+      await same("Back from the reader");
+      await still(page);
+      hold();
+      await page.reload();
+      await drawn(page);
+      go();
+      await same("a reload");
+      await page.locator("[data-close]").click();
+      await page.evaluate((rel) => { const w = window.__pageMap!, [x, y] = w.map.byPath.get(rel)!.at; w.look({ x, y, k: 4 * 390 }); }, LONE);
+      const at = await dot(page, LONE);
+      await page.mouse.click(at.x, at.y);
+      await expect(cardName(page)).toHaveText("The lone buoy");
+      expect(await top()).toBe(0);
+      if (width !== 844) continue;
+      await down(9999);
+      await still(page);
+      hold();
+      await page.reload();
+      await drawn(page);
+      await still(page);
+      await down(5);
+      go();
+      await whole();
+      await still(page);
+      expect(await top()).toBe(5);
+    }
+  });
+
+  test("whose answer fails or never comes says so, with a way on, and nothing one can press moves; closed it asks no more", async ({ page }) => {
+    let asked = 0, how: "never" | "broken" | "reading" | "right" = "never";
+    await page.route("**/api/wiki/page-map/card?*", (r) => {
+      asked++;
+      if (how === "broken") return r.fulfill({ json: null });
+      if (how === "reading") return r.fulfill({ status: 503, json: { error: "The wiki is still being read.", loading: true } });
+      if (how === "right") return r.continue();
+    });
+    await page.clock.install();
+    await open(page, link(LONE));
+    await still(page);
+    const slot = card(page).locator("[data-late]"), again = slot.getByRole("button"), FAILED = "The first lines could not be read. Try again";
+    const places = () => card(page).evaluate((c) => [...c.querySelectorAll("button:not([data-again]), a")].map((b) => b.getBoundingClientRect().top));
+    const was = await places();
+    await expect(slot).toBeEmpty();
+    await page.clock.runFor(16_000);
+    await expect(slot).toHaveText(FAILED);
+    expect(await places()).toEqual(was);
+    how = "broken";
+    const before = asked;
+    await again.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => asked).toBe(before + 1);
+    await expect(slot).toHaveText(FAILED);
+    expect(await focused(page)).toBe("card:again");
+    how = "never";
+    await again.click();
+    await expect(slot).toHaveText("The first lines could not be read. Trying again…");
+    await again.click({ force: true });
+    expect(await places()).toEqual(was);
+    expect(asked).toBe(before + 2);
+    await page.clock.runFor(16_000);
+    await expect(slot).toHaveText(FAILED);
+    how = "right";
+    await again.click();
+    await expect(slot).toHaveText("The lone buoy is a page about the harbour.");
+    expect(await focused(page)).toMatch(/^card/);
+
+    how = "reading";
+    await card(page).locator(".pm-list [data-page]").first().click();
+    const first = asked;
+    await page.clock.runFor(5_000);
+    await expect.poll(() => asked).toBeGreaterThan(first);
+    await page.locator("[data-close]").click();
+    await still(page);
+    const closed = asked;
+    await page.clock.runFor(10_000);
+    await page.evaluate(() => fetch("/api/live"));
+    expect(asked).toBe(closed);
   });
 
   test("no name is under it, also with the fold of every page open, and × stays in sight when it is scrolled", async ({ page }) => {
@@ -857,6 +981,26 @@ test("Read in the list marks the page, and Back has the list where it was, on a 
   }
 });
 
+test("what one has read says so in an open card too, at once and when the browser kept the page", async ({ page, context }) => {
+  await open(page, "#area=a0");
+  await card(page).locator("summary").click();
+  const [one, two] = await page.evaluate(() => window.__pageMap!.map.pages.filter((p) => p.area === "a0").sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2).map((p) => p.path)) as [string, string];
+  const row = (rel: string) => card(page).locator(`.pm-all [data-page="${rel}"] .pm-read`);
+  await expect(card(page).locator(".pm-all li").first()).toBeVisible();
+  await expect(card(page).locator(".pm-read")).toHaveCount(0);
+  const reader = context.waitForEvent("page");
+  await page.locator(`#mapNew a[data-read="${one}"]`).click({ modifiers: ["ControlOrMeta"] });
+  await (await reader).close();
+  await expect(page.locator(`#mapNew [data-page="${one}"] .pm-read`)).toHaveText("read");
+  await expect(row(one)).toHaveText("read");
+  await page.evaluate((two) => {
+    localStorage.setItem("muninn.map.read.v1:harbour", JSON.stringify([two]));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  }, two);
+  await expect(row(two)).toHaveText("read");
+  await expect(card(page).locator(".pm-all .pm-read")).toHaveCount(2);
+});
+
 test("a phone that is turned with the lists open has them closed, and an open page stays in sight", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await letters(page, WIDER);
@@ -932,6 +1076,21 @@ test("a lost line, a broken answer and a drawing that throws are said in the pag
   await page.mouse.wheel(0, -100);
   await expect(said).toHaveText("The map could not be drawn. Try again");
   await expect(again).toBeVisible();
+});
+
+test("a question for the map that is never answered has an end", async ({ page }) => {
+  await page.route("**/api/wiki/page-map?*", () => {});
+  await page.clock.install();
+  await page.goto(MAP);
+  const said = page.locator("#mapSaid");
+  // The server itself may wait twenty seconds.
+  await page.clock.runFor(21_000);
+  await expect(said).toHaveText("Drawing the map…");
+  await page.clock.runFor(20_000);
+  await expect(said).toHaveText("The map did not come. Try again");
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await drawn(page);
 });
 
 for (const [name, broken, what] of [
