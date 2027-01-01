@@ -1523,26 +1523,52 @@ function unquote(v: string): string {
   return t;
 }
 
-/** Split an inline-array body on top-level commas, honoring quoted strings. */
-export function splitInlineArray(body: string): string[] {
-  const items: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
+/**
+ * The items of an inline-array body, cut at its commas: each as written and as
+ * read, without its quotes. A quote opens first in an item or in something
+ * nested in it (`['x, y']`, `{a: 'x'}`, `{"a":"x"}`), or anywhere in an item
+ * that began with one; elsewhere it is a letter, as in `Baker's Dozen`. YAML's
+ * escapes inside quotes (`''`, `\"`) are not read.
+ */
+export function inlineArrayItems(body: string): { raw: string; value: string }[] {
+  const items: { raw: string; value: string }[] = [];
+  let raw = "", value = "", quote = "", quoted = false;
+  let prev = ""; // the last character that is not a space; "closed" for a closing quote
+  let opens: "first" | "nested" | "" = "first"; // what a quote here would be first in
+  const end = () => {
+    if (raw.trim()) items.push({ raw: raw.trim(), value: value.trim() });
+    raw = value = prev = "";
+    quoted = false;
+    opens = "first";
+  };
   for (const ch of body) {
-    if (quote) {
-      if (ch === quote) quote = null;
-      else current += ch;
-    } else if (ch === '"' || ch === "'") {
+    if (ch === "," && !quote) {
+      end();
+      continue;
+    }
+    raw += ch;
+    if (ch === quote) {
+      quote = "";
+      prev = "closed";
+    } else if (!quote && (ch === '"' || ch === "'") && (opens || quoted)) {
       quote = ch;
-    } else if (ch === ",") {
-      if (current.trim()) items.push(current.trim());
-      current = "";
+      quoted ||= opens === "first";
     } else {
-      current += ch;
+      value += ch;
+      if (quote) continue;
+      if (ch.trim()) {
+        opens = ch === "[" || ch === "{" || (ch === ":" && prev === "closed") ? "nested" : "";
+        prev = ch;
+      } else if (prev === ":") opens = "nested";
     }
   }
-  if (current.trim()) items.push(current.trim());
+  end();
   return items;
+}
+
+/** What {@link inlineArrayItems} reads, empty items left out. */
+export function splitInlineArray(body: string): string[] {
+  return inlineArrayItems(body).map((i) => i.value).filter(Boolean);
 }
 
 /** Re-exported from the IO-free `wikilinks.ts`, which `frontmatter-lists.ts`

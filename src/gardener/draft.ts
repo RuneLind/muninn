@@ -12,7 +12,7 @@ import path from "node:path";
 import type { Cluster, HarvestedDoc } from "./types.ts";
 import type { WikiProposalKind } from "../db/wiki-proposals.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
-import { parseFrontmatter, extractWikilinks, splitInlineArray } from "../wiki/store.ts";
+import { parseFrontmatter, extractWikilinks, inlineArrayItems, splitInlineArray } from "../wiki/store.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
 import { expectedDir, normalizeLabel } from "./target-resolve.ts";
 import { getLog } from "../logging.ts";
@@ -217,7 +217,7 @@ export function stripOwnedAliases(
     .map((line) => {
       const m = line.match(/^(aliases:\s*)\[(.*)\]\s*$/);
       if (!m) return line;
-      const raw = rawInlineItems(m[2]!);
+      const raw = inlineArrayItems(m[2]!).map((i) => i.raw);
       const kept = raw.filter((item) => {
         const isOwned = owned.has(normalizeLabel(unquoteItem(item)));
         if (isOwned) stripped.push(unquoteItem(item));
@@ -229,29 +229,6 @@ export function stripOwnedAliases(
 
   if (stripped.length === 0) return { draft, stripped: [] };
   return { draft: head + draft.slice(fenceEnd), stripped };
-}
-
-/**
- * Split an inline-array body on top-level commas, keeping each item's RAW text
- * (quotes included) — the lossless sibling of the wiki store's
- * `splitInlineArray`, which unquotes and therefore can't round-trip.
- */
-function rawInlineItems(body: string): string[] {
-  const items: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  for (const ch of body) {
-    if (ch === "," && !quote) {
-      if (current.trim()) items.push(current.trim());
-      current = "";
-      continue;
-    }
-    if (!quote && (ch === '"' || ch === "'")) quote = ch;
-    else if (quote === ch) quote = null;
-    current += ch;
-  }
-  if (current.trim()) items.push(current.trim());
-  return items;
 }
 
 /** End of the quoted run opening at `body[i]` (`'` or `"`), read with YAML's
@@ -472,8 +449,9 @@ export function pinFrontmatterUrl(draft: string, url: string): string {
  * multi-link lists all count.
  *
  * A rebuilt list holds each value once, and each goes in only when the list
- * with it still reads as exactly its values under both parsers; a value no
- * quoting holds (a `'` with a `"` or `\`) is left out and listed in `unwritable`.
+ * with it still reads as exactly its values under both parsers; a value that
+ * can stand neither bare nor quoted is left out and listed in `unwritable`, and
+ * so is a link whose name holds a `'` and also a `"` or `\`.
  *
  * `replaced` lists dropped unresolved wikilink targets; `droppedLiterals` lists
  * dropped non-http(s) plain literals — all three are review/log reports.
@@ -554,9 +532,8 @@ export function replaceUnresolvedSourceLinks(
         for (const u of urls) if (!values.includes(u)) values.push(u);
       }
       // Each value goes in only when the list so far, with it, still reads as
-      // exactly those values under both parsers. A value no quoting holds (a `'`
-      // with a `"` or `\`) is left out and reported: written bare, its quote
-      // opens a run in parseFrontmatter's splitter that merges the items after it.
+      // exactly those values under both parsers. A value that can stand neither
+      // bare nor quoted (a comma, a `'` and a `"`) is left out and reported.
       const kept: string[] = [];
       const keptValues: string[] = [];
       for (const v of new Set(values)) {
@@ -692,8 +669,8 @@ function cutsAgree(body: string): boolean {
  *
  * `parseFrontmatter`'s reading is the one kept: the quoted text is the raw text.
  * Left alone and logged (`cannotQuote`): a value no quoting makes both parsers
- * agree on, and an unquoted item holding a quote character (the two parsers'
- * list splitters cut `[Rune's Law, X]` into different items). With
+ * agree on, and a list item with quotes inside it that `parseFrontmatter` drops
+ * (`"Foo" bar`; not `Rune's Law`, where the apostrophe is a letter). With
  * `relinkPending` (the pass before `replaceUnresolvedSourceLinks`), the
  * `sources:` scalar wikilink forms `[[Page]]` and `[[A]], [[B]]`, and a
  * `sources:` list holding a wikilink that `parseFrontmatter`'s splitter cuts
@@ -830,7 +807,7 @@ function normalizeLineValue(key: string, raw: string, quoted: string[], cannotQu
 
   if (!QUOTED_LIST_KEYS.has(key) || !raw.startsWith("[") || !raw.endsWith("]")) return null;
   const body = raw.slice(1, -1);
-  const items = rawInlineItems(body);
+  const items = inlineArrayItems(body).map((i) => i.raw);
   const read = splitInlineArray(body);
   if (items.length !== read.length) {
     cannotQuote.push(`${key}: ${raw}`);
@@ -841,9 +818,8 @@ function normalizeLineValue(key: string, raw: string, quoted: string[], cannotQu
   const out = items.map((item, j) => {
     const want = read[j]!;
     if (itemAgrees(item, want)) return item;
-    if (unquoteItem(item) === item && /['"]/.test(item)) {
-      // A quote inside an unquoted item: parseFrontmatter's splitter opens a
-      // quoted run there and YAML's does not, so the items they cut differ.
+    if (unquoteItem(item) === item && want !== item) {
+      // Our reading drops quotes from inside it (`"Foo" bar`, `['x]'`), so it is not written back.
       cannotQuote.push(`${key}: ${item}`);
       return item;
     }

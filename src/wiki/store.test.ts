@@ -5,6 +5,7 @@ import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   parseFrontmatter,
+  inlineArrayItems,
   splitInlineArray,
   extractWikilinks,
   extractMarkdownLinks,
@@ -67,6 +68,46 @@ describe("parseFrontmatter", () => {
       ['---', 'sources: ["[[A, with comma]]", "[[B]]"]', "---", ""].join("\n"),
     );
     expect(fm.sources).toEqual(["[[A, with comma]]", "[[B]]"]);
+  });
+
+  test.each([
+    [`The Baker's Dozen, Second Name, It's Third, Fourth`, ["The Baker's Dozen", "Second Name", "It's Third", "Fourth"]],
+    [`Plain, The Bakers' Dozen, Last`, ["Plain", "The Bakers' Dozen", "Last"]],
+    [`6" Ruler, Second Name`, [`6" Ruler`, "Second Name"]],
+    [`Class of:'99, Second Name`, ["Class of:'99", "Second Name"]],
+    [`"", Plain, ''`, ["Plain"]],
+    [`[ 'x, y' ], Last`, ["[ x, y ]", "Last"]],
+    [`{'a, b': c}, Last`, ["{a, b: c}", "Last"]],
+    [`{"a":"b, c"}, Last`, ["{a:b, c}", "Last"]],
+    [`{a: 1} It:'s, Last`, ["{a: 1} It:'s", "Last"]],
+    [`{a: 'It''s, x'}, Last`, ["{a: Its, x}", "Last"]],
+    [`Part 2: "Foo" for Bo's, Last`, ["Part 2: Foo for Bo's", "Last"]],
+    [`Note:, "B" or "C, D", Last`, ["Note:", "B or C, D", "Last"]],
+    [`"A" or "B" or "C, D", Last`, ["A or B or C, D", "Last"]],
+    [`{'a': Bo's}, Last`, ["{a: Bo's}", "Last"]],
+    [`"Salt, Pepper", The Baker's Dozen, 'Oil, Vinegar', Last`, ["Salt, Pepper", "The Baker's Dozen", "Oil, Vinegar", "Last"]],
+  ])("a quote inside an unquoted list item is a letter of it: %p", (body, want) => {
+    expect(parseFrontmatter(`---\naliases: [${body}]\n---\n`).aliases).toEqual(want);
+  });
+
+  test("each item comes as written and as read, and an empty place is no item", () => {
+    expect(inlineArrayItems(`A, , 'B' , "",`)).toEqual([{ raw: "A", value: "A" }, { raw: "'B'", value: "B" }, { raw: `""`, value: "" }]);
+  });
+
+  test("a damaged line of many quotes is read in no time", () => {
+    const body = "a'".repeat(50_000), from = performance.now();
+    expect(splitInlineArray(body)).toEqual([body]);
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+
+  test("whatever stands beside it, a list item reads as it does alone", () => {
+    const items = ["Plain", "Baker's Dozen", "'Tis", `6" Ruler`, `"Salt, Pepper"`, "'Oil, Vinegar'", `"Baker's, Dozen"`, `"Foo" vs "Bar"`, "'It''s'", "[[Page]]", "[[Baker's Dozen]]", "{a: 'x}, y'}"];
+    const closed = items.filter((i) => i !== "'Tis"); // a quote that never closes takes the rest of the list with it
+    for (const a of closed) for (const b of closed) for (const c of items) {
+      for (const gap of [", ", ",", " ,  "]) {
+        expect(splitInlineArray([a, b, c].join(gap))).toEqual([a, b, c].flatMap(splitInlineArray));
+      }
+    }
   });
 
   test("emits one nested level as parent.child, leaving the parent key dropped", () => {
