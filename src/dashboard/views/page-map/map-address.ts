@@ -3,6 +3,7 @@
  * the `#` stands enough for a reload and a sent link to show the same picture;
  * what only this browser needs is in `history.state`. No DOM.
  */
+import { cutSearch } from "./map-find.ts";
 import type { Key } from "./map-focus.ts";
 import type { MapModel } from "./map-model.ts";
 import { areaAim, foundIn, hitsAim, pageOf, START, type Aim, type MapState } from "./map-state.ts";
@@ -53,7 +54,7 @@ export function readAddress(map: MapModel, hash: string, kept: Partial<Kept> | n
   const state: MapState = {
     ...START,
     open,
-    find: q.get("find") ?? "",
+    find: cutSearch(q.get("find") ?? ""),
     list: q.get("list") === "areas" ? "areas" : "new",
     at: at ?? "whole",
     hits: kept?.hits === true,

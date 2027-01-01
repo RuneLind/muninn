@@ -5,7 +5,7 @@
  */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import type { Key } from "./map-focus.ts";
-import { findOnMap, HITS_FIRST, isSearch, type Found } from "./map-find.ts";
+import { cutSearch, findOnMap, isSearch, pagesFirst, type Found } from "./map-find.ts";
 import { boxOfSpots, pathKey, type Box, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
 import type { View } from "./map-view.ts";
 
@@ -136,10 +136,11 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
       if (has(s.find)) return next(map, folded, s, { do: "type", text: "" });
       return listsShown(s, folded) ? next(map, folded, s, { do: "lists" }) : out({});
     case "type": {
-      if (!has(e.text)) return out({ find: "", hits: false, all: false }, { step: has(s.find), back: "box" });
+      const find = cutSearch(e.text);
+      if (!has(find)) return out({ find: "", hits: false, all: false }, { step: has(s.find), back: "box" });
       // The first letters are a step, and the rest of the word goes with them.
       const step = !has(s.find) || s.open !== null || listsShown(s, folded);
-      return out({ find: e.text, open: null, from: null, hits: false, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find: e.text })) !== null });
+      return out({ find, open: null, from: null, hits: false, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find })) !== null });
     }
     case "lists":
       if (!folded) return out({});
@@ -148,7 +149,7 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
     case "list":
       return out({ list: e.list });
     case "all": {
-      const found = foundIn(map, s), hit = found?.pages[HITS_FIRST - found.areas.length];
+      const found = foundIn(map, s), hit = found?.pages[pagesFirst(found)];
       return hit ? out({ all: true }, { go: `hits:${hit.path}` }) : out({});
     }
     case "fold":

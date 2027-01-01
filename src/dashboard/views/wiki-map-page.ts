@@ -6,6 +6,7 @@ import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { REMEMBER_COUNT_OFF } from "./components/count-opening.ts";
 import { escAttr, escHtml, escJsonScript } from "./components/escape.ts";
 import { withWikiParam } from "./components/wiki-param.ts";
+import { FIND_MOST } from "./page-map/map-find.ts";
 import { pageMapClientScript } from "./page-map/page-map-client.ts";
 
 /**
@@ -33,7 +34,7 @@ export async function renderWikiMapPage({ wiki, refusal }: { wiki: string; refus
       <h1>The map</h1>
       <p class="pm-lead" id="mapLead"></p>
       <p class="pm-lead" id="mapWaiting"></p>
-      <div class="pm-row"><input id="mapFind" data-key="box" type="search" placeholder="Search the map" aria-label="Find an area, a page or a subject" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" class="pm-btn" id="mapLists" data-key="lists" aria-expanded="false" aria-controls="mapMore">Lists</button></div>
+      <div class="pm-row"><input id="mapFind" data-key="box" type="search" placeholder="Search the map" aria-label="Find an area, a page or a subject" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="${FIND_MOST}"><button type="button" class="pm-btn" id="mapLists" data-key="lists" aria-expanded="false" aria-controls="mapMore">Lists</button></div>
       <p class="pm-status" id="mapLost" role="status"></p>
       <p class="pm-status" id="mapHitsSaid" role="status"></p>
       <button type="button" class="pm-btn pm-inside" id="mapInside" data-key="inside" hidden>Search inside the pages</button>

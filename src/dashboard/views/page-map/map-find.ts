@@ -3,6 +3,13 @@ import { wordsOf, type MapArea, type MapModel, type MapPage } from "./map-model.
 
 /** So many hits are shown before one asks for all. */
 export const HITS_FIRST = 30;
+/** How many of the pages are among those; the areas come before them. */
+export const pagesFirst = ({ areas }: Pick<Found, "areas">): number => Math.max(0, HITS_FIRST - areas.length);
+
+/** A search is no longer than this: 5,000 words held the page for over two seconds. */
+export const FIND_MOST = 200;
+/** Never with half a sign at its end, which an address cannot hold. */
+export const cutSearch = (text: string): string => text.slice(0, FIND_MOST).replace(/[\uD800-\uDBFF]$/, "");
 
 /** Too little to search for. */
 export const isSearch = (text: string): boolean => text.trim().length > 1 && wordsOf(text).length > 0;

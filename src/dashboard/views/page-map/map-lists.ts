@@ -2,7 +2,7 @@
 import { articleUrl } from "../../../wiki/core/wiki-filter.ts";
 import type { PageMapCard } from "../../../wiki/work-map/page-map-types.ts";
 import { escAttr, escHtml } from "../components/escape.ts";
-import { byNewest, HITS_FIRST, largestFirst, mostIn, newByDay, type Found } from "./map-find.ts";
+import { byNewest, largestFirst, mostIn, newByDay, pagesFirst, type Found } from "./map-find.ts";
 import { pathKey, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
 import { neighbours } from "./map-view.ts";
 
@@ -50,7 +50,7 @@ export const areaListHtml = (map: MapModel, open: MapArea | null): string =>
   largestFirst(map.areas).map((a) => `<li>${areaButton("areas", a, open)}<b>${number(a.count)}</b></button></li>`).join("");
 
 export function hitsHtml({ areas, pages }: Found, all: boolean, read: ReadPages): string {
-  const some = all ? pages : pages.slice(0, Math.max(0, HITS_FIRST - areas.length)), left = pages.length - some.length;
+  const some = all ? pages : pages.slice(0, pagesFirst({ areas })), left = pages.length - some.length;
   return (
     areas.map((a) => `<li>${areaButton("hits", a, null, `<small>An area with ${pagesText(a.count)}</small>`)}</button></li>`).join("") +
     some.map((p) => `<li>${pageButton("hits", p, read, inArea(p.inArea))}</li>`).join("") +

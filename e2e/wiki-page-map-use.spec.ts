@@ -10,6 +10,7 @@
  * One instance of its own with the made-up harbour wiki. No model calls; nothing leaves the process.
  */
 import { expect, test, type Page } from "@playwright/test";
+import { areaInks, freshInks } from "../src/dashboard/views/page-map/map-draw.ts";
 import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { card, cardName, countSteps, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
@@ -36,6 +37,118 @@ test.beforeEach(({ page }) => {
 test.afterEach(() => expect(errors.filter((e) => !expected?.test(e))).toEqual([]));
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+test.describe("what stands on the canvas", () => {
+  test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  type Area = { x: number; y: number; w: number; h: number };
+  /** How many of the screen's pixels in these boxes of the window have the ink: a colour, or several laid on each other. What lies over the canvas is not asked. */
+  const count = (page: Page, boxes: Area[], ...inks: string[]) => page.evaluate(({ boxes, inks }) => {
+    const c = document.getElementById("mapCanvas") as HTMLCanvasElement, o = c.getBoundingClientRect(), d = c.width / o.width, cx = c.getContext("2d")!;
+    const probe = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d")!;
+    for (const ink of inks) { probe.fillStyle = ink; probe.fillRect(0, 0, 1, 1); }
+    const want = probe.getImageData(0, 0, 1, 1).data;
+    return boxes.map(({ x, y, w, h }) => {
+      const px = cx.getImageData(Math.round((x - o.left) * d), Math.round((y - o.top) * d), Math.max(1, Math.round(w * d)), Math.max(1, Math.round(h * d))).data;
+      let n = 0;
+      for (let i = 0; i < px.length; i += 4) if ([0, 1, 2].every((j) => Math.abs(px[i + j]! - want[j]!) < 6)) n++;
+      return n;
+    });
+  }, { boxes, inks });
+  const css = (page: Page, name: string) => page.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || getComputedStyle(document.getElementById("map")!).getPropertyValue(name).trim(), name);
+  const around = (p: { x: number; y: number }, r: number): Area => ({ x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r });
+  /** Left of the dot: a title stands on the right. */
+  const left = (p: { x: number; y: number }, r: number): Area => ({ x: p.x - r, y: p.y - r, w: r, h: 2 * r });
+  /** Each page with no name and no other page so near, and no panel over it, and where it is in the window. */
+  const alone = (page: Page, name = 12, other = 16) => page.evaluate(([name, other]) => {
+    const m = window.__pageMap!, f = m.frame(), v = m.view(), r = document.getElementById("mapCanvas")!.getBoundingClientRect(), names = m.names();
+    const all = m.map.pages.map((q) => ({ path: q.path, kind: q.kind, fresh: q.fresh, area: q.inArea.index, x: (f.left + f.w - f.right) / 2 + (q.at[0] - v.x) * v.k, y: (f.top + f.h - f.bottom) / 2 - (q.at[1] - v.y) * v.k }));
+    return all.filter((q) => !names.some(({ box: b }) => q.x > b[0] - name && q.x < b[2] + name && q.y > b[1] - name && q.y < b[3] + name) && !all.some((o) => o !== q && Math.hypot(o.x - q.x, o.y - q.y) < other) && document.elementFromPoint(r.left + q.x, r.top + q.y)?.id === "mapCanvas").map((q) => ({ ...q, x: r.left + q.x, y: r.top + q.y }));
+  }, [name, other] as const);
+
+  test("the land, the dots, the names, a number, a hit, the open page's ring and the keyboard's cross are there, each in its own colour", async ({ page }) => {
+    await letters(page, WIDER);
+    await open(page);
+    const text = await css(page, "--text-primary"), { fresh, glow } = freshInks(false), ground = await css(page, "--pm-page");
+    const inks = map.areas.map((a) => areaInks(a.hue, false));
+    expect(await css(page, "--pm-dark")).toBe("0");
+
+    // The land and the dots, close enough for some pages to stand alone.
+    const seen = { land: new Set<number>(), source: 0, subject: 0, fresh: 0 };
+    for (const rel of [HUB, LONE, map.pages.find((p) => p.area === "a3")!.path]) {
+      await standAt(page, rel, 4);
+      for (const q of (await alone(page)).slice(0, 40)) {
+        const { mark, fill } = inks[q.area]!, middle = [around(q, 1)], beside = [{ x: q.x - 14, y: q.y - 1, w: 2, h: 2 }];
+        // One of its three heights is at its side.
+        const land = (await Promise.all(fill.map((f) => count(page, beside, f)))).findIndex(([n]) => n! > 8);
+        if (land < 0) continue;
+        seen.land.add(q.area);
+        if (q.kind !== "source") {
+          expect(await count(page, middle, ground), q.path).not.toEqual([0]);
+          expect((await count(page, [around(q, 14)], q.fresh ? fresh : mark))[0], q.path).toBeGreaterThan(20);
+          seen.subject++;
+        } else {
+          // A dot lets a little of the land under it through, which can be another height than beside it.
+          const dots = q.fresh ? [[fresh]] : fill.map((f) => [f, mark.replace(")", " / .72)")]);
+          expect(Math.max(...(await Promise.all(dots.map((d) => count(page, middle, ...d)))).flat()), q.path).toBeGreaterThan(0);
+          seen.source++;
+        }
+        if (q.fresh) {
+          expect((await count(page, [around(q, 14)], fill[land]!, glow))[0], q.path).toBeGreaterThan(20);
+          seen.fresh++;
+        }
+      }
+    }
+    expect([seen.land.size > 2, seen.source > 5, seen.subject > 1, seen.fresh > 0]).toEqual([true, true, true, true]);
+
+    // The open page has a ring, and not when it is closed.
+    const at = await standAt(page, LONE), ring = async () => (await count(page, [left(await dot(page, LONE), 14)], text))[0]!;
+    expect(await ring()).toBe(0);
+    await page.mouse.click(at.x, at.y);
+    await expect(card(page)).toBeVisible();
+    await page.mouse.move(at.x - 120, at.y - 120);
+    await still(page);
+    expect(await ring()).toBeGreaterThan(20);
+    await page.keyboard.press("Escape");
+    await still(page);
+    expect(await ring()).toBe(0);
+
+    // The cross of who uses the keys, on empty ground beside the lone page.
+    await standAt(page, LONE, 4, 0.08);
+    const cross = async () => (await count(page, [around(await page.evaluate(() => { const r = window.__pageMap!.room(), c = document.getElementById("mapCanvas")!.getBoundingClientRect(); return { x: c.left + (r.left + r.w - r.right) / 2, y: c.top + (r.top + r.h - r.bottom) / 2 }; }), 10)], text))[0]!;
+    await page.locator("#mapCanvas").focus();
+    const none = await cross();
+    await page.keyboard.press("ArrowLeft");
+    await still(page);
+    expect(await cross()).toBeGreaterThan(none + 60);
+    await page.locator("#mapFind").focus();
+    await expect.poll(cross).toBeLessThan(none + 20);
+
+    // Every hit that is under no name and beside no other hit: it is drawn over the other pages.
+    await page.locator("#mapFind").fill("lantern");
+    await expect.poll(() => page.evaluate(() => window.__pageMap!.state().hits)).toBe(true);
+    await still(page);
+    await page.mouse.move(5, 5);
+    const found = new Set(pages.filter((p) => p.tags.includes("lantern")).map((p) => p.path)), all = (await alone(page, -1e6, 0)).filter((q) => found.has(q.path)), hits = (await alone(page, 3, 0)).filter((q) => found.has(q.path) && all.every((o) => o.path === q.path || Math.hypot(o.x - q.x, o.y - q.y) > 14)), others = (await alone(page)).filter((q) => !found.has(q.path));
+    expect([hits.length > 2, others.length > 5]).toEqual([true, true]);
+    expect((await count(page, hits.map((q) => around(q, 1)), text)).filter((n) => n < 8)).toEqual([]);
+    expect((await count(page, others.map((q) => around(q, 8)), text)).filter((n) => n > 0)).toEqual([]);
+
+    // A name has its area's ink, and a number the round mark of the lists.
+    await page.locator("#mapFind").fill("");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Whole map" }).click();
+    await still(page);
+    const names = await page.evaluate(() => {
+      const c = document.getElementById("mapCanvas")!.getBoundingClientRect();
+      return window.__pageMap!.names().map((n) => ({ area: n.ink!.index, number: n.number !== undefined, x: c.left + n.box[0], y: c.top + n.box[1], w: n.box[2] - n.box[0], h: n.box[3] - n.box[1] }));
+    });
+    expect([names.some((n) => n.number), names.some((n) => !n.number)]).toEqual([true, true]);
+    for (const n of names) {
+      expect((await count(page, [n], n.number ? inks[n.area]!.mark : inks[n.area]!.name))[0], JSON.stringify(n)).toBeGreaterThan(n.number ? 200 : 20);
+      if (n.number) expect((await count(page, [n], ground))[0]).toBeGreaterThan(5);
+    }
+  });
+});
 
 test.describe("a walk of real presses", () => {
   /** What one sees. The view apart, since the finger is not exact to the last digit. */
@@ -381,6 +494,23 @@ test.describe("every control", () => {
     const p = await dot(page, LONE), box = (await card(page).boundingBox())!;
     expect(p.x).toBeLessThan(box.x);
     expect(p.x).toBeGreaterThan(320);
+  });
+
+  test("a very long pasted search is cut to what is looked for, in the box and in the address, and one can write in the middle of it", async ({ page }) => {
+    await open(page);
+    const box = page.locator("#mapFind"), long = `Counting ${Array.from({ length: 3_000 }, (_, i) => `lantern${i}`).join(" ")}`;
+    // As one pastes it, and as an input method may set it, past the box's own limit.
+    for (const how of ["typed", "set"]) {
+      if (how === "typed") await box.evaluate((e: HTMLInputElement, text) => { e.focus(); document.execCommand("insertText", false, text); }, long);
+      else await box.evaluate((e: HTMLInputElement, text) => { e.value = text; e.dispatchEvent(new Event("input", { bubbles: true })); }, long);
+      await still(page);
+      const value = await box.inputValue();
+      expect([how, value.length <= 200, long.startsWith(value), new URLSearchParams(await hash(page)).get("find")]).toEqual([how, true, true, value]);
+      await box.evaluate((e: HTMLInputElement) => e.setSelectionRange(3, 3));
+      await page.keyboard.type("x");
+      expect(await box.evaluate((e: HTMLInputElement) => e.selectionStart)).toBeLessThan(10);
+      await box.fill("");
+    }
   });
 
   test("the canvas, the panels and the card can be seen, and nothing scrolls the page", async ({ page }) => {

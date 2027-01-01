@@ -8,6 +8,7 @@ import { mapModel } from "./map-model.ts";
 import { cardShown, foundIn, next, same, START, type MapEvent, type MapState } from "./map-state.ts";
 import { project, UNIT } from "./map-view.ts";
 import { fakeBrowser } from "./map-walk-fixture.ts";
+import { hitsHtml } from "./map-lists.ts";
 
 const map = mapModel(await harbourAnswer());
 const wide = layoutOf(1440, 851), phone = layoutOf(390, 795, true);
@@ -368,3 +369,25 @@ describe("the address", () => {
 });
 
 test("one letter is no search", () => expect([foundIn(map, { find: "a" }), foundIn(map, { find: " - - " }), foundIn(map, { find: "bo" }) !== null]).toEqual([null, null, true]));
+
+test("«Show the other N» shows them also when more than thirty areas were found", () => {
+  const [area] = map.answer.areas, extra = (n: number) => mapModel({ ...map.answer, areas: [...map.answer.areas, ...Array.from({ length: n }, (_, i) => ({ ...area!, id: `quay${i}`, name: `Quay ${i}`, short: undefined }))] });
+  for (const n of [29, 30, 31, 35]) {
+    const many = extra(n), s: MapState = { ...START, find: "quay" }, found = foundIn(many, s)!, first = Math.max(0, 30 - n);
+    expect([found.areas.length, found.pages.length > 1]).toEqual([n, true]);
+    expect(hitsHtml(found, false, new Set()).match(/data-page=/g)?.length ?? 0).toBe(first);
+    // The focus goes to the first of those that come.
+    const o = next(many, false, s, { do: "all" });
+    expect([n, o.state.all, o.go]).toEqual([n, true, `hits:${found.pages[first]!.path}`]);
+  }
+});
+
+test("a very long search is cut to 200 characters, typed or in a link, and the address and the box have what was looked for", () => {
+  const long = Array.from({ length: 5_000 }, (_, i) => `word${i}`).join(" ");
+  for (const text of [long, `${"a".repeat(199)}\u{1f6a2} quay`]) {
+    const typed = next(map, false, START, { do: "type", text }).state, linked = readAddress(map, `#find=${encodeURIComponent(text)}`, null).state;
+    expect([typed.find.length <= 200, typed.find.length > 190, text.startsWith(typed.find), typed.find.isWellFormed()]).toEqual([true, true, true, true]);
+    expect(linked.find).toBe(typed.find);
+    expect(readAddress(map, writeAddress(typed), null).state.find).toBe(typed.find);
+  }
+});
