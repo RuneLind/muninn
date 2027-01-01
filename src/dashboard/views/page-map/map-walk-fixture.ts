@@ -143,10 +143,10 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
       keeper.back(steps[at]!.address, structuredClone(steps[at]!.kept));
       return true;
     },
-    /** The page is left and comes back: only the steps are kept. */
-    reload() {
+    /** The page is left and comes back: only the steps are kept. `has`: what has the focus when the map has come. */
+    reload(has: Key | null = "page") {
       keeper.flush();
-      focus = "page";
+      focus = has;
       painted = null;
       boot();
     },

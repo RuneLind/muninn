@@ -1255,10 +1255,10 @@ test("the focus is marked after a key and not after a press", async ({ page }) =
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
   await sees("Tab back to the search", "box", true);
-  // In Safari this is the way to the buttons.
+  // In Safari this is the way to the buttons. Where the focus goes then differs from system to system.
   await page.locator("#mapFind").click();
   await page.keyboard.press("Alt+Tab");
-  await sees("Tab with Alt held", "tab:new", true);
+  expect(await marked(page)).toBe(true);
 
   // The page is new after Back from the reader, and what was used is remembered.
   const read = page.locator(`[data-key="read:${LONE}"]`);
@@ -1302,6 +1302,34 @@ test("after a press on plain text Escape closes what is open, and the focus is o
   await expect(card(page)).toBeVisible();
   await page.keyboard.press("Escape");
   await sees("after the menu", row, "#mapCard");
+  await press(`[data-key="${row}"]`);
+  await page.locator("#themeToggle").click();
+  await expect(page.locator("#themeMenu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#themeMenu")).toBeHidden();
+  await expect(card(page)).toBeVisible();
+
+  // With the focus in the search the card goes and the words stay, which the browser itself would empty, as at an Escape for a letter that is being composed.
+  const box = page.locator("#mapFind");
+  await box.fill("lantern");
+  await box.press("Enter");
+  await box.click();
+  await page.keyboard.press("Escape");
+  await expect(card(page)).toBeHidden();
+  await expect(box).toHaveValue("lantern");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "s", selectionStart: 1, selectionEnd: 1 });
+  await expect(box).toHaveValue("lanterns");
+  await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+  await still(page);
+  await expect(box).toHaveValue("lanterns");
+  expect(await hash(page)).toContain("find=lanterns");
+
+  // As a screen reader presses, a click with no pointer before it: where the main pointer is a mouse no keyboard would come up over the map.
+  await page.goto("about:blank");
+  await open(page);
+  for (const on of [`[data-key="${row}"]`, '[data-tab="areas"]', "#mapCard .pm-close"]) await page.locator(on).evaluate((e: HTMLElement) => e.click());
+  await sees("× with no pointer", "box", "#mapCard");
 
   // The page and its list stay where they are, and the text can be marked.
   await page.setViewportSize({ width: 390, height: 500 });
@@ -1318,6 +1346,42 @@ test("after a press on plain text Escape closes what is open, and the focus is o
   expect(await stands()).toEqual(was);
   await page.keyboard.press("Escape");
   await sees("the lists", "lists", "#mapMore");
+});
+
+test("a map that comes late after a reload takes neither the focus nor Escape from the find box that is open by then", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = page.locator(`[data-key="new:${LONE}"]`), find = page.locator("#wikiFindInput");
+  for (const left of ["card", `new:${LONE}`]) {
+    await page.goto("about:blank");
+    await open(page);
+    await row.click();
+    if (left !== "card") await page.goBack();
+    await expect.poll(() => focused(page)).toBe(left);
+    await still(page);
+    let come = () => {};
+    const wait = new Promise<void>((done) => (come = done));
+    await page.route("**/api/wiki/page-map?*", async (r) => (await wait, r.continue()));
+    await page.reload();
+    await page.locator("#navFind").click();
+    await expect(find).toBeFocused();
+    await page.keyboard.type("ab");
+    come();
+    await drawn(page);
+    await page.keyboard.type("cd");
+    await expect(find).toHaveValue("abcd");
+    await expect(find).toBeFocused();
+    await page.unrouteAll();
+    if (left !== "card") continue;
+    await page.keyboard.press("Escape");
+    await expect(find).toHaveCount(0);
+    await expect(card(page)).toBeVisible();
+    // Nothing has the focus, and the box is still what is on top.
+    await page.locator("#navFind").click();
+    await expect(find).toBeFocused();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    await expect(card(page)).toBeVisible();
+  }
 });
 
 for (const [width, height, instead] of [[390, 844, "lists"], [820, 1180, "map"]] as const) test.describe(`a finger at ${width} px`, () => {

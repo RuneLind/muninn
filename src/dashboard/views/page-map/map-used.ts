@@ -5,7 +5,7 @@ export type Used = "keys" | "mouse" | "finger";
 
 /** Held together with another key, or for a command of the browser's, they say nothing of how one gets about. */
 const ASIDE = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn"];
-/** What a keyboard on the screen does not send: the rest, typed in a field after a tap, may come from one. */
+/** What a keyboard on the screen seldom has: the rest, typed in a field after a tap, may come from one. */
 const REAL = /^(Tab|Escape|Arrow\w+|Home|End|Page\w+)$/;
 
 /** `page` hears all of it; `root` has the word in `data-used`, and the page's style marks the focus only after the keys. */
@@ -26,5 +26,5 @@ export function watchUse(page: EventTarget, root: HTMLElement, first: Used): voi
     if (pressed && pressed !== document.activeElement) pressed.focus({ preventScroll: true });
   }, true);
 }
-/** For the focus, and for the step that is written: it shows the focus again on a new page as it was. */
+/** For the focus, and for the step that is written: a row that has the focus again on a new page is marked as it was then. */
 export const usedLast = (root: HTMLElement): Used => root.dataset.used as Used;

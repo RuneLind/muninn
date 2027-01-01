@@ -1,4 +1,6 @@
-/** The one rule for the focus: after each change it is on something one can see. No DOM. */
+/** The one rule for the focus: after each change it is on something one can see, and it is never taken from what is outside the map. And when Escape is the map's. No DOM. */
+import { modalOpen, navMenuOpen } from "../components/wiki-panes.ts";
+import { listsShown, type MapState } from "./map-state.ts";
 import type { Used } from "./map-used.ts";
 
 /**
@@ -21,7 +23,7 @@ const standIns = (key: Key | null): Key[] => {
 export interface FocusAsked {
   /** What had the focus before the change; null when something outside the map had it, as a menu of the header. */
   had: Key | null;
-  /** It goes here whatever had it. */
+  /** It goes here whatever on the map had it, or nothing. */
   go: Key | null;
   /** It goes here when what had it is gone: most often what opened the thing that closed. */
   back: Key | null;
@@ -33,9 +35,17 @@ export interface FocusAsked {
 
 /** Null when the focus stays as it is: outside the map, or nowhere with nothing to go back to. */
 export function focusAfter({ had, go, back, used, seen: isSeen }: FocusAsked): Key | null {
+  if (had === null) return null;
   // The search box brings up a phone's keyboard over the map, so by a finger it only keeps the focus.
   const seen = (key: Key) => !(key === "box" && used === "finger" && had !== "box") && isSeen(key);
   if (go && seen(go)) return go;
-  if (had === null || (had === "page" && !back)) return null;
+  if (had === "page" && !back) return null;
   return [had, back, ...standIns(back), ...standIns(had), "lists", "box", "map"].find((k): k is Key => !!k && seen(k)) ?? "map";
 }
+
+/** The key belongs to the letter that is being composed. 229: Safari says it so. */
+export const isComposed = (e: Pick<KeyboardEvent, "isComposing" | "keyCode">): boolean => e.isComposing || e.keyCode === 229;
+
+/** Escape closes one thing of the map's, when there is one and nothing else is to have the key: a letter, what took it first, what has the focus outside the map, and a menu or a dialog there. */
+export const isForMap = (e: Pick<KeyboardEvent, "key" | "isComposing" | "keyCode" | "defaultPrevented">, focused: Key | null, s: MapState, folded: boolean, page: Pick<ParentNode, "querySelector" | "querySelectorAll">): boolean =>
+  e.key === "Escape" && !isComposed(e) && !e.defaultPrevented && focused !== null && (s.open !== null || s.find !== "" || listsShown(s, folded)) && !navMenuOpen(page) && !modalOpen(page);

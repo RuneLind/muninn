@@ -204,7 +204,8 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       if (camera.moving()) resting = false;
     },
     start(address, was) {
-      read(address, was, () => ports.focus({ had: null, go: was?.focus ?? null, back: null }));
+      // Only a row or a button has the focus again, and only when nothing has it: the map may come late.
+      read(address, was, () => was?.focus?.includes(":") && ports.focused() === "page" && ports.focus({ had: "page", go: was.focus, back: null }));
     },
     back(address, was) {
       const had = ports.focused();

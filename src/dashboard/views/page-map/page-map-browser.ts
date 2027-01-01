@@ -12,6 +12,7 @@ import { askForCards } from "./map-late.ts";
 import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
+import { isComposed, isForMap } from "./map-focus.ts";
 import { underHand, type By, type Press } from "./map-hand.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
 import { layoutOf, middleOf, type Frame, type Layout } from "./map-layout.ts";
@@ -22,7 +23,7 @@ import { el, mapPanels, searchInside } from "./map-panels.ts";
 import { createPictures, type Shown } from "./map-picture.ts";
 import { readPages } from "./map-read.ts";
 import { usedLast, watchUse } from "./map-used.ts";
-import { areaOf, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
+import { areaOf, foundIn, pageOf, type MapEvent, type MapState } from "./map-state.ts";
 import { nearest, project, type View } from "./map-view.ts";
 
 declare global {
@@ -241,9 +242,7 @@ function run(map: MapModel, wiki: string): void {
   });
   // The page hears it, for after a press on plain text nothing has the focus. First of all, while an open menu of the header, which takes it, is still open.
   window.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || panels.focused() === null || document.querySelector("body > header details[open]")) return;
-    const s = keeper.state();
-    if (!s.open && !s.find && !listsShown(s, keeper.layout().folded)) return;
+    if (!isForMap(e, panels.focused(), keeper.state(), keeper.layout().folded, document)) return;
     act({ do: "escape" });
     e.preventDefault();
   }, true);
@@ -251,7 +250,8 @@ function run(map: MapModel, wiki: string): void {
   // ── The search, the lists and the buttons ──
   box.addEventListener("input", () => act({ do: "type", text: box.value }));
   box.addEventListener("keydown", (e) => {
-    if (e.isComposing) return;
+    // At Escape the browser itself would empty the whole search.
+    if (isComposed(e)) return void (e.key === "Escape" && e.preventDefault());
     const found = foundIn(map, keeper.state()), area = found?.areas[0], page = found?.pages[0];
     if (e.key === "ArrowDown" && !hitList.hidden) hitList.querySelector("button")?.focus();
     else if (e.key === "Enter" && area) act({ do: "area", id: area.id, from: "box" });
