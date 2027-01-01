@@ -27,11 +27,12 @@ export function underHand(pages: readonly MapPage[], names: readonly DrawnName[]
     const more = number !== undefined && by === "finger" ? 13 : 2;
     return x >= b[0] - more && x <= b[2] + more && y >= b[1] - more && y <= b[3] + more;
   })?.of;
+  // The words of a line lie over pages of any area, which one cannot see to aim at.
+  if (name && "line" in name) return name;
   // Far out the names of areas come first, close by the pages.
-  const isOwn = name !== undefined && ("page" in name || "line" in name);
-  if (name && !isOwn && at.zoom < 1.6) return name;
+  if (name && !("page" in name) && at.zoom < 1.6) return name;
   const hit = tapped(pages, at, x, y, by);
-  // A page's title and the words of a line give way only to a page whose middle is right under the hand.
-  if (name && isOwn && !(hit && hit !== "nearer" && hit.off < (by === "mouse" ? 5 : 10))) return name;
+  // A page's title gives way only to a page whose middle is right under the hand.
+  if (name && "page" in name && !(hit && hit !== "nearer" && hit.off < (by === "mouse" ? 5 : 10))) return name;
   return hit === "nearer" ? hit : hit ? { page: hit.page } : (name ?? null);
 }

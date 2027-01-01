@@ -5,6 +5,7 @@ import { HUB, LONE } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
+import { wayOf } from "./map-lines.ts";
 import { mapModel, type Box, type MapArea } from "./map-model.ts";
 import { isClose, namesOf, wrap, type Before, type DrawnName, type Laid, type NamesAsked } from "./map-names.ts";
 import { hold, limitsOf, project, radiusOf, restingFrame, UNIT, wholeMap, type View } from "./map-view.ts";
@@ -20,7 +21,7 @@ type Screen = readonly [number, number];
 const roomFor = ([w, h]: Screen, searching = false) => numbersRoom(layoutOf(w, h, w < 900), { card: false, searching });
 
 const picture = (view: View, screen: Screen, more: Partial<NamesAsked> = {}) =>
-  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], lines: [], numbers: roomFor(screen), moves: false, before: null, ...more });
+  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], lines: [], place: null, numbers: roomFor(screen), moves: false, before: null, ...more });
 const names = (...a: Parameters<typeof picture>) => picture(...a).names;
 /** What the next picture has to know of this one. */
 const after = (laid: Laid, view: View, first = false): Before => ({ ...laid, view, first });
@@ -420,4 +421,23 @@ test("the places keep their names a little past the limit for new ones, and so d
 
 test("the line that says where one is has slack too", () => {
   expect([isClose(2.6, false), isClose(2.6, true), isClose(2.5, true), isClose(2.7, false)]).toEqual([false, true, false, true]);
+});
+
+test("the words of a line have the other area's short name where its name has no room", () => {
+  const { answer } = map, own = mapModel({ ...answer, areas: answer.areas.map((a) => (a.id === "a1" ? { ...a, short: "Fish" } : a)) }), [from, to] = own.areas as [MapArea, MapArea];
+  const screen = [1440, 850] as const, view = wholeMap(own.reach, layoutOf(...screen).rest), at = project(view, layoutOf(...screen).rest), x = at.x(from.at) + 0.6 * (at.x(to.at) - at.x(from.at));
+  const words = (covered: Box[]) => names(view, screen, { map: own, lines: [{ from, to, pairs: 1200 }], covered }).filter((n) => "line" in n.of).map((n) => n.lines.join(" "));
+  expect([words([]), words([[0, 0, x - 50, 850], [x + 50, 0, 1440, 850]])]).toEqual([["1,200 to Fish and the evening market"], ["1,200 to Fish"]]);
+});
+
+test("where there is room for one only, the place one looks at has its name and not the line that goes there, far out and close by", () => {
+  const screen = [1440, 850] as const, { rest } = layoutOf(...screen), [from, to] = map.areas as [MapArea, MapArea], lines = [{ from, to, pairs: 1200 }];
+  for (const [zoom, close] of [[1.9, false], [3.5, true]] as const) {
+    const view: View = { x: from.at[0], y: from.at[1], k: zoom * UNIT }, at = project(view, rest), [ax, ay] = [at.x(from.at), at.y(from.at)];
+    // On the line, 90 px from where it begins: on the area's own land.
+    const [x, y] = wayOf([ax, ay], [at.x(to.at), at.y(to.at)]).find((s) => Math.hypot(s[0] - ax, s[1] - ay) > 90)!, place = { ...map.places.find((p) => p.inArea === from)!, name: "Ferries at night", namesake: null, at: at.spot(x, y) };
+    const own = { ...map, places: [place] }, covered: Box[] = [[0, 0, 1440, y - 26], [0, y + 26, 1440, 850], [0, 0, x - 85, 850], [x + 85, 0, 1440, 850]];
+    const told = (place: NamesAsked["place"]) => names(view, screen, { map: own, lines, covered, numbers: null, place }).flatMap((n) => ("line" in n.of ? ["words"] : "place" in n.of ? ["place"] : []));
+    expect({ close: isClose(zoom, false), told: [told(null), told(place)] }).toEqual({ close, told: [["words"], ["place"]] });
+  }
 });

@@ -8,13 +8,14 @@ import { crowdedAnswer, harbourAnswer } from "./map-fixture.ts";
 import { answerAreas } from "./map-find.ts";
 import { HAND_RESTS_MS } from "./map-keeper.ts";
 import { layoutOf, middleOf, type Layout } from "./map-layout.ts";
-import { mapModel, type Box } from "./map-model.ts";
+import { underHand } from "./map-hand.ts";
+import { mapModel, type Box, type MapPlace } from "./map-model.ts";
 import type { DrawnName } from "./map-names.ts";
 import { onLine } from "./map-lines.ts";
 import { asGood } from "./map-rest.ts";
 import { createPictures, type Shown } from "./map-picture.ts";
 import { areaOf, foundIn } from "./map-state.ts";
-import { project, UNIT, type Projection } from "./map-view.ts";
+import { project, radiusOf, UNIT, type Projection } from "./map-view.ts";
 import { fakeBrowser, letters, type FakeBrowser } from "./map-walk-fixture.ts";
 
 const map = mapModel(await harbourAnswer());
@@ -245,6 +246,7 @@ describe("while the map moves nothing comes and nothing jumps, and when it rests
 });
 
 describe("the words of the lines", () => {
+  const bald = mapModel({ ...valley.answer, areas: valley.answer.areas.map((a) => ({ ...a, joined: [] })) });
   const STANDS = [["card", (b: FakeBrowser) => b], ["dragged", (b: FakeBrowser) => (drag(b, -150, 60), b)], ["further out", (b: FakeBrowser) => (wheel(b, 0.86, 4), b)]] as const;
   /** Each line of the open area with its way over the screen and its words, if it has them. */
   const lines = (b: FakeBrowser) => {
@@ -273,6 +275,12 @@ describe("the words of the lines", () => {
           if (free.length > 200) inSight++;
           if (!name) continue;
           if (free.length > 200) told++;
+          const [l, t, r, bottom] = name.box, spot = project(b.painted.view, b.keeper.layout().rest), [sx, sy] = [spot.x(name.anchor!), spot.y(name.anchor!)];
+          expect({ area: area.id, in: l >= 4 && t >= 4 && r <= w - 4 && bottom <= h - 4 }).toEqual({ area: area.id, in: true });
+          const dots = valley.pages.filter((p) => { const size = p.kind === "source" ? 0 : radiusOf(p, spot.zoom), x = spot.x(p.at), y = spot.y(p.at); return size >= 4.5 && x + size > l && x - size < r && y + size > t && y - size < bottom; });
+          // On a phone there is not always room beside the dots.
+          if (how === "card" && Number(width) > 800) expect({ area: area.id, dots: dots.map((p) => p.path) }).toEqual({ area: area.id, dots: [] });
+          if (how === "card") expect(Math.hypot(sx - from[0], sy - from[1])).toBeGreaterThan(50);
           const wide: Box = [name.box[0] - 8, name.box[1] - 8, name.box[2] + 8, name.box[3] + 8], through = (o: readonly (readonly [number, number])[], [l, t, r, bottom]: Box) => o.some(([x, y]) => x > l && x < r && y > t && y < bottom);
           expect({ width, how, area: area.id, text: name.lines.join(" "), own: through(way, wide), other: all.filter((o) => o.line !== line && through(o.way, name.box)).map((o) => o.line.to.id) }).toEqual({ width, how, area: area.id, text: `${line.pairs} to ${line.to.name}`, own: true, other: [] });
         }
@@ -282,7 +290,6 @@ describe("the words of the lines", () => {
   });
 
   test("they take no area's name away: as many areas have theirs as on the same map without lines", () => {
-    const bald = mapModel({ ...valley.answer, areas: valley.answer.areas.map((a) => ({ ...a, joined: [] })) });
     let areas = 0;
     for (const layout of Object.values(SCREENS)) for (const id of ["a0", "a5", "a12", "a19"]) for (const zoom of [0.5, 0.9, 1.7, 2.4]) {
       const [x, y] = valley.areas.find((a) => a.id === id)!.at, address = `#at=${x.toFixed(4)}%2C${y.toFixed(4)}%2C${zoom}&area=${id}`;
@@ -292,6 +299,65 @@ describe("the words of the lines", () => {
       areas += names.length;
     }
     expect(areas).toBeGreaterThan(200);
+  });
+
+  test("a press anywhere on them is a press on that line, whatever page lies under the letters", () => {
+    let pressed = 0;
+    for (const [layout, by] of [[PHONE, "finger"], [SCREENS[820], "finger"], [WIDE, "mouse"]] as const) for (const area of valley.areas) {
+      const b = open(layout, area.id), at = project(b.painted.view, layout.rest), all = b.painted.shown.names;
+      for (const n of all) if ("line" in n.of) for (let i = 0; i < 8; i++) for (let j = 0; j < 3; j++) {
+        const on = underHand(valley.pages, all, at, [n.box[0] + ((i + 0.5) / 8) * (n.box[2] - n.box[0]), n.box[1] + ((j + 0.5) / 3) * (n.box[3] - n.box[1])], by);
+        expect({ area: area.id, key: n.key, i, j, on: on === n.of }).toEqual({ area: area.id, key: n.key, i, j, on: true });
+        pressed++;
+      }
+    }
+    expect(pressed).toBeGreaterThan(5000);
+  });
+
+  test("a place one goes to from the card has its name before them, and after a reload too: no fewer have it than on the same map without lines", () => {
+    const has = (b: FakeBrowser, p: MapPlace) => b.painted.shown.names.some((n) => n.key === `place:${p.id}` || n.key === `page:${p.namesake?.path}` || (p.name === p.inArea.name && n.key === `area:${p.inArea.id}`));
+    let named = 0;
+    for (const { id } of valley.places.filter((p, i) => !p.inArea.single && i % 2 === 0)) {
+      const [lined, without] = [valley, bald].map((map) => {
+        const place = map.places.find((p) => p.id === id)!, b = fakeBrowser(map, PHONE, { address: "", kept: null }, () => {});
+        b.act({ do: "area", id: place.area, from: "map", quiet: true });
+        rest(b);
+        b.act({ do: "place", id });
+        rest(b);
+        const then = has(b, place);
+        b.reload();
+        rest(b);
+        return [then, has(b, place)];
+      });
+      expect({ id, lined: lined!.map((v, i) => v || !without![i]) }).toEqual({ id, lined: [true, true] });
+      if (lined![0]) named++;
+    }
+    expect(named).toBeGreaterThan(35);
+  });
+
+  test("they stay where they are on the land while the map moves, and go before the names of places and pages when it gets narrow", () => {
+    let all = 0, stayed = 0, first = 0, later = 0;
+    for (const area of valley.areas) {
+      const b = open(WIDE, area.id), words = () => b.painted.shown.names.filter((n) => "line" in n.of), was = words(), before = seen(b);
+      const kinds = b.painted.shown.names.map(({ of }) => ("area" in of ? 0 : "line" in of ? 1 : 2));
+      expect({ area: area.id, kinds }).toEqual({ area: area.id, kinds: kinds.toSorted() });
+      b.keeper.press();
+      b.keeper.drag(6, 4);
+      b.wait(16);
+      all += was.length;
+      stayed += words().filter((n) => was.some((w) => w.key === n.key)).length;
+      expect(moved(before, seen(b))).toEqual([]);
+      b.keeper.release();
+      // Coming from another area, and to the same view at once: what stood there takes no more than a few of them.
+      const c = open(WIDE, valley.areas[(area.index + 9) % valley.areas.length]!.id);
+      c.act({ do: "area", id: area.id, from: "map", quiet: true });
+      rest(c);
+      first += was.length;
+      later += c.painted.shown.names.filter((n) => "line" in n.of).length;
+    }
+    expect(all).toBeGreaterThan(100);
+    expect(stayed / all).toBeGreaterThan(0.97);
+    expect(later).toBeGreaterThanOrEqual(first - 2);
   });
 
   test("with a card on another area, or none, its words are gone at once", () => {

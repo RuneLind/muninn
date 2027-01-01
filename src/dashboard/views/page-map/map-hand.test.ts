@@ -34,9 +34,9 @@ test("a page's title is that page, but for another page whose middle is right un
   expect([at(LONE, 3, 0, "mouse", names), at(LONE, 3, 6, "mouse", names), at(LONE, 3, 6, "finger", names), at(LONE, 3, 14, "finger", names)]).toEqual([LONE, HUB, LONE, HUB]);
 });
 
-test("the words of a line lead to the area it goes to, but for a page whose middle is right under the hand, far out and close by", () => {
+test("the words of a line lead to the area it goes to, also over the middle of a page, far out and close by", () => {
   const line = map.areas[0]!.lines[2]!, names = [name({ line })], to = `to ${line.to.id}`;
-  for (const zoom of [1, 3]) expect([at(LONE, zoom, 0, "mouse", names), at(LONE, zoom, 6, "mouse", names), at(LONE, zoom, 14, "finger", names), at(LONE, zoom, 50, "mouse", names), at(LONE, zoom, 70, "mouse", names)]).toEqual([LONE, to, to, to, null]);
+  for (const zoom of [1, 3]) expect([at(LONE, zoom, 0, "mouse", names), at(LONE, zoom, 6, "mouse", names), at(LONE, zoom, 14, "finger", names), at(LONE, zoom, 50, "mouse", names), at(LONE, zoom, 70, "mouse", names)]).toEqual([to, to, to, to, null]);
 });
 
 test("a number is small, so a finger has slack beside it", () => {

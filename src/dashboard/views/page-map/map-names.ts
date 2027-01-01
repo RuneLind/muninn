@@ -65,6 +65,8 @@ export interface NamesAsked {
   named: readonly MapArea[];
   /** The lines from the open area: each has its words where there is room, after the names of areas and before those of places and pages. */
   lines: readonly MapLine[];
+  /** The place of the open area that one looks at: named before the words of the lines. */
+  place: MapPlace | null;
   /** Room for the list that explains the numbers; without it there are none. */
   numbers: NumbersRoom | null;
   /** The map moves: nothing is added. */
@@ -356,6 +358,7 @@ export function namesOf(asked: NamesAsked): Laid {
     if (close) {
       for (const area of named) asName(area);
       for (const p of best) hitTitle(p);
+      if (asked.place) placeName(asked.place);
       for (const line of asked.lines) lineWords(line);
       if (first) stand();
     } else {
@@ -390,6 +393,7 @@ export function namesOf(asked: NamesAsked): Laid {
         const [last] = told().sort((a, b) => size(a) - size(b));
         if (last && told().length >= most && size(last) < 1e6 + anchorsOf(area).length && asNumber(area, 1)) without(last);
       }
+      if (asked.place) placeName(asked.place);
       for (const line of asked.lines) lineWords(line);
       if (first && apart) stand((of) => !isArea(of));
     }
