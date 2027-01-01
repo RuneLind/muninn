@@ -152,6 +152,9 @@ export const SIDE_EFFECTING_GETS: readonly string[] = [
   // The Your work card's boot line SPAWNS git in muninn's own checkout on every
   // read, and a network `ls-remote` once per 30 s. The card's same-origin fetch passes.
   "/api/wiki/boot-line",
+  // The river of plans SPAWNS `git` for the wiki's HEAD on every read, and one
+  // `git log` over the plans when it has moved. The page's same-origin fetch passes.
+  "/api/plans/river",
   // The felles status SPAWNS Bun and a gcloud bucket listing per uncached
   // request. The route also requires its own header, which a cross-origin page
   // cannot send without a preflight; this entry is the instance-wide rule.

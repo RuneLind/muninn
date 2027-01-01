@@ -257,7 +257,7 @@ export function daysBetween(from: string, to: string): number | null {
 /** Days since something was merged on a running plan: since the last merged pull
  *  request, else since its status date. Null when that is not known, or when the
  *  plan is not running. */
-function daysStill(card: StillCard, standstill: Standstill): number | null {
+export function daysStill(card: StillCard, standstill: Standstill): number | null {
   if (!standstill.known || card.planStatus !== "in-flight") return null;
   const from = card.lastMerged ? card.lastMerged.day : card.statusDate;
   return from === null ? null : daysBetween(from, standstill.today);

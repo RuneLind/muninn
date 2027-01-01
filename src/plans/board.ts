@@ -198,10 +198,15 @@ function ledgerFacts(row: LedgerPlan): BoardLedgerFacts {
   };
 }
 
+/** A row the ledger calls anything but `merged` (a queued or unconfirmed merge)
+ *  does not count, as it does not in the ledger's own `landed`; a row with no
+ *  state is taken at its word. */
+export function isMergedPr(pr: LedgerPr): boolean {
+  return pr.state == null || pr.state === "merged";
+}
+
 /**
- * The newest pull request MERGED on a plan. A row the ledger calls anything but
- * `merged` (a queued or unconfirmed merge) does not count, as it does not in the
- * ledger's own `landed`; a row with no state is taken at its word.
+ * The newest pull request MERGED on a plan ({@link isMergedPr}).
  *
  * What cannot be read is not known, never «no pull request»: a row with no list
  * (`fetchPlanLedger` takes a broken one away), and a merged row with no readable
@@ -212,7 +217,7 @@ export function lastMerged(row: LedgerPlan | null): LastMerged | null {
   if (!row.prs) return { day: null, number: null, url: null };
   let last: { at: number; pr: LedgerPr } | null = null;
   for (const pr of row.prs) {
-    if (pr.state != null && pr.state !== "merged") continue;
+    if (!isMergedPr(pr)) continue;
     const at = Date.parse(str(pr.mergedAt) ?? "");
     if (Number.isNaN(at)) return { day: null, number: num(pr.prNumber), url: str(pr.url) };
     if (!last || at > last.at) last = { at, pr };
