@@ -152,6 +152,33 @@ describe("GET /bots — jiraBot", () => {
   });
 });
 
+// A fresh browser opens /chat on this bot, so it must not be the folder the disk happens to give first.
+describe("GET /bots — firstBot", () => {
+  const prev = process.env.SUMMARIZER_BOT;
+  afterAll(() => {
+    if (prev === undefined) delete process.env.SUMMARIZER_BOT;
+    else process.env.SUMMARIZER_BOT = prev;
+  });
+  const firstBot = async () => {
+    const config = { claudeModel: "m", knowledgeApiUrl: "http://127.0.0.1:1" } as unknown as Config;
+    const bots = ["trial", "main"].map((name) => ({ name, dir: "/nonexistent", prompts: {} })) as unknown as BotConfig[];
+    const app = createChatRoutes(bots, config, {});
+    return ((await (await app.request("/bots")).json()) as { firstBot: string | null }).firstBot;
+  };
+
+  test("is the bot SUMMARIZER_BOT names", async () => {
+    process.env.SUMMARIZER_BOT = "Main";
+    expect(await firstBot()).toBe("main");
+  });
+
+  test("is the first in the list when the setting is missing or names a bot that is not here", async () => {
+    delete process.env.SUMMARIZER_BOT;
+    expect(await firstBot()).toBe("trial");
+    process.env.SUMMARIZER_BOT = "gone";
+    expect(await firstBot()).toBe("trial");
+  });
+});
+
 /**
  * PR A acceptance 3, id half — a web conversation is addressable forever.
  *

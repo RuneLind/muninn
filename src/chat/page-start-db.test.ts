@@ -4,7 +4,7 @@
  *
  * Its own process: it mocks the embedding module.
  */
-import { describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as preferencesDb from "../db/chat-preferences.ts";
 import { switchThread } from "../db/threads.ts";
 import { LOGIN_URL_HINT } from "../auth/zones.ts";
@@ -36,6 +36,31 @@ const started = (page: Page) => [
   ...page.calls.filter((c) => c.url.includes("/api/users") || c.url.endsWith("/default-user") || c.method !== "GET").map((c) => `${c.method} ${c.url}`),
   ...page.sockets.map(() => "socket"),
 ];
+
+describe("the bot a page opens on", () => {
+  const prev = process.env.SUMMARIZER_BOT;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.SUMMARIZER_BOT;
+    else process.env.SUMMARIZER_BOT = prev;
+  });
+  const opensOn = async (storage: Record<string, string>) => {
+    const page = await openPage({ storage });
+    await until("a bot is picked", () => !!page.$(".bot-pill.active"));
+    await page.quiet();
+    return page.$(".bot-pill.active")!.dataset.bot;
+  };
+
+  test("is the one the server names first, not the first in the list", async () => {
+    process.env.SUMMARIZER_BOT = BOT2;
+    expect(await opensOn({})).toBe(BOT2);
+    expect(await opensOn({ "muninn-selected-bot": "gone" })).toBe(BOT2);
+  });
+
+  test("is the remembered one when there is one", async () => {
+    process.env.SUMMARIZER_BOT = BOT2;
+    expect(await opensOn({ "muninn-selected-bot": BOT })).toBe(BOT);
+  });
+});
 
 describe("a page that cannot start", () => {
   const cases: [what: string, url: string, answer: () => Response | "hang", reads: number, text: string][] = [

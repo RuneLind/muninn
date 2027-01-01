@@ -411,6 +411,7 @@ const chatScript = (plain: boolean) => `
     if (card) card.dataset.live = '1';
   }
   var selectedBot = '';         // From bot pills (localStorage-synced)
+  var firstBotName = '';  // the bot to open on when none is remembered
   var selectedUserId = null;    // Resolved from config for selected bot
   var selectedUsername = null;   // Display name
 
@@ -566,6 +567,7 @@ const chatScript = (plain: boolean) => `
       // The Jira composer's bot, resolved server-side. Null on an install where
       // JIRA_BOT names no discovered bot — the control then never renders.
       jiraBotName = typeof res.jiraBot === 'string' ? res.jiraBot : null;
+      firstBotName = res.firstBot || '';
       return '';
     } catch { return ${say("botsUnread")}; }
   }
@@ -2301,8 +2303,8 @@ const chatScript = (plain: boolean) => `
     // will call selectBot() after the WS snapshot with the correct user pre-set.
     var hasDeepLink = new URLSearchParams(window.location.search).has('bot');
     if (!hasDeepLink) {
-      // Auto-select: use stored bot if valid, otherwise first bot
-      var initialBot = selectedBot && botNames.indexOf(selectedBot) !== -1 ? selectedBot : (botNames[0] || '');
+      // Auto-select: the stored bot if valid, else the one the server names first
+      var initialBot = [selectedBot, firstBotName].find(function(n) { return n && botNames.indexOf(n) !== -1; }) || botNames[0] || '';
       if (initialBot) selectBot(initialBot);
     }
   }

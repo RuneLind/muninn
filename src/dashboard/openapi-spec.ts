@@ -841,10 +841,10 @@ export const spec = {
       get: {
         tags: ["Research"],
         summary: "List research bots",
-        description: "All discovered bots available for research.",
+        description: "All discovered bots available for research. `firstBot` is the one a browser with no remembered bot opens on: `SUMMARIZER_BOT`, else the first.",
         operationId: "getResearchBots",
         responses: {
-          "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { bots: { type: "array", items: { type: "object", properties: { name: { type: "string" } } } } } } } } },
+          "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { bots: { type: "array", items: { type: "object", properties: { name: { type: "string" } } } }, firstBot: { type: "string", nullable: true } } } } } },
         },
       },
     },
@@ -1630,10 +1630,10 @@ export const spec = {
       get: {
         tags: ["Chat"],
         summary: "List chat bots",
-        description: "Available bots with platform and model info.",
+        description: "Available bots with platform and model info. `firstBot` is the one a browser with no remembered bot opens on: `SUMMARIZER_BOT`, else the first.",
         operationId: "getChatBots",
         responses: {
-          "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { bots: { type: "array", items: { type: "object" } } } } } } },
+          "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { bots: { type: "array", items: { type: "object" } }, firstBot: { type: "string", nullable: true } } } } } },
         },
       },
     },

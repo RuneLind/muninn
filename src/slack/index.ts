@@ -25,7 +25,8 @@ interface StartOverrides {
 
 /**
  * Starts the bot's Slack app, and tries again until Slack lets it in: nothing else does so later. No reason ends it,
- * because a refusal can be lifted at Slack. `onTrouble` gets each new reason once.
+ * because a refusal can be lifted at Slack. `onTrouble` gets each new reason once, and whether it is that the account
+ * is turned off at Slack, which is no fault here.
  *
  * Both of Slack's answers are asked for here, before there is a Bolt app. Bolt repeats most refusals in silence, some
  * of them for ever, and an app given up on while it does so can still connect beside the next one and answer every
@@ -34,14 +35,14 @@ interface StartOverrides {
 export async function startSlackApp(
   config: Config,
   botConfig: BotConfig,
-  onTrouble: (reason: string) => void,
+  onTrouble: (reason: string, turnedOff: boolean) => void,
   test: StartOverrides = {},
 ): Promise<App> {
   const told = new Set<string>();
-  const tell = (reason: string) => {
+  const tell = (reason: string, turnedOff = false) => {
     if (told.has(reason)) return;
     told.add(reason);
-    onTrouble(reason);
+    onTrouble(reason, turnedOff);
   };
   for (let waitMs = 1000; ; waitMs = Math.min(waitMs * 2, MAX_WAIT_MS)) {
     try {
@@ -49,7 +50,8 @@ export async function startSlackApp(
       return await createSlackApp(config, botConfig, who, tell, test);
     } catch (err) {
       // Cut: an answer that is no JSON comes back whole as the reason.
-      tell((err instanceof Error ? err.message : String(err)).slice(0, 200));
+      const turnedOff = (err as { data?: { error?: unknown } } | null)?.data?.error === "account_inactive";
+      tell((err instanceof Error ? err.message : String(err)).slice(0, 200), turnedOff);
       const slackAsksMs = ((err as { retryAfter?: number } | null)?.retryAfter ?? 0) * 1000;
       await (test.sleep ?? Bun.sleep)(Math.max(waitMs, slackAsksMs));
     }
