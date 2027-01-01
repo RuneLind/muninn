@@ -83,6 +83,8 @@ describe("parseFrontmatter", () => {
     [`{a: 'It''s, x'}, Last`, ["{a: Its, x}", "Last"]],
     [`Part 2: "Foo" for Bo's, Last`, ["Part 2: Foo for Bo's", "Last"]],
     [`Note:, "B" or "C, D", Last`, ["Note:", "B or C, D", "Last"]],
+    [`"A" or "B" or "C, D", Last`, ["A or B or C, D", "Last"]],
+    [`{'a': Bo's}, Last`, ["{a: Bo's}", "Last"]],
     [`"Salt, Pepper", The Baker's Dozen, 'Oil, Vinegar', Last`, ["Salt, Pepper", "The Baker's Dozen", "Oil, Vinegar", "Last"]],
   ])("a quote inside an unquoted list item is a letter of it: %p", (body, want) => {
     expect(parseFrontmatter(`---\naliases: [${body}]\n---\n`).aliases).toEqual(want);
