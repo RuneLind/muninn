@@ -20,10 +20,12 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
     const lists = folded ? listsShown(s, true) : true, found = foundIn(map, s), card = cardShown(s, folded);
     switch (place) {
       case "map":
+        return !(folded && lists && keeper.layout().side.openW * 2 > keeper.layout().rest.w);
       case "box":
-        return !(folded && keeper.layout().name === "low" && card && place === "box");
       case "lists":
-        return folded;
+        return (place === "box" || folded) && !(keeper.layout().name === "low" && card);
+      case "zoom":
+        return !(folded && lists) && !(card && keeper.layout().name !== "wide");
       case "new":
       case "areas":
         return lists && !found && s.list === place;
@@ -42,7 +44,7 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
   const boot = () => {
     keeper = createKeeper(map, layout, {
       now: () => now, calm: () => calm, show: () => {}, sideHigh: () => (foundIn(map, keeper.state()) ? 330 : 60),
-      focused: () => focus,
+      focused: () => focus, keys: () => false,
       focus: (asked) => void (focus = focusAfter({ ...asked, seen })),
       scrolls: () => scrolls, scrollTo: (to) => void (scrolls = to),
       push: (address, kept) => {

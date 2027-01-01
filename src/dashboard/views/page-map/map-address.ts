@@ -19,10 +19,12 @@ export interface Kept {
   fold: boolean;
   from: Key | null;
   focus: Key | null;
+  /** The keys were used last, so the focus is marked. */
+  keys: boolean;
   scrolls: Scrolls;
 }
 
-export const keptOf = ({ lists, all, fold, from }: MapState, focus: Key | null, scrolls: Scrolls): Kept => ({ lists, all, fold, from, focus, scrolls });
+export const keptOf = ({ lists, all, fold, from }: MapState, focus: Key | null, keys: boolean, scrolls: Scrolls): Kept => ({ lists, all, fold, from, focus, keys, scrolls });
 
 export function writeAddress(s: MapState): string {
   const q = new URLSearchParams(), find = s.find.trim() ? s.find : "";

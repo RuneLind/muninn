@@ -2,7 +2,8 @@
 
 /**
  * What can have the focus: `map`, `box` (the search), `lists` (the button),
- * `card` (its heading), and a row or a button by its place and what it opens
+ * `card` (its heading), `card:text` (what is under it, when one clicks there),
+ * and a row or a button by its place and what it opens
  * (`new:<path>`, `areas:<id>`, `hits:<path>`, `card:<path>`, `numbers:<id>`…).
  */
 export type Key = string;
@@ -22,6 +23,7 @@ export interface FocusAsked {
   go: Key | null;
   /** It goes here when what had it is gone: most often what opened the thing that closed. */
   back: Key | null;
+  /** It is there, and no panel lies over it. */
   seen(key: Key): boolean;
 }
 

@@ -666,6 +666,174 @@ test("the focus is never lost: the lists, Escape, × and Back, wide and on a pho
   }
 });
 
+test("a press has the focus also where a clicked button gets none, and text in the card counts as the card", async ({ page }) => {
+  // As Safari does: what is around the button and can have the focus gets it, else nothing.
+  await page.addInitScript(() => addEventListener("mousedown", (e) => {
+    const b = (e.target as Element).closest("#map :is(button, a, summary)");
+    if (!b) return;
+    e.preventDefault();
+    const around = b.parentElement!.closest<HTMLElement>("[tabindex]");
+    if (around) around.focus({ preventScroll: true });
+    else (document.activeElement as HTMLElement).blur();
+  }, true));
+  const row = `new:${LONE}`, press = (key: string) => page.locator(`[data-key="${key}"]`).click(), has = async (what: string, key: string) => expect({ what, has: await focused(page) }).toEqual({ what, has: key });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await press(row);
+  await has("a row", "card");
+  await press("card:close");
+  await has("× after a row", row);
+  await press(row);
+  await card(page).locator(".pm-list [data-page]").first().click();
+  await press("card:close");
+  await has("× after a neighbour in the card", row);
+  await press("tab:areas");
+  await has("a tab", "tab:areas");
+  await press("areas:a3");
+  await press("card:fold");
+  await has("the fold", "card:fold");
+  await press("areas:a3");
+  await has("an area's row again", "areas:a3");
+  await press("zoom:in");
+  await has("a zoom button", "zoom:in");
+  await press("tab:new");
+  await press(row);
+  await card(page).locator(".pm-small").first().click({ position: { x: 4, y: 4 } });
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await still(page);
+  expect(await focused(page)).toMatch(/^card/);
+  await page.keyboard.press("Escape");
+  await has("Escape after a press on the card's text", row);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await press("lists");
+  await has("Lists", "lists");
+  await press(row);
+  await has("a row on a phone", "card");
+  await press("card:close");
+  await has("× on a phone", "lists");
+});
+
+test("the focus never comes to something that lies under a panel, and comes to it again when the panel has gone", async ({ page }) => {
+  test.setTimeout(90_000);
+  /** Each stop of Tab in the map's page, forwards and back, and those of them one cannot see. The map itself is seen when a strip of it is. */
+  const stops = async () => {
+    const all = new Set<string>(), under = new Set<string>();
+    await page.locator("#mapCanvas").focus();
+    for (const key of ["Tab", "Shift+Tab"]) for (let i = 0; i < 300; i++) {
+      await page.keyboard.press(key);
+      const at = await page.evaluate(() => {
+        const e = document.activeElement as HTMLElement, w = window as unknown as { last?: HTMLElement }, r = e.getBoundingClientRect();
+        if (!document.getElementById("map")!.contains(e)) return void w.last?.focus();
+        w.last = e;
+        const free = [1, 3, 5, 7, 9].flatMap((x) => [1, 3, 5, 7, 9].map((y) => (e.id === "mapCanvas" ? [x / 10, y / 10] : [0.5, 0.5]))).filter(([x, y]) => e.contains(document.elementFromPoint(r.left + r.width * x!, r.top + r.height * y!)));
+        return { key: e.dataset.key!, seen: free.length > 4 };
+      });
+      if (!at) break;
+      all.add(at.key);
+      if (!at.seen) under.add(at.key);
+    }
+    return { all, under: [...under] };
+  };
+  for (const [width, height] of [[390, 844], [844, 390], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("about:blank");
+    await open(page);
+    const folded = width < 1000, always = ["map", "box", "zoom:in", "zoom:whole", ...(folded ? ["lists"] : [])];
+    const look = async (what: string, there: string[], gone: string[] = []) => {
+      const { all, under } = await stops();
+      expect({ width, what, under, missing: there.filter((k) => !all.has(k)), gone: gone.filter((k) => all.has(k)) }).toEqual({ width, what, under: [], missing: [], gone: [] });
+    };
+    await look("nothing open", always);
+    if (folded) {
+      await page.locator("#mapLists").click();
+      await look("the new pages", ["lists", "box", `new:${LONE}`], ["zoom:in"]);
+      await page.locator('[data-tab="areas"]').click();
+      await look("the areas", ["lists", "box", "areas:a3"], ["zoom:in"]);
+      await page.locator("#mapLists").click();
+    }
+    await page.locator("#mapFind").fill("lantern");
+    await look("a search", always);
+    await page.locator("#mapFind").press("Enter");
+    await look("a page's card", ["map", "card:close", "card:go"], width === 844 ? ["box", "lists", "zoom:in"] : folded ? ["zoom:in"] : []);
+    await page.keyboard.press("Escape");
+    await page.locator("#mapFind").fill("");
+    await look("the card closed", always);
+    await page.goto("about:blank");
+    await open(page, "#area=a3");
+    await look("an area's card", ["map", "card:close", "card:fold"], width === 844 ? ["box", "lists", "zoom:in"] : folded ? ["zoom:in"] : []);
+    if (!folded) continue;
+    // Forward to an open panel takes the focus from what it lies over.
+    await page.goto("about:blank");
+    await open(page);
+    const [under, over] = width === 390 ? ["map", "lists"] : ["box", "card"];
+    if (width === 390) await page.locator("#mapLists").click();
+    else {
+      await page.locator("#mapFind").fill("lantern");
+      await page.locator("#mapFind").press("Enter");
+    }
+    await page.goBack();
+    await page.locator(`[data-key="${under}"]`).focus();
+    await page.goForward();
+    await expect.poll(() => focused(page)).toBe(over);
+  }
+});
+
+/** What has the focus is marked as such. The browser's own mark counts as neither. */
+const marked = (page: Page) => page.evaluate(() => { const s = getComputedStyle(document.activeElement!); return s.outlineStyle !== "none" && (s.outlineStyle === "solid" && parseFloat(s.outlineWidth) >= 2 ? true : "the browser's own"); });
+
+test("the focus is marked after a key and not after a press", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const row = page.locator(`[data-key="new:${LONE}"]`), sees = async (what: string, key: string, mark: boolean) => expect({ what, key: await focused(page), mark: await marked(page) }).toEqual({ what, key, mark });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await sees("Enter on a row", "card", true);
+  await page.locator("[data-close]").click();
+  await sees("a press on ×", `new:${LONE}`, false);
+  await row.click();
+  await sees("a press on a row", "card", false);
+  // Copying the text is no use of the keys.
+  await page.keyboard.press("ControlOrMeta+c");
+  await sees("a key held with a letter", "card", false);
+  await page.keyboard.press("Escape");
+  await sees("Escape", `new:${LONE}`, true);
+  await page.mouse.click(1400, 90);
+  await sees("a press on the map", "map", false);
+  await page.keyboard.press("ArrowLeft");
+  await sees("an arrow key", "map", true);
+  await page.locator("#mapFind").click();
+  await sees("a press in the search", "box", false);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await sees("Tab back to the search", "box", true);
+
+  // The page is new after Back from the reader, and what was used is remembered.
+  const read = page.locator(`[data-key="read:${LONE}"]`);
+  for (const by of ["the keys", "the mouse"] as const) {
+    if (by === "the keys") {
+      await read.focus();
+      await page.keyboard.press("Enter");
+    } else await read.click();
+    await expect(page.locator(".wiki-article-head h1")).toBeVisible();
+    await page.goBack();
+    await drawn(page);
+    await sees(`Back from the reader by ${by}`, `read:${LONE}`, by === "the keys");
+  }
+});
+
+test.describe("a tap", () => {
+  test.use(PHONE);
+  test("on the map leaves no frame around it, and Tab after it has a mark", async ({ page }) => {
+    await open(page);
+    await page.touchscreen.tap(200, 380);
+    await still(page);
+    expect([await focused(page), await marked(page)]).toEqual(["map", false]);
+    await page.keyboard.press("Tab");
+    expect(await marked(page)).toBe(true);
+  });
+});
+
 test("Read in the list marks the page, and Back has the list where it was, on a phone open too", async ({ page }) => {
   for (const [width, height] of [[1100, 420], [390, 500]] as const) {
     await page.setViewportSize({ width, height });

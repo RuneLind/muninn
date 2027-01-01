@@ -77,7 +77,7 @@ export function whereHtml(area: MapArea, place: { name: string } | null, asButto
 
 const KINDS = { source: "Source", concept: "Subject", entity: "Person or product", analysis: "Analysis" } as const;
 /** Outside what scrolls, so it is always in sight. */
-const frame = (inner: string): string => `<button type="button" class="pm-close" data-close data-key="card:close" aria-label="Close the card">×</button><div class="pm-scroll" data-scroll="card" tabindex="-1">${inner}</div>`;
+const frame = (inner: string): string => `<button type="button" class="pm-close" data-close data-key="card:close" aria-label="Close the card">×</button><div class="pm-scroll" data-scroll="card" data-key="card:text" tabindex="-1">${inner}</div>`;
 const heading = (text: string): string => `<h2 id="mapCardName" tabindex="-1" data-key="card">${escHtml(text)}</h2>`;
 
 /** The whole card at once; what the server knows comes in the empty `data-late`, however late, and nothing above it moves. */

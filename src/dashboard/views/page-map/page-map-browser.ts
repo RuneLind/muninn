@@ -19,6 +19,7 @@ import { mapModel, type Box, type MapModel, type MapPage } from "./map-model.ts"
 import { isClose, namesOf, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
 import { el, mapPanels, searchInside } from "./map-panels.ts";
 import { readPages } from "./map-read.ts";
+import { usesKeys, watchUse } from "./map-used.ts";
 import { areaOf, cardShown, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
 import { nearest, project, UNIT, type View } from "./map-view.ts";
 
@@ -45,6 +46,7 @@ function sayWhyNot(text: string): void {
 
 async function start(): Promise<void> {
   const { wiki, asked } = window.__PAGE_MAP__!;
+  watchUse(window, el("map"), (history.state as Partial<Kept> | null)?.keys === true);
   let answer: PageMapAnswer;
   try {
     answer = await askWhileReading<PageMapAnswer>(asked, () => fetch(withWikiParam(PAGE_MAP_PATH, wiki)), () => (el("mapSaid").textContent = "The wiki is being read. The map comes by itself in a moment."));
@@ -135,6 +137,7 @@ function run(map: MapModel, wiki: string): void {
     },
     sideHigh: () => el("mapSide").offsetHeight,
     focused: panels.focused,
+    keys: () => usesKeys(root),
     focus: panels.focus,
     scrolls: panels.scrolls,
     scrollTo: panels.scrollTo,

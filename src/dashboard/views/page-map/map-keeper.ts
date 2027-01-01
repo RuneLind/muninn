@@ -21,6 +21,8 @@ export interface KeeperPorts {
   sideHigh(): number;
   /** What has the focus. */
   focused(): Key | null;
+  /** The keys were used last, not a pointer. */
+  keys(): boolean;
   /** Put the focus by the rule in `map-focus.ts`; `had` is what had it before the change. */
   focus(asked: { had: Key | null; go: Key | null; back: Key | null }): void;
   scrolls(): Scrolls;
@@ -81,7 +83,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
 
   const room = () => roomOf(layout, { card: cardShown(state, layout.folded), searching: foundIn(map, state) !== null, sideHigh: ports.sideHigh() });
   const stands = () => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place() }).state);
-  const kept = () => keptOf(state, ports.focused(), ports.scrolls());
+  const kept = () => keptOf(state, ports.focused(), ports.keys(), ports.scrolls());
   const written = (step: boolean): Write => ({ step, address: writeAddress(state), kept: kept() });
   const send = (one: Write) => {
     write = null;

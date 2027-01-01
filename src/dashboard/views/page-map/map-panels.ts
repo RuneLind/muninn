@@ -25,8 +25,10 @@ export interface Panels {
 }
 
 export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement, read: () => html.ReadPages): Panels {
-  const side = el("mapSide"), card = el("mapCard"), box = el<HTMLInputElement>("mapFind"), hits = el("mapHits"), lists = el("mapLists"), numbers = el("mapNumbers"), where = el("mapWhere"), said = el("mapHitsSaid"), lost = el("mapLost"), inside = el("mapInside");
+  const side = el("mapSide"), card = el("mapCard"), box = el<HTMLInputElement>("mapFind"), hits = el("mapHits"), lists = el("mapLists"), numbers = el("mapNumbers"), where = el("mapWhere"), zoom = root.querySelector<HTMLElement>(".pm-zoom")!, said = el("mapHitsSaid"), lost = el("mapLost"), inside = el("mapInside");
   const isSeen = (e: Element | null): e is HTMLElement => e instanceof HTMLElement && e.checkVisibility() && e.getClientRects().length > 0;
+  /** The focus can come to it: nothing lies over it (`uncover`). */
+  const isFree = (e: HTMLElement | null): boolean => isSeen(e) && !e.closest("[inert]") && (e !== canvas || canvas.tabIndex === 0);
   const byKey = (key: Key) => root.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
   /** Put into the page only when it is another text, so that the focus and the scroll stay. */
   const put = (e: HTMLElement, text: string) => {
@@ -47,8 +49,15 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
     root.toggleAttribute("data-coarse", l.coarse);
     root.toggleAttribute("data-short", l.rest.h < 512);
     place(card, { left: l.card.left, top: l.card.top, width: l.card.w, height: l.card.fixed ? l.card.high : undefined, "max-height": l.card.high });
-    place(root.querySelector<HTMLElement>(".pm-zoom")!, { left: l.zoom.left, right: l.zoom.right, bottom: l.zoom.bottom });
+    place(zoom, { left: l.zoom.left, right: l.zoom.right, bottom: l.zoom.bottom });
     place(where, { left: l.where[0], top: l.where[1], "max-width": Math.min(340, l.rest.w - l.where[0] - 8) });
+  }
+
+  /** What lies under an open panel cannot be reached. Which panel lies over what: `map-layout.ts`. */
+  function uncover(l: Layout, open: boolean, cards: boolean): void {
+    zoom.hidden = open || (cards && l.name !== "wide");
+    side.inert = cards && l.name === "low";
+    canvas.tabIndex = open && l.side.openW * 2 > l.rest.w ? -1 : 0;
   }
 
   let filled = "";
@@ -98,6 +107,7 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       const was = filled;
       if (s.open) fillCard(s);
       card.hidden = !cards;
+      uncover(l, open, cards);
       if (was !== filled) delete kept.card;
       // What has come into sight stands where it was left.
       const now = scrollers(), before = shown;
@@ -131,7 +141,7 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
     },
     focused: () => (root.contains(document.activeElement) ? (document.activeElement!.closest<HTMLElement>("[data-key]")?.dataset.key ?? "map") : null),
     focus(asked) {
-      const key = focusAfter({ ...asked, seen: (k) => isSeen(byKey(k)) });
+      const key = focusAfter({ ...asked, seen: (k) => isFree(byKey(k)) });
       const to = key && byKey(key);
       if (!to || to === document.activeElement) return;
       to.focus({ preventScroll: true });

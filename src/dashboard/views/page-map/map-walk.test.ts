@@ -45,13 +45,13 @@ function doOne(b: FakeBrowser, { rnd, one }: ReturnType<typeof dice>, resize: bo
     () => press("hits:", { do: "all" }),
     () => press("card:fold", { do: "fold", open: !s.fold }),
     () => press("zoom:whole", { do: "whole" }),
-    () => (b.focus = "zoom:in", b.keeper.zoomTo(one([1.6, 0.625])), "zoom button"),
+    () => (b.seen("zoom:in") ? (b.focus = "zoom:in", b.keeper.zoomTo(one([1.6, 0.625])), "zoom button") : "no zoom"),
     () => (b.keeper.zoom(one([1.3, 0.7, 3, 0.2]), [rnd() * 390, rnd() * 340]), "wheel"),
     () => (b.keeper.zoom(1, [rnd() * 390, rnd() * 340]), "sideways"),
-    () => (b.focus = "map", b.keeper.nudge(...one<[number, number]>([[90, 0], [0, -90]])), "arrow"),
-    () => (b.focus = "map", b.keeper.press(), b.wait(one([16, 200])), b.keeper.release(), "press"),
+    () => (b.focus = b.seen("map") ? "map" : b.focus, b.keeper.nudge(...one<[number, number]>([[90, 0], [0, -90]])), "arrow"),
+    () => (b.focus = b.seen("map") ? "map" : b.focus, b.keeper.press(), b.wait(one([16, 200])), b.keeper.release(), "press"),
     () => {
-      b.focus = "map";
+      if (b.seen("map")) b.focus = "map";
       b.keeper.press();
       for (let i = 0; i < 4; i++) { b.keeper.drag(rnd() * 80 - 40, rnd() * 80 - 40); b.wait(16); }
       if (rnd() < 0.3) press("zoom:whole", { do: "whole" });
@@ -104,7 +104,7 @@ describe.each(Object.entries(SCREENS))("a walk on a %s", (_, layout) => {
         if (i % 9 === 0) {
           b.reload();
           expect({ seed, i, s: looks(b.keeper.state()) }).toEqual({ seed, i, s: left[b.at]! });
-          b.focus = "map";
+          b.focus = b.seen("map") ? "map" : "lists";
         }
       }
       expect(b.at).toBeGreaterThan(8);

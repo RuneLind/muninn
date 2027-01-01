@@ -88,9 +88,13 @@ const STYLES = `
     .pm { position: relative; isolation: isolate; height: calc(100dvh - var(--header-h)); overflow: hidden; overscroll-behavior: none; font-size: 14px; line-height: 1.45; }
     .pm [hidden] { display: none !important; }
     .pm canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-    .pm canvas:focus-visible { outline: 2px solid var(--accent); }
     .pm canvas.pm-over { cursor: pointer; }
     .pm canvas.pm-drag { cursor: grabbing; }
+    /* What has the focus is marked when the keys were used last, and only then (map-used.ts): a browser's own rule marks a tap on the map and not a card that opens. */
+    .pm :focus { outline: none; }
+    .pm[data-keys] :focus { outline: 2px solid var(--accent); }
+    .pm :is(button, a, summary) { outline-offset: -2px; }
+    .pm[data-keys] :is(button, a, summary, h2):focus { border-radius: 6px; }
     .pm-said { position: absolute; inset: 40% 24px auto; text-align: center; color: var(--text-muted); }
     /* Until the map has come the panel would be empty. */
     .pm:not(.pm-ready) > :not(canvas, .pm-said) { visibility: hidden; }
@@ -104,13 +108,11 @@ const STYLES = `
     .pm-lead:empty { display: none; }
     .pm-row { display: flex; gap: 8px; margin: 10px 4px 0; }
     .pm-row input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; font: inherit; font-size: 14px; color: var(--text-primary); background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 8px; }
-    .pm-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     .pm-row input::-webkit-search-cancel-button { filter: grayscale(1); }
     .pm:not([data-folded]) #mapLists { display: none; }
     .pm-btn { height: 36px; min-width: 36px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--text-primary); background: var(--bg-panel); border: 1px solid var(--border-secondary); border-radius: 8px; cursor: pointer; }
     .pm-btn:hover { background: var(--bg-surface); }
     .pm-inside { align-self: flex-start; margin: 0 4px 6px; }
-    .pm :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
     /* Never taken away, or a screen reader would not hear its first text. */
     .pm-status { padding: 0 8px; font-size: 13px; color: var(--text-muted); }
     .pm-status:not(:empty) { padding: 8px; }
@@ -161,11 +163,10 @@ const STYLES = `
     /* What scrolls is inside, so the button to close it stays in sight. */
     .pm-card { display: flex; flex-direction: column; overflow: hidden; }
     .pm-scroll { flex: 0 1 auto; min-height: 0; padding: 14px 16px 12px; overflow-y: auto; overscroll-behavior: contain; }
-    .pm-scroll:focus-visible { outline: none; }
+    .pm-scroll { outline-offset: -3px; }
     .pm-card img { display: block; width: 100%; margin-bottom: 10px; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; border-radius: 8px; background: var(--bg-inset); }
     .pm-card p { margin-bottom: 10px; }
-    .pm-card h2 { margin: 0 40px 6px 0; font-size: 17px; font-weight: 650; line-height: 1.3; color: var(--text-primary); overflow-wrap: break-word; }
-    .pm-card h2:focus-visible { outline: none; }
+    .pm-card h2 { margin: 0 40px 6px 0; font-size: 17px; font-weight: 650; line-height: 1.3; color: var(--text-primary); overflow-wrap: break-word; outline-offset: 3px; }
     .pm-card h3 { margin: 14px 0 2px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
     .pm-card .pm-list { margin: 0 -8px; }
     .pm-small { font-size: 13px; color: var(--text-muted); }
@@ -176,15 +177,13 @@ const STYLES = `
     .pm-link:hover { text-decoration: underline; }
     .pm-go { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; font-weight: 600; color: var(--on-accent); background: var(--accent); border-radius: 8px; text-decoration: none; }
     .pm-go:hover { background: var(--accent-hover); }
-    .pm .pm-go:focus-visible { outline-offset: 2px; }
+    .pm .pm-go { outline-offset: 2px; }
     .pm-all { margin-top: 12px; }
     .pm-all summary { font-size: 13px; color: var(--accent-light); cursor: pointer; }
     .pm-close { position: absolute; right: 8px; top: 8px; z-index: 1; width: 32px; height: 32px; font: inherit; font-size: 18px; line-height: 1; color: var(--text-primary); background: var(--bg-panel); border: 1px solid var(--border-secondary); border-radius: 8px; cursor: pointer; }
     .pm-close:hover { background: var(--bg-surface); }
 
     .pm[data-layout="below"] .pm-card img { aspect-ratio: 16 / 6; }
-    /* There the card lies over them. */
-    .pm:not([data-layout="wide"]):has(> .pm-card:not([hidden])) .pm-zoom { display: none; }
 
     /* The lists are behind a button, and open they lie over the map. */
     .pm[data-folded] .pm-side { padding: 8px; }
