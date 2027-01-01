@@ -13,6 +13,7 @@ import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
 import { underHand, type By } from "./map-hand.ts";
+import { answerAreas } from "./map-find.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
 import { layoutOf, middleOf, numbersRoom, type Frame, type Layout } from "./map-layout.ts";
 import { madeText, pagesText, waitingText } from "./map-lists.ts";
@@ -120,7 +121,7 @@ function run(map: MapModel, wiki: string): void {
       panels.show(s, keeper.layout());
       late.open(pageOf(map, s));
       // What came or went makes room for other names: none is held back for having been there a moment ago.
-      if (memory) memory = { ...memory, lost: new Map() };
+      if (memory) memory = { ...memory, lost: new Map(), view: null };
       cover();
     },
     sideHigh: () => el("mapSide").offsetHeight,
@@ -180,7 +181,7 @@ function run(map: MapModel, wiki: string): void {
       stale = false;
     }
     const room = lists ? null : numbersRoom(layout, { card: open, searching: found !== null });
-    const asked: NamesAsked = { map, view, frame: layout.rest, measure: wide, covered, chosen: pageOf(map, s), hits, numbers: room, memory };
+    const asked: NamesAsked = { map, view, frame: layout.rest, measure: wide, covered, chosen: pageOf(map, s), hits, named: found ? answerAreas(found) : [], numbers: room, flies: camera.flies(), memory };
     // The whole map with nothing open always has the names it came with, and on the way there they go to their spots.
     if (s.at === "whole" && !open && !found) {
       if (camera.moving()) {

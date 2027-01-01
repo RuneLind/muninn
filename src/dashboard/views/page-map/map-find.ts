@@ -64,6 +64,9 @@ export function mostIn(pages: readonly MapPage[]): { area: MapArea; count: numbe
   return some.length * 3 >= pages.length ? { area, count: some.length } : null;
 }
 
+/** The areas the answer is about: where most of the pages are, and the one that was found when it is the only one. */
+export const answerAreas = ({ areas, pages }: Found): MapArea[] => [...new Set([mostIn(pages)?.area, areas.length === 1 ? areas[0] : undefined])].filter((a) => a !== undefined);
+
 export const byNewest = (a: MapPage, b: MapPage): number => (a.day === b.day ? b.links - a.links : a.day < b.day ? 1 : -1);
 
 /** The new pages, a group for each day, the newest first. */

@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { PageMapAnswer, PageMapPage } from "../../../wiki/work-map/page-map-types.ts";
 import { HUB, LONE, NORWEGIAN, TWINS } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { harbourAnswer } from "./map-fixture.ts";
-import { findOnMap, HITS_FIRST, isSearch, mostIn, newByDay } from "./map-find.ts";
+import { answerAreas, findOnMap, HITS_FIRST, isSearch, mostIn, newByDay } from "./map-find.ts";
 import { areaCardHtml, areaListHtml, areaPagesHtml, dayText, hitsHtml, hitsText, lateHtml, lostText, madeText, newListHtml, numbersHtml, pageCardHtml, waitingText, whereHtml } from "./map-lists.ts";
-import { mapModel } from "./map-model.ts";
+import { mapModel, type MapArea, type MapPage } from "./map-model.ts";
 import { readPages } from "./map-read.ts";
 
 const answer = await harbourAnswer(), map = mapModel(answer), none: ReadonlySet<string> = new Set();
@@ -110,13 +110,17 @@ describe("the lists", () => {
   test("the line over the hits says how many there are, and where most are", () => {
     const [a, b, c] = [0, 1, 2].map((i) => map.pages.filter((p) => p.inArea.index === i)), of = (...pages: (typeof map.pages)[]) => ({ areas: [], pages: pages.flat() });
     expect([of(a!.slice(0, 1)), of(a!.slice(0, 3)), of(a!.slice(0, 2), b!.slice(0, 4)), of(a!.slice(0, 2), b!.slice(0, 1), c!.slice(0, 1), map.pages.filter((p) => p.inArea.index > 2 && p.links > 0).slice(0, 3)), { areas: [], pages: [] }].map(hitsText)).toEqual([
-      "1 page on the map", "3 pages, all in Boats and ferries", "6 pages, 4 of them in Fish and the evening market", expect.stringMatching(/^7 pages/),
+      "1 page found by title, other name or tag", "3 pages found by title, other name or tag, all in Boats and ferries", "6 pages found by title, other name or tag, 4 of them in Fish and the evening market", "7 pages found by title, other name or tag",
       "No area has these words in its name, and no page in its title, other names or tags.",
     ]);
-    expect(hitsText({ areas: [map.areas[4]!], pages: [] })).toBe("1 area on the map");
-    expect(hitsText({ areas: map.areas.slice(0, 2), pages: a!.slice(0, 1) })).toBe("2 areas and 1 page on the map");
+    expect(hitsText({ areas: [map.areas[4]!], pages: [] })).toBe("1 area found by name, and no page by title, other name or tag");
+    expect(hitsText({ areas: map.areas.slice(0, 2), pages: a!.slice(0, 1) })).toBe("2 areas and 1 page found by title, other name or tag");
     // A third counts, and less does not.
     expect([mostIn([...a!.slice(0, 2), b![0]!, c![0]!, map.areas[3]!.pages[0]!, map.areas[4]!.pages[0]!])?.count, mostIn([...a!.slice(0, 2), b![0]!, c![0]!, ...[3, 4, 5].map((i) => map.areas[i]!.pages[0]!)])]).toEqual([2, null]);
+  });
+  test("the areas the answer is about: where most of the pages are, and the only one that was found", () => {
+    const [a, b, c] = map.areas as [MapArea, MapArea, MapArea], ids = (areas: MapArea[], pages: MapPage[]) => answerAreas({ areas, pages }).map((x) => x.id);
+    expect([ids([], a.pages), ids([b], a.pages), ids([a], a.pages), ids([b, c], a.pages), ids([b], []), ids([b, c], []), ids([], [])]).toEqual([["a0"], ["a0", "a1"], ["a0"], ["a0"], ["a1"], [], []]);
   });
   test("a page one has read says so in each list", () => {
     const read = new Set([LONE]), lone = page(LONE), mark = `<i class="pm-read">read</i>`;

@@ -177,6 +177,9 @@ describe("less motion", () => {
 test("a push glides on, slower and slower, and a press stops it", () => {
   const b = fakeBrowser(map, wide, { address: "#at=0%2C0%2C4", kept: null }), ways: number[] = [];
   b.keeper.push([1, 0]);
+  const c = fakeBrowser(map, wide);
+  c.act(FLY.area!);
+  expect([b, c].map(({ keeper: { camera } }) => [camera.moving(), camera.flies()])).toEqual([[true, false], [true, true]]);
   for (let i = 0; i < 6; i++) { const { x, k } = view(b); b.wait(96); ways.push((x - view(b).x) * k); }
   for (let i = 1; i < ways.length; i++) expect(ways[i]!).toBeLessThan(ways[i - 1]! * 0.8);
   expect(ways[0]).toBeGreaterThan(40);

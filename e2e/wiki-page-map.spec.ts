@@ -120,7 +120,7 @@ test("with the keyboard only: search, open, close, and read every page of an are
   for (let i = 0; i < 60 && !(await page.locator("#mapFind").evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(page.locator("#mapFind")).toBeFocused();
   await page.keyboard.type("kjokkengarden");
-  await expect(page.locator("#mapHitsSaid")).toHaveText("1 page on the map");
+  await expect(page.locator("#mapHitsSaid")).toHaveText("1 page found by title, other name or tag");
   await page.keyboard.press("ArrowDown");
   await expect(page.locator("#mapHits button").first()).toBeFocused();
   await page.keyboard.press("Enter");

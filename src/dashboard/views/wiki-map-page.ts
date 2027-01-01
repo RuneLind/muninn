@@ -196,10 +196,13 @@ const STYLES = `
     .pm[data-folded] .pm-row { margin: 0; }
     .pm[data-folded] :is(.pm-row input, .pm-btn, .pm-go) { height: 44px; }
     .pm[data-folded] .pm-zoom .pm-btn { min-width: 44px; }
-    .pm[data-layout="phone"] .pm-side:not(.pm-open) .pm-list { max-height: 30dvh; }
+    .pm[data-layout="phone"] .pm-side:not(.pm-open) .pm-list { max-height: calc(30dvh - 50px); }
     .pm[data-layout="phone"] .pm-card img { aspect-ratio: 16 / 7; }
     /* So low that the line about the hits would take the map's room over the card: it is still there to be read aloud. */
     .pm[data-layout="phone"][data-short]:has(.pm-card:not([hidden])) #mapHitsSaid { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+    /* There the way on over the hits is one line, or no hit would be in sight. A finger still has its 44 pixels. */
+    .pm[data-folded][data-short] .pm-side:not(.pm-open) .pm-status:not(:empty) { padding: 5px 8px; }
+    .pm[data-folded][data-short] .pm-inside { position: relative; z-index: 1; margin: -13px 4px; padding: 0 4px; color: var(--accent-light); background: none; border: 0; }
     .pm[data-layout="low"] .pm-card { z-index: 1; }
     .pm[data-layout="low"] :is(.pm-row input, #mapLists) { padding: 0 9px; }
     /* So low that the lists have no room of their own: then the panel scrolls whole. */

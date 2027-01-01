@@ -2,8 +2,9 @@
  * The names on the map: which are drawn, and where. They are placed one at a
  * time, the most important first, never on top of another, and with at most a
  * third of the letters on another area's land. A name that was drawn keeps its
- * spot while there is room, or it would jump at each step of the zoom. No DOM:
- * the letters are measured by the caller.
+ * spot while there is room. When the map is moved and the room is gone the name
+ * goes away: in another spot it would jump. No DOM: the letters are measured by
+ * the caller.
  */
 import { insideRings } from "../../../wiki/work-map/page-map-land.ts";
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
@@ -26,6 +27,8 @@ const HITS_NAMED = 14, TITLES_MOST = 260;
 const NEW_NEEDS = 2;
 /** The same for a name that takes over from its number, or the two would change places at each step. */
 const NAME_NEEDS = 6;
+/** How near the side of the screen a name is pushed in to, and how far outside its own spot can be before the push gives way. */
+const EDGE = 6, OUT_LEFT = 30, OUT_RIGHT = 10;
 
 export type NameOf = { page: MapPage } | { area: MapArea } | { place: MapPlace };
 
@@ -58,8 +61,12 @@ export interface NamesAsked {
   covered: readonly Box[];
   chosen: MapPage | null;
   hits: readonly MapPage[] | null;
+  /** The areas that the line over the hits names: their names go before the titles of the hits. */
+  named: readonly MapArea[];
   /** Room for the list that explains the numbers; without it there are none. */
   numbers: NumbersRoom | null;
+  /** The map is on its way: a name without room finds another spot, so that it ends with as many as there is room for. */
+  flies: boolean;
   /** From the picture before; null for the first. */
   memory: NamesMemory | null;
 }
@@ -67,6 +74,8 @@ export interface NamesAsked {
 /** What one picture has to know of the one before, so that names do not flicker. */
 export interface NamesMemory {
   names: ReadonlyMap<string, DrawnName>;
+  /** Where the map stood. Null when something was opened or closed since: then the names may find new spots. */
+  view: View | null;
   /** Where the map stood when a name went away. */
   lost: ReadonlyMap<string, View>;
   bands: Bands;
@@ -111,8 +120,8 @@ const isPast = (zoom: number, limit: number, was = false): boolean => zoom >= (w
 export const isClose = (zoom: number, was: boolean): boolean => isPast(zoom, AREAS_TO, was);
 
 export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesMemory } {
-  const { map, view, frame, memory, chosen, hits } = asked;
-  const before = memory?.names ?? new Map<string, DrawnName>();
+  const { map, view, frame, memory, chosen, hits, named } = asked;
+  const was = memory?.view, before = memory?.names ?? new Map<string, DrawnName>();
   const at = project(view, frame);
   const zoom = at.zoom;
   const past = (limit: number, was: boolean | undefined) => isPast(zoom, limit, was);
@@ -122,10 +131,11 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
   const taken: Box[] = [...asked.covered, ...(numbers ? [numbers.box] : [])];
   const rings: Box[] = [];
 
+  const isNear = (v: View) => Math.abs(Math.log(view.k / v.k)) < BACK_AFTER && Math.hypot(view.x - v.x, view.y - v.y) * view.k < BACK_MOVED;
   /** It went away a moment ago, about here: not back yet. */
   const gone = (key: string) => {
-    const was = memory?.lost.get(key);
-    return was !== undefined && Math.abs(Math.log(view.k / was.k)) < BACK_AFTER && Math.hypot(view.x - was.x, view.y - was.y) * view.k < BACK_MOVED;
+    const from = memory?.lost.get(key);
+    return from !== undefined && isNear(from);
   };
   const free = (box: Box) => !taken.some((t) => crosses(box, t));
   const offScreen = (b: Box) => b[2] < frame.left - 20 || b[0] > frame.w || b[3] < 0 || b[1] > frame.h;
@@ -154,13 +164,18 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
     if (drawn.has(key)) return true;
     if (!again && gone(key)) return false;
     const [ax, ay] = [at.x(anchor), at.y(anchor)];
-    const inSight = "page" in of ? false : ax > frame.left - 30 && ax < frame.w + 10 && ay > 0 && ay < frame.h;
+    /** The left of a name. That of an area or a place is pushed in from the side of the screen, and less again for each pixel its spot is too far out. */
+    const held = Math.max(frame.left - OUT_LEFT, Math.min(frame.w + OUT_RIGHT, ax));
+    const across = (f: Form, by: number) => {
+      if ("page" in of) return ax + by;
+      const pushed = Math.max(EDGE, Math.min(frame.w - f.w - EDGE, held + by)) - held - by;
+      return ax + by + Math.sign(pushed) * Math.max(0, Math.abs(pushed) - Math.abs(ax - held));
+    };
     const all = forms.map(spots);
     const put = (form: number, spot: number, more: number, overRings: boolean, most = ABROAD_NEW): boolean => {
       const f = forms[form]!, s = all[form]![spot];
       if (!s) return false;
-      // The name of an area or a place that is in sight is pushed in from the edge of the screen.
-      const x = inSight ? Math.max(6, Math.min(frame.w - f.w - 6, ax + s[0])) : ax + s[0];
+      const x = across(f, s[0]);
       const box: Box = [x, ay + s[1], x + f.w, ay + s[1] + f.h];
       const room = wider(box, f.space + more);
       if (offScreen(box) || ("page" in of && (box[0] < 4 || box[2] > frame.w - 4)) || !free(room)) return false;
@@ -175,6 +190,8 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
       // A better form only where there is room to spare, so it does not come and go.
       for (let form = 0; form < Math.min(old.form, forms.length); form++) if (put(form, old.spot, 2 * NEW_NEEDS, false)) return true;
       if (old.form < forms.length && put(old.form, old.spot, 0, true, ABROAD)) return true;
+      // The map was only moved: in another spot it would jump, so it goes away, as in `gone`.
+      if (!again && !asked.flies && !("page" in of) && was && view.k === was.k && isNear(was)) return false;
     }
     const more = old || !before.size ? 0 : before.has(`number:${key.slice(5)}`) ? NAME_NEEDS : NEW_NEEDS;
     for (let form = 0; form < forms.length; form++) {
@@ -228,12 +245,21 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
     taken.push([x - r, y - r, x + r, y + r]);
   }
   const hitTitles = () => {
-    if (hits && zoom > 0.5) for (const p of hits.slice(0, HITS_NAMED)) title(p, true);
+    // One whose title is the name of an area that is already there has it once.
+    if (hits && zoom > 0.5) for (const p of hits.slice(0, HITS_NAMED)) if (p.inArea.namesake !== p || !drawn.has(`area:${p.inArea.id}`)) title(p, true);
   };
-  if (bands.close) hitTitles();
-
-  if (!bands.close) {
-    const small = zoom < 0.8, most = numbers ? numbers.columns * numbers.rows : 0, half = NUMBER_SIZE / 2;
+  const small = zoom < 0.8;
+  const asName = (area: MapArea, again = false): boolean => {
+    const size = (small ? 9.5 : 13) + (small ? 5 : 12) * Math.sqrt(Math.min(area.count, 400) / 240);
+    const whole = (text: string, part: number, space: number) => form(text, serif, Math.round(size * part * 10) / 10, small ? 12 : 15, 3, space);
+    const forms = [whole(area.name, 1, 4), whole(area.name, 0.84, 2), ...(area.short ? [whole(area.short, 0.84, 2)] : [])];
+    return add(`area:${area.id}`, { area }, area.at, forms, centred, { ink: area, centred: true, home: area }, again);
+  };
+  if (bands.close) {
+    for (const area of named) written(area) || asName(area);
+    hitTitles();
+  } else {
+    const most = numbers ? numbers.columns * numbers.rows : 0, half = NUMBER_SIZE / 2;
     let told = 0;
     /** Where an area's number can be placed from: the parts of its land that are in sight. */
     const anchors = new Map<MapArea, MapSpot[]>();
@@ -273,12 +299,6 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
       }
       return false;
     };
-    const asName = (area: MapArea, again = false): boolean => {
-      const size = (small ? 9.5 : 13) + (small ? 5 : 12) * Math.sqrt(Math.min(area.count, 400) / 240);
-      const whole = (text: string, part: number, space: number) => form(text, serif, Math.round(size * part * 10) / 10, small ? 12 : 15, 3, space);
-      const forms = [whole(area.name, 1, 4), whole(area.name, 0.84, 2), ...(area.short ? [whole(area.short, 0.84, 2)] : [])];
-      return add(`area:${area.id}`, { area }, area.at, forms, centred, { ink: area, centred: true, home: area }, again);
-    };
     const largest = [...map.areas].sort((a, b) => b.count - a.count || a.index - b.index);
     const [takenBefore, drawnBefore] = [taken.length, [...drawn]];
     // Those that had a number keep its place until there is room for the name.
@@ -289,7 +309,8 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
       drawn.clear();
       told = 0;
       for (const [key, n] of drawnBefore) drawn.set(key, n);
-      for (const area of largest) if (squeezed.has(area) && !asNumber(area)) asName(area);
+      for (const area of named) written(area) || asName(area);
+      for (const area of largest) if (squeezed.has(area) && !drawn.has(`area:${area.id}`) && !asNumber(area)) asName(area);
       hitTitles();
       const had = squeezed.size;
       for (const area of largest) {
@@ -314,7 +335,8 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
   }
   if (bands.places) {
     for (const place of [...map.places].sort((a, b) => b.count - a.count || a.index - b.index)) {
-      if (written(place) || (!bands.close && place.inArea.single)) continue;
+      const area = drawn.has(`area:${place.inArea.id}`);
+      if (written(place) || ((area || !bands.close) && place.inArea.single) || (area && place.name === place.inArea.name)) continue;
       if (bands.close && place.namesake) {
         title(place.namesake, false);
         continue;
@@ -337,7 +359,7 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
   }
   const lost = new Map([...(memory?.lost ?? [])].filter(([key]) => !drawn.has(key) && gone(key)));
   for (const [key] of before) if (!drawn.has(key) && !lost.has(key)) lost.set(key, view);
-  return { names: [...drawn.values()], memory: { names: drawn, lost, bands } };
+  return { names: [...drawn.values()], memory: { names: drawn, view, lost, bands } };
 }
 
 const spread = new WeakMap<NamesAsked["measure"], Map<string, number[]>>();

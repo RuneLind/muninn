@@ -113,14 +113,15 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       lost.textContent = s.lost ? html.lostText(s.lost) : "";
       said.textContent = found ? html.hitsText(found) : "";
       const none = found !== null && !found.pages.length && !found.areas.length;
-      inside.hidden = !none || !window.__find || !document.getElementById(NAV_FIND_ID);
+      const away = !found || (l.folded && cards);
+      inside.hidden = away || !window.__find || !document.getElementById(NAV_FIND_ID);
       if (found) put(hits, html.hitsHtml(found, s.all, read()));
       if (searched !== s.find) {
         hits.scrollTop = 0;
         scrolls.forget("hits");
       }
       searched = s.find;
-      hits.hidden = !found || none || (l.folded && cards);
+      hits.hidden = away || none;
       el("mapMore").hidden = found !== null || (l.folded && !open);
       for (const b of root.querySelectorAll<HTMLElement>("[data-tab]")) b.setAttribute("aria-pressed", String(b.dataset.tab === s.list));
       put(el("mapNew"), html.newListHtml(map, read()));

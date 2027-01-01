@@ -21,6 +21,8 @@ export interface Camera {
   whole(): View;
   limits(): Limits;
   moving(): boolean;
+  /** It has a goal. A glide after a push has none. */
+  flies(): boolean;
   /** A finger or the button is down. */
   held(): boolean;
   size(layout: Layout): void;
@@ -86,6 +88,7 @@ export function createCamera(reach: Box, first: Layout): Camera {
     whole: () => whole,
     limits: () => limits,
     moving: () => held === null && (flight !== null || glide !== null),
+    flies: () => flight !== null,
     held: () => held !== null,
     size(l) {
       layout = l;

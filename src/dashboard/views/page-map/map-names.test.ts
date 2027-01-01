@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { insideRings } from "../../../wiki/work-map/page-map-land.ts";
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
-import { HUB } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
+import { HUB, LONE } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
@@ -20,7 +20,7 @@ type Screen = readonly [number, number];
 const roomFor = ([w, h]: Screen, searching = false) => numbersRoom(layoutOf(w, h, w < 900), { card: false, searching });
 
 const picture = (view: View, screen: Screen, more: Partial<NamesAsked> = {}) =>
-  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, numbers: roomFor(screen), memory: null, ...more });
+  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], numbers: roomFor(screen), flies: false, memory: null, ...more });
 const names = (...a: Parameters<typeof picture>) => picture(...a).names;
 const crosses = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
@@ -163,6 +163,78 @@ test("a zoom that swings a little brings no name back twice", () => {
     }
     expect({ screen, limit, twice: [...back].filter(([, n]) => n > 1) }).toEqual({ screen, limit, twice: [] });
   }
+});
+
+/** How far a name went beside the map. One that is written larger in its place has its middle or a side where it was. */
+const went = (n: DrawnName, was: DrawnName, dx: number, dy: number) => {
+  const by = (i: number, j: number, d: number) => Math.min(...[n.box[i]! - was.box[i]!, n.box[j]! - was.box[j]!, (n.box[i]! + n.box[j]! - was.box[i]! - was.box[j]!) / 2].map((v) => Math.abs(v - d)));
+  return Math.hypot(by(0, 2, dx), by(1, 3, dy));
+};
+
+test.each(SCREENS)("moved a pixel at a time the map takes the names of areas and places with it, out over the side too, on a screen of %i pixels", (w, h) => {
+  let out = 0, seen = 0;
+  const jumps: string[] = [];
+  for (const zoom of [0.9, 1.8]) for (const area of map.areas.slice(0, 2)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1]] as const) {
+    let memory: NamesMemory | null = null, last = new Map<string, DrawnName>();
+    for (let i = 0; i < w / 2 + 90; i++) {
+      const p = picture({ x: area.at[0] - (dx * i) / (zoom * UNIT), y: area.at[1] + (dy * i) / (zoom * UNIT), k: zoom * UNIT }, [w, h], { memory });
+      for (const n of p.names) {
+        const was = last.get(n.key);
+        if (!was || "page" in n.of || n.number !== undefined) continue;
+        seen++;
+        if (n.box[0] < 0 || n.box[2] > w) out++;
+        if (went(n, was, dx, dy) > 4) jumps.push(`${n.key} at ${zoom}: ${was.box.map(Math.round)} to ${n.box.map(Math.round)}`);
+      }
+      memory = p.memory;
+      last = new Map(p.names.map((n) => [n.key, n]));
+    }
+  }
+  expect(jumps).toEqual([]);
+  expect(seen).toBeGreaterThan(2_000);
+  expect(out).toBeGreaterThan(100);
+});
+
+test("the name of an area whose middle is near the side of the screen stands whole inside it", () => {
+  const [area] = map.areas as [MapArea];
+  for (const px of [12, 378]) {
+    const at = project({ x: 0, y: 0, k: UNIT }, restingFrame(390, 796)), n = names({ x: area.at[0] - at.spot(px, 0)[0], y: area.at[1], k: UNIT }, [390, 796]).find((m) => m.key === "area:a0")!;
+    expect([px, n.box[0] >= 6, n.box[2] <= 384]).toEqual([px, true, true]);
+  }
+});
+
+test("a name that lost its spot goes away when the map was moved by hand, and finds another on a flight, at another zoom, far off, when something was opened and where no list tells its number", () => {
+  const view = wholeMap(map.reach, restingFrame(1440, 850)), first = picture(view, [1440, 850]), area = first.names.find((n) => n.key === "area:a0")!, [l, t, , b] = area.box;
+  // A panel over its first letter, and a name that only was there before.
+  const has = (more: Partial<NamesAsked>, v = view) => names(v, [1440, 850], { covered: [[l - 2, t, l + 2, b]], memory: before(first, area.key), ...more }).some((n) => n.key === area.key);
+  expect([has({}), has({ flies: true }), has({}, { ...view, k: view.k * 1.01 }), has({ memory: { ...before(first, area.key), view: null } }), has({ memory: { ...before(first, area.key), view: { ...view, x: view.x + 1 } } }), has({ numbers: null })]).toEqual([false, true, true, true, true, true]);
+});
+
+test("the area that the answer names has its name before the titles of the hits, close by too", () => {
+  let asked = 0, without = 0;
+  for (const screen of [...SCREENS, [844, 341]] as Screen[]) for (const area of map.areas) for (const zoom of [0.9, 1.3, 1.8, 2.5, 3.4]) {
+    // So many around its middle that their titles fill it.
+    const view = { x: area.at[0], y: area.at[1], k: zoom * UNIT }, hits = area.pages.toSorted((p, q) => Math.hypot(p.at[0] - view.x, p.at[1] - view.y) - Math.hypot(q.at[0] - view.x, q.at[1] - view.y)), numbers = roomFor(screen, true);
+    const told = (named: MapArea[]) => names(view, screen, { hits, named, numbers }), l = told([area]);
+    expect({ screen, area: area.name, zoom, named: l.some((n) => n.key === `area:${area.id}`), ...faults(l, view, screen, numbers) }).toEqual({ screen, area: area.name, zoom, named: true, ...NONE });
+    expect(l.filter((n) => n.lines.join(" ") === area.name)).toHaveLength(1);
+    asked++;
+    if (!told([]).some((n) => n.key === `area:${area.id}`)) without++;
+  }
+  expect(without).toBeGreaterThan(asked / 3);
+});
+
+test("an area named after a page that is found too has its name once, and where there is no room for it its number", () => {
+  const { answer } = map, hub = map.byPath.get(HUB)!, own = mapModel({ ...answer, areas: answer.areas.map((a) => (a.id === "a0" ? { ...a, name: hub.title, short: undefined, by: "page" as const, ref: HUB } : a)) });
+  const page = own.byPath.get(HUB)!, [area] = own.areas as [MapArea], ask = (zoom: number, more: Partial<NamesAsked> = {}) => names({ x: area.at[0], y: area.at[1], k: zoom * UNIT }, [1440, 850], { map: own, hits: [page], named: [area], ...more });
+  for (const zoom of [1, 2, 3.4]) expect(ask(zoom).filter((n) => n.lines.join(" ") === hub.title).map((n) => n.key)).toEqual(["area:a0"]);
+  const twin = mapModel({ ...answer, places: answer.places.map((p) => (p.id === "a0-1" ? { ...p, name: map.areas[0]!.name } : p)) }), called = (named: MapArea[]) => ask(3.4, { map: twin, hits: [twin.byPath.get(LONE)!], named }).filter((n) => n.lines.join(" ") === twin.areas[0]!.name).map((n) => n.key);
+  expect([called([]), called([twin.areas[0]!])]).toEqual([["place:a0-1"], ["area:a0"]]);
+  // An area's only place says nothing more than the area does.
+  const apart = mapModel({ ...answer, places: answer.places.map((p) => (p.area === "a4" ? { ...p, at: [p.at[0], p.at[1] - 0.05] } : p)) }), bread = apart.areas[4]!, view = { x: bread.at[0], y: bread.at[1], k: 3.4 * UNIT };
+  expect([[], [bread]].map((named) => names(view, [1440, 850], { map: apart, hits: [], named }).filter((n) => "area" in n.of || ("place" in n.of && n.of.place.inArea === bread)).map((n) => n.key))).toEqual([["place:a4-0"], ["area:a4"]]);
+  // Strips of panels so close that only a number goes between them.
+  const strips = Array.from({ length: 40 }, (_, i): Box => [0, i * 24, 1440, i * 24 + 3]);
+  expect(ask(1, { covered: strips, numbers: { ...roomFor([1440, 850])!, box: [0, 840, 10, 850] } }).filter((n) => "area" in n.of && n.of.area === area).map((n) => n.key)).toEqual(["number:a0"]);
 });
 
 test("standing still, nothing moves", () => {

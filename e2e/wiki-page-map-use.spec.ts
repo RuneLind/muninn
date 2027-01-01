@@ -753,6 +753,31 @@ test.describe("the search", () => {
     await expect(page.locator("#mapHitsSaid[role=status]")).toHaveCount(1);
   });
 
+  test("the answer says what was looked at, has the way on over the hits, and the area it names has its name on the map", async ({ page }) => {
+    const { name, id } = map.areas[6]!, box = async (of: string) => (await page.locator(of).first().boundingBox())!;
+    for (const [width, height] of [[1440, 900], [390, 844], [844, 390]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto("about:blank");
+      await open(page);
+      await page.locator("#mapFind").fill("maps");
+      const said = page.locator("#mapHitsSaid"), inside = page.getByRole("button", { name: "Search inside the pages" });
+      await expect(said).toHaveText(new RegExp(`^\\d+ pages found by title, other name or tag, all in ${name}$`));
+      const [line, button, hit] = [await box("#mapHitsSaid"), await box("#mapInside"), await box("#mapHits button")], list = await box("#mapHits"), middle = button.y + button.height / 2;
+      // On a low window its room for a finger reaches over the line and the first hit, its words do not.
+      expect({ width, under: middle > line.y + line.height, over: middle < hit.y, whole: hit.y + hit.height <= list.y + list.height + 1 }).toEqual({ width, under: true, over: true, whole: true });
+      // Two lines at most, with the room around them, and a wide font's.
+      if (width === 390) expect(line.height).toBeLessThan(62);
+      await expect.poll(() => page.evaluate((key) => window.__pageMap!.view().k > 390 && window.__pageMap!.names().some((n) => n.key === key), `area:${id}`)).toBe(true);
+      await page.locator("#mapHits [data-page]").first().click();
+      await expect(card(page)).toBeVisible();
+      await expect(inside).toBeVisible({ visible: width > 700 && height > 480 });
+      await page.goBack();
+      await inside.click();
+      await expect(page.locator("#wikiFindInput")).toHaveValue("maps");
+      await expect(page.locator("#wikiFindInput")).toBeFocused();
+    }
+  });
+
   test("the whole map with a card or hits is in the part that is free", async ({ page }) => {
     for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await page.setViewportSize({ width, height });

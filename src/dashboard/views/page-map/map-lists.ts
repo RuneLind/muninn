@@ -58,13 +58,13 @@ export function hitsHtml({ areas, pages }: Found, all: boolean, read: ReadPages)
   );
 }
 
-/** How many there are, and where most of them are when one area has a third. */
+/** How many there are, what was looked at, and where most of them are when one area has a third. */
 export function hitsText({ areas, pages }: Found): string {
   if (!areas.length && !pages.length) return "No area has these words in its name, and no page in its title, other names or tags.";
   const named = areas.length ? `${number(areas.length)} ${areas.length === 1 ? "area" : "areas"}` : "";
-  if (!pages.length) return `${named} on the map`;
-  const most = mostIn(pages), where = !most ? " on the map" : most.count === pages.length ? `, all in ${most.area.name}` : `, ${number(most.count)} of them in ${most.area.name}`;
-  return `${named ? `${named} and ` : ""}${pagesText(pages.length)}${where}`;
+  if (!pages.length) return `${named} found by name, and no page by title, other name or tag`;
+  const most = mostIn(pages), where = !most ? "" : most.count === pages.length ? `, all in ${most.area.name}` : `, ${number(most.count)} of them in ${most.area.name}`;
+  return `${named ? `${named} and ` : ""}${pagesText(pages.length)} found by title, other name or tag${where}`;
 }
 
 /** An area's name in the list of numbers: the short one, where there is such. */
