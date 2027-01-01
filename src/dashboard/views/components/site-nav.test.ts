@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { setHomeShowsDay } from "../../home-day.ts";
+import { setPageMapShown } from "../../page-map-shown.ts";
 import { ROUTE_GROUPS, type RouteGroup } from "../../route-groups.ts";
 import { renderSearchSlidesPage } from "../search-slides-page.ts";
 import { renderNav } from "../shared-styles.ts";
 import { renderSummariesDiscoverPage } from "../summaries-discover-page.ts";
 import { renderSummariesPromptsPage } from "../summaries-prompts-page.ts";
 import { renderWikiGardenerPage } from "../wiki-gardener-page.ts";
-import { menuFor, siteHeaderHtml, type NavPage, type SiteHeaderOptions } from "./site-nav.ts";
+import { menuFor, ownPages, siteHeaderHtml, type NavPage, type SiteHeaderOptions } from "./site-nav.ts";
+import { ownPagesFor } from "./wiki-find.ts";
 
 const QUIZ = "/wiki?wiki=w&quiz=1";
-beforeEach(() => setHomeShowsDay(() => true));
-afterEach(() => setHomeShowsDay(() => false));
+beforeEach(() => { setHomeShowsDay(() => true); setPageMapShown(() => true); });
+afterEach(() => { setHomeShowsDay(() => false); setPageMapShown(() => false); });
 
 const header = (over: Partial<SiteHeaderOptions> = {}) => siteHeaderHtml({ active: "chat", profile: "default", extra: "", theme: "", ...over });
 /** «address label», and «*» for the page one is on, as the row, the panel under «More» and the sheet show them. */
@@ -25,7 +27,7 @@ const panel = (html: string) => groups(part(html, '<div class="nav-more-panel"',
 const sheet = (html: string) => part(html, '<nav class="nav-sheet"', "</nav>");
 
 const ROW = ["/ Today", "/wiki Wiki", "/chat Chat", "/summaries Summaries", "/search/slides Slides", "/research Research", "/search Search", "/plans Plans"];
-const KNOWLEDGE = ["Knowledge", "/wiki/gardener Gardener", "/summaries/discover Discover", "/graph Graph", "/answer-checks Answer checks"];
+const KNOWLEDGE = ["Knowledge", "/wiki/gardener Gardener", "/summaries/discover Discover", "/wiki/map Map", "/graph Graph", "/answer-checks Answer checks"];
 const SETUP = ["Setup and tools", "/models Models", "/indexing Indexing", "/summaries/prompts Capture prompts", "/jira Jira", "/serena Serena", "/mcp-debug MCP Debug", "/benchmark Benchmark"];
 
 describe("the menu", () => {
@@ -42,6 +44,27 @@ describe("the menu", () => {
     expect(row(html)).toEqual(["/ Dashboard *", ...ROW.slice(1)]);
     expect(panel(html)[0]).toEqual(["Is it working?", "/agents Agents", "/traces Traces", "/logs Logs", "/usage Usage"]);
     expect(html).toContain('<span class="nav-here">Dashboard</span>');
+  });
+
+  test("the map has a row only where the wiki has one, and never on nais", () => {
+    expect(row(header({ active: "map" })).at(-1)).toBe("/wiki/map Map *");
+    expect(renderNav("chat", { profile: "nais" })).not.toContain("/wiki/map");
+    // Nor is the disk asked there.
+    let asked = 0;
+    setPageMapShown(() => (asked++, true));
+    renderNav("chat", { profile: "nais" });
+    expect(asked).toBe(0);
+    setPageMapShown(() => false);
+    expect(panel(header())[1]).toEqual(KNOWLEDGE.filter((l) => !l.includes("map")));
+    expect(renderNav("chat")).not.toContain("/wiki/map");
+  });
+
+  test("«map» and «kart» find the map alone where it has a row, and else the graph; «graf» is always the graph", () => {
+    const found = (profile: "default" | "nais") => ["map", "kart", "graf"].map((typed) => ownPagesFor(typed, ownPages(profile)).map((p) => p.href));
+    const MAP = ["/wiki/map"], GRAPH = ["/graph"];
+    expect([found("default"), found("nais")]).toEqual([[MAP, MAP, GRAPH], [GRAPH, GRAPH, GRAPH]]);
+    setPageMapShown(() => false);
+    expect([found("default"), found("nais")]).toEqual([[GRAPH, GRAPH, GRAPH], [GRAPH, GRAPH, GRAPH]]);
   });
 
   test("nais has only what it serves, and its own name for the answer checks", () => {
@@ -79,7 +102,7 @@ describe("the menu", () => {
   test("a page is marked once in each list, and one under More also stands in the row, after Plans", () => {
     const { daily, more } = menuFor("default");
     const under = more.flatMap((g) => g.entries);
-    expect(new Set([...daily, ...under].map((e) => e.page)).size).toBe(24);
+    expect(new Set([...daily, ...under].map((e) => e.page)).size).toBe(25);
     for (const entry of [...daily, ...under]) {
       const html = header({ active: entry.page }), mine = `${entry.href} ${entry.label} *`, inMore = under.includes(entry);
       expect([entry.page, row(html)]).toEqual([entry.page, inMore ? [...ROW, mine] : ROW.map((l) => (mine.startsWith(l) ? mine : l))]);

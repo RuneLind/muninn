@@ -9,15 +9,17 @@ import {
 } from "./zone-inventory.ts";
 import { decideZone, inPathList, OPEN_ZONE_PATHS, USER_ZONE_PATHS } from "./zones.ts";
 import { setHomeShowsDay } from "../dashboard/home-day.ts";
+import { setPageMapShown } from "../dashboard/page-map-shown.ts";
 
 const FIXTURE = "src/auth/chat-page-zone-inventory.txt";
 
 const rows = parseZoneInventory(await readFile(FIXTURE, "utf8"));
-// The menu links to /status only where `/` shows the day. Making the dashboard's routes decides that for the
-// whole process, and another test file may have done so. So the list takes the page both ways.
+// The menu links to /status only where `/` shows the day, and to /wiki/map only where the wiki has a map. Making the
+// dashboard's routes decides both for the whole process, and another test file may have done so. So the list takes the page both ways.
 const urls = new Set<string>();
 for (const day of [true, false]) {
   setHomeShowsDay(() => day);
+  setPageMapShown(() => day);
   for (const url of await chatPageUrls()) urls.add(url);
 }
 

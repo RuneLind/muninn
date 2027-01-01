@@ -2090,5 +2090,5 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
   }
 
   render();
-  if (counts) sendOpening(PLANS_OPENED_PATH, PLANS_PAGE);
+  if (counts) sendOpening(PLANS_OPENED_PATH, { page: PLANS_PAGE });
 }

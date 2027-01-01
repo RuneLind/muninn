@@ -33,6 +33,7 @@ graph TB
 | Today | `/` | One day of the bot that saves: what was saved, the news, what waits. `?day=2026-12-25` is another day, `?bot=` another bot with a wiki. Only with auth off, where the summaries are served and the bot has a wiki; elsewhere an admin has the activity feed at `/` |
 | Activity Feed | `/status` | Real-time SSE activity feed, stats, goals, tasks, watchers, connectors, Slack analytics |
 | Wiki reader | `/wiki` | The wiki reader described in the [main README](../../README.md); `/wiki/gardener` holds the review cards and lint findings, `/wiki/issues` the Jira board |
+| Map | `/wiki/map` | Every page of a wiki on a drawn map with named areas, for a wiki with a `.page-map.json`: a search that finds areas and pages, the new pages, the areas with their numbers, and a card with a link for each page. Back takes away one choice at a time, and the address shows the same map to who gets it. The pages one opens from it are marked «read» in that browser. The nightly run (`WIKI_PAGE_MAPS`) places the pages. `?count=off` keeps a tester's opening out of the count |
 | Plans | `/plans` | Board over a wiki's `plans/` folder, by `plan_status` |
 | Summaries | `/summaries` | Captured summaries from every source, with re-run, prompts and the paste forms |
 | Models | `/models` | The active connector per bot, role overrides, repo sync status |

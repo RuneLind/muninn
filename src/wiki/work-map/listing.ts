@@ -19,6 +19,7 @@ import { EARLIER_PREVIEW_FILE } from "./earlier-preview.ts";
 import { EARLIER_COPY_FILE, EARLIER_FILE } from "./earlier.ts";
 import { EFFORTS_FILE, parseEffortsFile } from "./efforts-file.ts";
 import { readMapFile } from "./map-file.ts";
+import { PAGE_MAP_FILE } from "./page-map.ts";
 import { THEME_STORIES_FILE } from "./theme-story-schema.ts";
 import { WORK_MAP_FILE } from "./write.ts";
 
@@ -95,6 +96,11 @@ export async function workMapListingField(root: string | undefined): Promise<{ w
   const earlierAt = await earlierTimeOf(root);
   const previewAt = await previewTimeOf(root);
   return { workMap: { runAt, ...(earlierAt !== null ? { earlierAt } : {}), ...(previewAt !== null ? { previewAt } : {}) } };
+}
+
+/** Does the wiki have a page map? The start view's «Map» link asks (`/wiki/map`). A stat. */
+export async function pageMapListingField(root: string | undefined): Promise<{ pageMap?: true }> {
+  return root && (await firstTimeOf(root, [PAGE_MAP_FILE])) !== null ? { pageMap: true } : {};
 }
 
 /** The read slice's listing field (P6a): the marker for an `areas` map only,

@@ -1954,7 +1954,7 @@ function buildWikiPageCss(): string {
     .type-note { background: var(--text-disabled); }
 
     /* Start-view tabs (Hubs / Timeline) */
-    .wiki-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border-primary); margin: 18px 0 10px; }
+    .wiki-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border-primary); margin: 18px 0 10px; }
     .wiki-tab {
       padding: 6px 14px;
       font-size: 12.5px;
@@ -1964,6 +1964,7 @@ function buildWikiPageCss(): string {
       border: none;
       border-bottom: 2px solid transparent;
       font-family: inherit;
+      text-decoration: none;
     }
     .wiki-tab:hover { color: var(--text-primary); }
     .wiki-tab.active { color: var(--accent); border-bottom-color: var(--accent); }

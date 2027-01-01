@@ -112,6 +112,9 @@ const CASES: Case[] = [
   { url: "/serena", kinds: 17, rows: ".instance-card", margin: [24, ".page-header"] },
   { url: "/wiki/gardener", kinds: 47, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
   { url: "/wiki/issues", kinds: 24, rows: "#boardKeylessWrap td", margin: [24, ".board-wrap > *"] },
+  // A phone has the title, the lists and what explains the map behind «Lists».
+  { url: "/wiki/map", kinds: 2, rows: ".pm-ready #mapFind", elsewhere: { box: ".pm-side > :not(.pm-row), .pm-numbers, .pm-where", at: "#mapLists" } },
+  { url: "/wiki/map?wiki=bare", kinds: 3, rows: ".pm-none a", margin: [54.5, ".pm-none > *"] },
   { url: "/jira", kinds: 10, rows: ".ja-row", margin: [24, ".ja h1"] },
   { url: "/jira?draft=d1", kinds: 20, rows: ".ja-preview table", margin: [24, ".ja > *"] },
   { url: "/benchmark", kinds: 15, rows: ".runs-table td", margin: [24, ".run-form", ".runs-scroll"] },
@@ -392,6 +395,8 @@ const CUT_ON_A_PHONE: Record<string, string[]> = {
   "the question stands whole in the chat, the page is whole behind its link": [".src-head p.src-for", ".chat-explain-chip", ".chat-wiki-page"],
   "the chat's head has three lines for it when one opens it": [".thread-item-name"],
   "nowhere on a phone: the chat's list, head and side panel are left as they were": [".agt-peer", ".chat-description", ".chat-header-pill > span", ".chat-status", ".chat-title", ".ins-tool-name", ".sim-chat .rp-header span", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".thread-item-desc"],
+  "the map's line of where one is: the area stands whole in «Lists» and its card": [".pm-where"],
+  "nothing cut, or for a screen reader only; this test cannot read «:has»": ["body:has(> .pm)", '.pm[data-layout="phone"][data-short]:has(.pm-card:not([hidden])) #mapHitsSaid', ".pm[data-short]:has(.pm-open) .pm-side .pm-list"].map((s) => `${s} (this test cannot read it)`),
 };
 /**
  * The page's rules that cut a text at this width, less those that another rule takes back. The browser says which rule

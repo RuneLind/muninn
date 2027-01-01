@@ -11,7 +11,7 @@
  *  4. **Lists that lack a page.** A page written from outside muninn comes when the wikis are read again.
  *  5. **The reader keeps its own.** There the button opens the reader's palette, and `find-names` is never asked.
  *
- * Fixture: two temp wikis through `WIKI_EXTRA`, one bot without a wiki, huginn and claude-usage at closed ports, and the
+ * Fixture: two temp wikis through `WIKI_EXTRA` and a third with a map, one bot without a wiki, huginn and claude-usage at closed ports, and the
  * query log in a folder of its own. No model calls; nothing leaves the process.
  */
 import { test, expect, type Page } from "@playwright/test";
@@ -26,6 +26,7 @@ import { FIND_LAST_KEY, type FindNamesResponse } from "../src/dashboard/views/co
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { writeGardenWiki } from "./garden-wiki.ts";
 import { SETTLED_CREATED_LINE, settleWikiMtimes } from "./settled-wiki.ts";
 
 const PORT = e2ePort("find-box");
@@ -61,6 +62,7 @@ test.beforeAll(async () => {
     }
     await settleWikiMtimes(root);
   }
+  await writeGardenWiki((roots["box-garden"] = await dir("garden")));
   const bots = await dir("bots");
   await mkdir(path.join(bots, BOT));
   await writeFile(path.join(bots, BOT, "CLAUDE.md"), "# throwaway e2e bot, no wiki\n", "utf8");
@@ -112,7 +114,7 @@ const logged = async () => (await readFile(path.join(logDir, "queries.jsonl"), "
 
 /** Every page with the header but the reader. Not `/benchmark`: it reads a table `db/init.sql` does not make. */
 const PAGES = ["/", "/chat", "/summaries", "/search/slides", "/research", "/search", "/plans", "/agents", "/traces", "/logs", "/usage",
-  "/wiki/gardener", "/wiki/issues", "/summaries/discover", "/graph", "/answer-checks", "/models", "/indexing", "/summaries/prompts", "/jira", "/serena", "/mcp-debug"];
+  "/wiki/gardener", "/wiki/issues", "/wiki/map?wiki=box-garden", "/summaries/discover", "/graph", "/answer-checks", "/models", "/indexing", "/summaries/prompts", "/jira", "/serena", "/mcp-debug"];
 
 for (let at = 0; at < PAGES.length; at += 8) {
   const some = PAGES.slice(at, at + 8);
@@ -146,6 +148,32 @@ for (let at = 0; at < PAGES.length; at += 8) {
     expect(bad.flat()).toEqual([]);
   });
 }
+
+test("on the map, letters go in the box and the map stays; Escape closes the box alone, and the next key is the map's", async ({ page }) => {
+  await open(page, "/wiki/map?wiki=box-garden#page=sources/trees-01.md");
+  const canvas = page.locator("main canvas"), chosen = page.getByRole("heading", { name: "trees 01", exact: true });
+  const shown = () => canvas.evaluate((c: HTMLCanvasElement) => [location.hash, c.toDataURL()].join(" "));
+  const still = async () => {
+    let last = "";
+    await expect.poll(async () => { const now = await shown(), same = now === last; last = now; return same; }, { intervals: [300] }).toBe(true);
+    return last;
+  };
+  await expect(chosen).toBeVisible();
+  await canvas.focus();
+  const was = await still();
+  await press(page);
+  await expect(field(page)).toBeFocused();
+  // «+», «-» and «0» zoom the map.
+  await page.keyboard.type("-tree+0");
+  await expect(field(page)).toHaveValue("-tree+0");
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+  expect(await still() === was).toBe(true);
+  await expect(chosen).toBeVisible();
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press("-");
+  await expect.poll(async () => (await shown()) === was).toBe(false);
+});
 
 test("on Chat, with the box's code held back, every letter lands in the box, and Enter opens the page once it has come", async ({ page }) => {
   await open(page, chat);

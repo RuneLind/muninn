@@ -239,7 +239,7 @@ export function drawnPages(): Record<string, string> {
   return JSON.parse(execFileSync("bun", ["--no-env-file", "-e", `
     const a = ${JSON.stringify(asks)};
     const [l, r, d, v, s, sl, j, w, dc, t, u, g, p, c, b] = await Promise.all(["benchmark/list", "benchmark/retrieval-list", "benchmark/detail", "benchmark/live", "search", "search-slides", "jira", "wiki-board", "summaries-discover", "day", "usage", "wiki-gardener", "plans"].map((f) => import("./src/dashboard/views/" + f + "-page.ts")).concat(import("./src/chat/views/page.ts"), import("./src/plans/board.ts")));
-    const today = t.renderDayPage(a.day, a.place);
+    const today = t.renderDayPage(a.day, a.place), m = await import("./src/dashboard/views/wiki-map-page.ts");
     process.stdout.write(JSON.stringify({
       "/benchmark": await l.renderBenchmarkListPage(...a.list), "/benchmark/retrieval": r.renderRetrievalListPage(a.evals),
       "/benchmark/runs/r1": d.renderBenchmarkDetailPage(...a.detail), "/benchmark/cells/live/t1": await v.renderBenchmarkRunLivePage(a.live),
@@ -249,6 +249,8 @@ export function drawnPages(): Record<string, string> {
       "/usage": u.renderUsagePage(a.report, { role: null, logged: true }), "/usage/conversation/c1": u.renderConversationPage(a.talk, null, "a"),
       "/wiki/gardener": await g.renderWikiGardenerPage({ wikiBots: ["harbour"], selected: "harbour" }), "/plans": await p.renderPlansPage(b.buildBoardPayload(a.plans)), "/plans/river": await (await import("./src/dashboard/views/plans-river-page.ts")).renderPlansRiverPage(),
       "/chat?as=user": await c.renderChatPage({ role: "user" }),
+      "/wiki/map": await m.renderWikiMapPage({ wiki: "harbour" }), "/wiki/map?wiki=bare": await m.renderWikiMapPage({ wiki: "bare", refusal: "This wiki has no map." }),
+      "/api/wiki/page-map": JSON.stringify(await (await import("./src/dashboard/views/page-map/map-fixture.ts")).harbourAnswer()),
     }));
   `], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", maxBuffer: 20_000_000 }));
 }

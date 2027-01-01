@@ -40,7 +40,7 @@ test("a browser that refuses storage still obeys the address and counts the rest
   }
 });
 
-test("one JSON POST that names the page, and a fetch that throws at once does not get out", () => {
+test("one JSON POST that names what was opened, and a fetch that throws at once does not get out", () => {
   // A fetch that fails later is in e2e/plans-still.spec.ts: `bun test` does not
   // report the unhandled rejection a page would.
   const sent: Array<[unknown, RequestInit | undefined]> = [];
@@ -48,7 +48,7 @@ test("one JSON POST that names the page, and a fetch that throws at once does no
     sent.push([u, i]);
     throw new Error("at once");
   }) as never);
-  expect(() => sendOpening("/api/x/opened", "/x")).not.toThrow();
+  expect(() => sendOpening("/api/x/opened", { page: "/x" })).not.toThrow();
   expect(sent).toHaveLength(1);
   expect(sent[0]![0]).toBe("/api/x/opened");
   expect(sent[0]![1]).toMatchObject({ method: "POST", headers: { "content-type": "application/json" }, body: '{"page":"/x"}' });

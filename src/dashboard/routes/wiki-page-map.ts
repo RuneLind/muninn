@@ -1,14 +1,16 @@
 /**
- * What the page map's page asks (`src/wiki/work-map/page-map-types.ts` has the
- * addresses and the answers). It needs only the file `.page-map.json`, not
+ * The page map's page and what it asks (`src/wiki/work-map/page-map-types.ts`
+ * has the addresses and the answers). It needs only the file `.page-map.json`, not
  * `WIKI_PAGE_MAPS`, so a machine that never places a page answers the same.
  *
+ *  - `GET /wiki/map?wiki=`: the page, or one that says why there is no map.
  *  - `GET /api/wiki/page-map?wiki=`: 404 when the wiki has no map, 503 when the
  *    map cannot be read. Kept until the file, the index or the day changes.
  *  - `GET /api/wiki/page-map/card?wiki=&relPath=`: a page that is on the map, and
  *    no other. The picture only for a viewer who may see slides.
  *  - `POST /api/wiki/page-map/opened`: one line in the count of openings, for a
- *    wiki the body names and whose map can be read. A body is at most 4 KB.
+ *    wiki the body names and whose map can be read. Under `WIKI_DIR` the one wiki
+ *    has no name, and "" is it. A body is at most 4 KB.
  *
  * Reading a wiki again holds up the whole server for more than a second, so
  * both GETs answer from the index as it was last read, however old, and it is
@@ -26,6 +28,7 @@
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveServingProfile, type Config } from "../../config.ts";
@@ -45,12 +48,14 @@ import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapCa
 import { PAGE_MAP_FILE, parsePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { bestSlideOf } from "../../wiki/work-map/theme-pictures.ts";
 import { wikiToolsRegistered } from "../route-groups.ts";
+import { renderWikiMapPage } from "../views/wiki-map-page.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { slidesShown } from "./slides-shown.ts";
 import { createWikiListRefresher, wikiListRefresher } from "./wiki-list-refresher.ts";
 
 const log = getLog("dashboard", "page-map");
 const NOT_ON_MAP = "No page with that path is on the map.";
+const NO_WIKI = "No wiki is configured for that name.";
 const NO_MAP = "This wiki has no map.";
 const MAP_UNREADABLE = "The map of this wiki cannot be read.";
 /** Of 435 readings of large wikis in one machine's log, 56 took longer than `INDEX_TIMEOUT_MS`. */
@@ -60,6 +65,20 @@ const FIRST_INDEX_TIMEOUT_MS = 20_000;
 export const WIKI_PAGE_MAP_LOG_DIR = openedLogDir(process.env.WIKI_PAGE_MAP_LOG_DIR, "page-map");
 /** Room for any wiki's name, and no more. */
 const openedLimit = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "The body is too large." }, 413) });
+
+/** The oldest the menu's answer can be. */
+const MENU_ASKS_EVERY_MS = 10_000;
+/** Whether the wiki that `/wiki` opens has a map, for the menu, which asks on
+ *  every page: from memory, and of the disk when that answer is too old. */
+export function firstWikiHasMap(everyMs = MENU_ASKS_EVERY_MS): () => boolean {
+  let last: { file: string; has: boolean; at: number } | null = null;
+  return () => {
+    const root = resolveWikiRoot(resolveWikiRequest(getWikiRegistry(), undefined, undefined, process.env.WIKI_DIR).entry?.root);
+    const file = path.join(root, PAGE_MAP_FILE);
+    if (last?.file !== file || Date.now() - last.at >= everyMs) last = { file, has: existsSync(file), at: Date.now() };
+    return last.has;
+  };
+}
 
 /** The map as one version of the file has it; null when that cannot be read. */
 interface StoredMap {
@@ -164,7 +183,7 @@ export function registerWikiPageMapRoutes(
   /** The wiki a GET asks about with its map and index, or the answer that says why not. */
   const open = async (c: Context) => {
     const wiki = wikiOf(c.req.query("wiki"));
-    if (!wiki) return c.json({ error: "No wiki is configured for that name." }, 404);
+    if (!wiki) return c.json({ error: NO_WIKI }, 404);
     const file = await readMap(wiki.root);
     if (!file) return c.json({ error: NO_MAP }, 404);
     if (!file.map) return c.json({ error: MAP_UNREADABLE }, 503);
@@ -174,6 +193,15 @@ export function registerWikiPageMapRoutes(
     if (!index) return c.json({ error: "The pages of this wiki cannot be read." }, 503);
     return { ...wiki, map: file.map, version: file.version, index };
   };
+
+  app.get("/wiki/map", async (c) => {
+    const asked = c.req.query("wiki"), wiki = wikiOf(asked);
+    if (!wiki) return c.html(await renderWikiMapPage({ wiki: asked ?? "", refusal: NO_WIKI }), 404);
+    const file = await readMap(wiki.root);
+    if (!file) return c.html(await renderWikiMapPage({ wiki: wiki.name, refusal: NO_MAP }), 404);
+    if (!file.map) return c.html(await renderWikiMapPage({ wiki: wiki.name, refusal: MAP_UNREADABLE }), 503);
+    return c.html(await renderWikiMapPage({ wiki: wiki.name }));
+  });
 
   app.get(PAGE_MAP_PATH, compress({ encoding: "gzip" }), async (c) => {
     const got = await open(c);
@@ -219,8 +247,8 @@ export function registerWikiPageMapRoutes(
     const notJson = requireJsonRequest(c);
     if (notJson) return notJson;
     const body: unknown = await c.req.json().catch(() => null);
-    const named = body && typeof body === "object" && "wiki" in body && typeof body.wiki === "string" ? body.wiki.trim() : "";
-    const wiki = named ? wikiOf(named) : null;
+    const named = body && typeof body === "object" && "wiki" in body && typeof body.wiki === "string" ? body.wiki.trim() : null;
+    const wiki = named || (named === "" && process.env.WIKI_DIR?.trim()) ? wikiOf(named) : null;
     if (!wiki) return c.json({ error: "The body must name a wiki." }, 400);
     const file = await readMap(wiki.root);
     if (!file) return c.json({ error: NO_MAP }, 404);

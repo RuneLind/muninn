@@ -606,6 +606,7 @@ test("a page's title has one size and is whole on a small phone, and its labels,
     ["/jira", ".ja h1"],
     // The page of a wiki that is not there has the same head as a board.
     ["/wiki/issues?wiki=none", ".board-head h1"],
+    ["/wiki/map?wiki=none", ".pm-none h1"],
   ];
   const says: Record<string, [string, string]> = {
     "/traces": ["Traces", "What muninn has run, newest first. Open one to see its steps."],

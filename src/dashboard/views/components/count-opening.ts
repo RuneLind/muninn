@@ -12,6 +12,10 @@ import { sessionStore } from "./wiki-local-store.ts";
 
 const OFF_KEY = "muninn.count.off";
 
+/** For the head of a page whose bundle comes late or not at all: a script that remembers `?count=off` at once.
+ *  Without its tag, which would end the script of a bundle that has this file in it. */
+export const REMEMBER_COUNT_OFF = `try { if (new URLSearchParams(location.search).get("count") === "off") sessionStorage.setItem("${OFF_KEY}", "1"); } catch (e) {}`;
+
 /** `playwright-cli` hides `webdriver`; by default its user agent says `HeadlessChrome`. */
 const drivenByProgram = (nav: Pick<Navigator, "webdriver" | "userAgent">) => nav.webdriver === true || nav.userAgent.includes("Headless");
 
@@ -35,13 +39,13 @@ export function openingCounts(
   return !off && !drivenByProgram(nav);
 }
 
-/** Send one opening. A failure is nobody's concern on the page: it is dropped. */
-export function sendOpening(url: string, page: string): void {
+/** Send one opening, with what the page's own count asks for. A failure is nobody's concern on the page: it is dropped. */
+export function sendOpening(url: string, opened: object): void {
   try {
     void fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ page }),
+      body: JSON.stringify(opened),
       keepalive: true,
     }).catch(() => {});
   } catch {

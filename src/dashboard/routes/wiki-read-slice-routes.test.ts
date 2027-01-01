@@ -330,6 +330,12 @@ describe("wiki read slice — routes", () => {
     });
   });
 
+  test("the listing says that a wiki has a page map, and not on nais, which has no `/wiki/map`", async () => {
+    await Bun.write(path.join(ro, ".page-map.json"), "{}");
+    const marked = async (app: Hono) => ((await (await app.request("/api/wiki/pages?wiki=rowiki")).json()) as { pageMap?: true }).pageMap;
+    expect([await marked(appFor("default")), await marked(appFor("nais"))]).toEqual([true, undefined]);
+  });
+
   test("default (control): both wikis are served and listed", async () => {
     const app = appFor("default");
     expect((await app.request("/api/wiki/page?wiki=rwwiki&name=Widgets")).status).toBe(200);

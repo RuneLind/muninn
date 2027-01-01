@@ -66,7 +66,7 @@ import { readWikiAgentRules } from "../../wiki/discuss-agent.ts";
 import { egressRefusal, readonlyCandidateRoot } from "./wiki-egress.ts";
 import { agentLensFor, planCardConfigFromEnv } from "../../wiki/plan-card.ts";
 import { fellesPublishPayloadField } from "../../wiki/felles-publish.ts";
-import { effortsListingField, workMapListingField } from "../../wiki/work-map/listing.ts";
+import { effortsListingField, pageMapListingField, workMapListingField } from "../../wiki/work-map/listing.ts";
 import { areasPageLine } from "../../wiki/work-map/page-line.ts";
 import { registerWikiSeriesRoutes } from "./wiki-series-routes.ts";
 import { registerWikiGraphRoute } from "./wiki-graph.ts";
@@ -1737,6 +1737,8 @@ export function registerWikiReadRoutes(
       // work-map route), its kind read from the map itself; else a parsing
       // `.efforts.json` is, `slim: true` (rail tabs slice 5: `GET /api/wiki/efforts`).
       ...(!entry ? {} : readSliceOnly ? await effortsListingField(resolveWikiRoot(entry.root)) : await workMapListingField(resolveWikiRoot(entry.root))),
+      // Only when the wiki has a `.page-map.json`; `/wiki/map` is not on the read slice.
+      ...(readSliceOnly ? {} : await pageMapListingField(resolveWikiRoot(root))),
       // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail draws its
       // Areas section before the first areas run, so it can say there is no
       // map yet or that the map could not be read. Off the read slice: the
@@ -2291,7 +2293,7 @@ export function registerWikiToolRoutes(
   // The work map's read and its ↻ (`src/wiki/work-map/`): bound to a wiki
   // root on this machine and to a model call, so dropped on nais.
   registerWikiWorkMapRoutes(app, config);
-  // The page map's data, card and count of openings: the wiki's files on this machine.
+  // The page map's page, its data, card and count of openings: the wiki's files on this machine.
   registerWikiPageMapRoutes(app, config);
   // The status run (`src/wiki/status-sweep/`): its stored sweep and Run now,
   // bound to a script and a wiki root on this machine, so dropped on nais.

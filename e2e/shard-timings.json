@@ -115,6 +115,8 @@
     "wiki-oppfolging-roles.spec.ts": 2.7,
     "wiki-package-visit.spec.ts": 29.5,
     "wiki-page-chain.spec.ts": 3.3,
+    "wiki-page-map-use.spec.ts": 139,
+    "wiki-page-map.spec.ts": 15.4,
     "wiki-pane-room.spec.ts": 3.8,
     "wiki-pane-toggles.spec.ts": 0.4,
     "wiki-phone-width.spec.ts": 1.7,

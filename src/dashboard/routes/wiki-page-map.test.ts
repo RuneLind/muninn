@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { testTempDir } from "../../test/temp-dir.ts";
-import { openedLogPath } from "../../utils/opened-log.ts";
+import { appendOpened, openedLogPath } from "../../utils/opened-log.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
 import { REFRESH_PAUSE_MS } from "../../wiki/list-refresh.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
@@ -16,7 +16,7 @@ import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAn
 import { PAGE_MAP_FILE, serializePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { FIND_NAMES_PATH, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
 import { wikiListRefresher } from "./wiki-list-refresher.ts";
-import { registerWikiPageMapRoutes, WIKI_PAGE_MAP_LOG_DIR, type PageMapRouteDeps } from "./wiki-page-map.ts";
+import { firstWikiHasMap, registerWikiPageMapRoutes, WIKI_PAGE_MAP_LOG_DIR, type PageMapRouteDeps } from "./wiki-page-map.ts";
 
 const HOUR = 3_600_000;
 const NOON = Date.parse("2026-06-20T10:00:00Z");
@@ -353,6 +353,7 @@ describe("the map and the box that finds pages, on one server", () => {
     await lastRead(2 * HOUR, [], field);
     await lastRead(2 * HOUR);
     await both().map();
+    expect(pause.state()).toEqual({ begun: 1, going: 1, readings: 0 });
     await pause.runOut();
     expect([readings(), isRead(root), isRead(field)]).toEqual([1, true, false]);
   }, LONG);
@@ -595,6 +596,71 @@ describe("the map's answer", () => {
   });
 });
 
+describe("the page", () => {
+  const page = async (query = "?wiki=garden") => {
+    const res = await serve().app.request(`/wiki/map${query}`);
+    return { status: res.status, html: await res.text() };
+  };
+
+  test("asks for the map of its wiki before its script has come", async () => {
+    await save(gardenMap());
+    for (const query of ["?wiki=garden", ""]) {
+      const { status, html } = await page(query);
+      expect([status, html.includes('<canvas id="mapCanvas"')]).toEqual([200, true]);
+      const head = html.slice(0, html.indexOf("<title>"));
+      expect(head).toContain(`window.__PAGE_MAP__.asked = fetch("${PAGE_MAP_PATH}?wiki=Garden")`);
+    }
+  });
+
+  test("says which wiki it is, to the tab and to the header's link, and an unknown one is none", async () => {
+    const named = `window.__WIKI_NAME__ = "Garden"; window.__WIKI_ROOT__ = "";`;
+    // With no map too: the way back is to that wiki.
+    expect((await page()).html).toContain(named);
+    await save(gardenMap());
+    const { html } = await page();
+    expect(html).toContain("<title>Map — Garden — Muninn</title>");
+    expect(html).toContain(named);
+    const odd = (await page("?wiki=%3C%2Fscript%3E%22")).html;
+    expect(odd).not.toContain(`window.__WIKI_NAME__ = "`);
+    expect(odd).toContain("<h1>The map of &lt;/script&gt;&quot;</h1>");
+  });
+
+  test("one with no map, one that cannot be read and one that is not there have a way back and no map", async () => {
+    const said = async (query?: string) => {
+      const { status, html } = await page(query);
+      expect(html).not.toContain("<canvas");
+      expect(html).not.toContain("__PAGE_MAP__");
+      return [status, html.match(/<main[\s\S]*?<p>([^<]*)<\/p><p><a href="([^"]*)"/)!.slice(1)];
+    };
+    expect(await said()).toEqual([404, ["This wiki has no map.", "/wiki?wiki=Garden"]]);
+    await save("{");
+    expect(await said()).toEqual([503, ["The map of this wiki cannot be read.", "/wiki?wiki=Garden"]]);
+    expect(await said("?wiki=%22%3E%3Cb%3E")).toEqual([404, ["No wiki is configured for that name.", "/wiki"]]);
+  });
+});
+
+describe("whether the menu has the map", () => {
+  test("is from memory while that is new, and the first question after a long wait is asked of the disk", async () => {
+    const kept = firstWikiHasMap(60_000), short = firstWikiHasMap(20);
+    expect([kept(), short()]).toEqual([false, false]);
+    await save(gardenMap());
+    await Bun.sleep(100);
+    expect([kept(), short()]).toEqual([false, true]);
+    await rm(path.join(root, PAGE_MAP_FILE));
+    expect(kept()).toBe(false);
+    await Bun.sleep(100);
+    expect(short()).toBe(false);
+  });
+
+  test("is of the wiki that /wiki opens, also when that is another than before", async () => {
+    const asks = firstWikiHasMap(60_000), other = await testTempDir(path.join(tmpdir(), "page-map-other-"));
+    expect(asks()).toBe(false);
+    await writeFile(path.join(other, PAGE_MAP_FILE), serializePageMap(gardenMap()));
+    __setWikiRegistryForTest([{ name: "Other", root: other, source: "extra" }, { name: "Garden", root, source: "extra" }]);
+    expect(asks()).toBe(true);
+  });
+});
+
 describe("a page's card", () => {
   const slides = async (id: string) => {
     const dir = path.join(frames, "youtube", id);
@@ -687,20 +753,34 @@ describe("the count of openings", () => {
     expect(lines).toEqual([{ at: NOON, wiki: "Garden" }]);
   });
 
-  test("an empty or a blank name is 400 and not counted, also on a server with WIKI_DIR", async () => {
-    const { app, lines } = serve();
+  describe("without a name", () => {
     const was = process.env.WIKI_DIR;
-    try {
-      for (const dir of [undefined, root]) {
-        if (dir) process.env.WIKI_DIR = dir;
-        else delete process.env.WIKI_DIR;
-        for (const name of ["", " \t"]) expect([dir, name, (await post(app, JSON.stringify({ wiki: name }))).status]).toEqual([dir, name, 400]);
-      }
-    } finally {
+    beforeEach(() => void delete process.env.WIKI_DIR);
+    afterEach(() => {
       if (was === undefined) delete process.env.WIKI_DIR;
       else process.env.WIKI_DIR = was;
-    }
-    expect(lines).toEqual([]);
+    });
+
+    test("is 400 and not counted where the wikis have names", async () => {
+      const { app, lines } = serve();
+      for (const name of ["", " \t"]) expect([name, (await post(app, JSON.stringify({ wiki: name }))).status]).toEqual([name, 400]);
+      expect(lines).toEqual([]);
+    });
+
+    test("counts under WIKI_DIR, whose one wiki has none: what the page sends is one line", async () => {
+      process.env.WIKI_DIR = root;
+      const dir = path.join(frames, "one"), file = openedLogPath(dir);
+      const { app } = serve({ append: (l, at) => appendOpened(dir, { ...l }, at) });
+      const html = await (await app.request("/wiki/map")).text();
+      const { wiki } = JSON.parse(html.match(/window\.__PAGE_MAP__ = (\{.*?\});/)![1]!) as { wiki: string };
+      expect((await post(app, JSON.stringify({ wiki }))).status).toBe(204);
+      expect(await readFile(file, "utf8")).toBe('{"at":"2026-06-20T10:00:00.000Z","wiki":""}\n');
+      // Still a body that must say it, and a wiki that is there.
+      for (const bad of ["{}", '{"wiki":3}', '{"wiki":"nobody"}']) expect([bad, (await post(app, bad)).status]).toEqual([bad, 400]);
+      await rm(path.join(root, PAGE_MAP_FILE));
+      expect((await post(app, JSON.stringify({ wiki }))).status).toBe(404);
+      expect((await readFile(file, "utf8")).split("\n")).toHaveLength(2);
+    });
   });
 
   test("a wiki with no map is 404 and one whose map cannot be read 503, and neither is counted", async () => {

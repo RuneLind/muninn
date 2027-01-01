@@ -44,7 +44,7 @@ const routeFile = (name: string) => `src/dashboard/routes/${name}.ts`;
 export const ROUTE_PATHS: readonly string[] = [
   ...["agents-routes", "answer-checks-routes", "data-routes", "graph-routes", "indexing-routes", "jira-routes", "jira-thread-run", "json-request",
     "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
-    "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
+    "traces-routes", "wiki-answers", "wiki-graph", "wiki-page-map", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "usage-routes", "wiki-start-side", "wiki-work-map"].map(routeFile),
   "src/auth/", "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/self-check.ts", "src/dashboard/uncaught-route-error.ts", "src/dashboard/usage-report.ts", "src/wiki/start-search-service.ts",
   "src/today/", "src/wiki/readonly.ts", "src/wiki/registry-memo.ts",

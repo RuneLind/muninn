@@ -556,6 +556,13 @@ export const E2E_PORTS = {
   "chat-ordinary-user/fake": 3513,
   // A proxy in front of the first, which resets and cuts connections.
   "chat-ordinary-user/proxy": 3514,
+  // The map of a wiki's pages, and an instance whose first wiki has none.
+  "wiki-page-map": 3521,
+  "wiki-page-map/bare": 3522,
+  // The same map: every press on it, and random walks.
+  "wiki-page-map-use": 3524,
+  // The header where the first wiki has a map.
+  "site-nav/map": 3523,
   // The plans that stand still on the plan board, and a made-up ledger that answers in each of its states.
   "plans-still": 3530,
   "plans-still/ledger": 8815,

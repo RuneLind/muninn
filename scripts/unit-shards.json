@@ -29,6 +29,7 @@
       "src/chat/connector-refusal-db.test.ts",
       "src/dashboard/routes/graph-wikilink.test.ts",
       "src/dashboard/views/graph-page.test.ts",
+      "src/dashboard/views/page-map/",
       "src/dashboard/routes/summaries-factcheck-writeback.test.ts",
       "src/dashboard/routes/anthropic-stats-routes.test.ts",
       "src/dashboard/routes/wiki-find-names.test.ts",
