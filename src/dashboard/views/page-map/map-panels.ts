@@ -8,6 +8,7 @@ import * as html from "./map-lists.ts";
 import { pathKey, type Box, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
 import { scrollMemory, type Scroller } from "./map-scroll.ts";
 import { areaOf, cardShown, foundIn, listsShown, pageOf, type MapState } from "./map-state.ts";
+import { usedLast } from "./map-used.ts";
 
 export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -23,7 +24,7 @@ export interface Panels {
   /** What lies over the map, in the drawing's pixels. */
   covered(): Box[];
   focused(): Key | null;
-  focus(asked: Omit<FocusAsked, "seen">): void;
+  focus(asked: Omit<FocusAsked, "seen" | "used">): void;
   scrolls(): Scrolls;
   scrollTo(to: Scrolls): void;
 }
@@ -179,9 +180,13 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
         return r.width && r.height ? [[r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]] : [];
       });
     },
-    focused: () => (root.contains(document.activeElement) ? (document.activeElement!.closest<HTMLElement>("[data-key]")?.dataset.key ?? "map") : null),
+    focused() {
+      const at = document.activeElement;
+      if (!at || at === document.body) return "page";
+      return root.contains(at) ? (at.closest<HTMLElement>("[data-key]")?.dataset.key ?? "map") : null;
+    },
     focus(asked) {
-      const key = focusAfter({ ...asked, seen: (k) => isFree(byKey(k)) });
+      const key = focusAfter({ ...asked, used: usedLast(root), seen: (k) => isFree(byKey(k)) });
       const to = key && byKey(key);
       if (!to || to === document.activeElement) return;
       to.focus({ preventScroll: true });

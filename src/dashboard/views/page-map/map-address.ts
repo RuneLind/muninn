@@ -6,6 +6,7 @@
 import { cutSearch } from "./map-find.ts";
 import type { Key } from "./map-focus.ts";
 import type { MapModel } from "./map-model.ts";
+import type { Used } from "./map-used.ts";
 import { areaAim, foundIn, hitsAim, isFree, pageOf, START, wholeAim, type Aim, type MapState } from "./map-state.ts";
 import { pathKey } from "./map-model.ts";
 import { UNIT } from "./map-view.ts";
@@ -21,12 +22,12 @@ export interface Kept {
   fold: boolean;
   from: Key | null;
   focus: Key | null;
-  /** The keys were used last, so the focus is marked. */
-  keys: boolean;
+  /** The focus is marked after the keys, and by a finger it stays out of the search. */
+  used: Used;
   scrolls: Scrolls;
 }
 
-export const keptOf = ({ hits, lists, all, fold, from }: MapState, focus: Key | null, keys: boolean, scrolls: Scrolls): Kept => ({ hits, lists, all, fold, from, focus, keys, scrolls });
+export const keptOf = ({ hits, lists, all, fold, from }: MapState, focus: Key | null, used: Used, scrolls: Scrolls): Kept => ({ hits, lists, all, fold, from, focus, used, scrolls });
 
 export function writeAddress(s: MapState): string {
   const q = new URLSearchParams(), find = s.find.trim() ? s.find : "";

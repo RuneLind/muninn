@@ -21,7 +21,7 @@ import { SANS, type DrawnName } from "./map-names.ts";
 import { el, mapPanels, searchInside } from "./map-panels.ts";
 import { createPictures, type Shown } from "./map-picture.ts";
 import { readPages } from "./map-read.ts";
-import { usesKeys, watchUse } from "./map-used.ts";
+import { usedLast, watchUse } from "./map-used.ts";
 import { areaOf, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
 import { nearest, project, type View } from "./map-view.ts";
 
@@ -48,7 +48,7 @@ function sayWhyNot(text: string): void {
 
 async function start(): Promise<void> {
   const { wiki, asked } = window.__PAGE_MAP__!;
-  watchUse(window, el("map"), (history.state as Partial<Kept> | null)?.keys === true);
+  watchUse(window, el("map"), (history.state as Partial<Kept> | null)?.used ?? (matchMedia("(pointer: coarse)").matches ? "finger" : "mouse"));
   let answer: PageMapAnswer;
   try {
     answer = await askWhileReading<PageMapAnswer>(asked, () => fetch(withWikiParam(PAGE_MAP_PATH, wiki)), { reading: () => (el("mapSaid").textContent = "The wiki is being read. The map comes by itself in a moment.") });
@@ -125,7 +125,7 @@ function run(map: MapModel, wiki: string): void {
     draw: () => draw(),
     sideHigh: () => el("mapSide").offsetHeight,
     focused: panels.focused,
-    keys: () => usesKeys(root),
+    used: () => usedLast(root),
     focus: panels.focus,
     scrolls: panels.scrolls,
     scrollTo: panels.scrollTo,
@@ -239,13 +239,14 @@ function run(map: MapModel, wiki: string): void {
     keys = false;
     draw();
   });
-  root.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
+  // The page hears it, for after a press on plain text nothing has the focus. First of all, while an open menu of the header, which takes it, is still open.
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || panels.focused() === null || document.querySelector("body > header details[open]")) return;
     const s = keeper.state();
     if (!s.open && !s.find && !listsShown(s, keeper.layout().folded)) return;
     act({ do: "escape" });
     e.preventDefault();
-  });
+  }, true);
 
   // ── The search, the lists and the buttons ──
   box.addEventListener("input", () => act({ do: "type", text: box.value }));

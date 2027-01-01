@@ -1186,6 +1186,8 @@ test("the focus never comes to something that lies under a panel, and comes to i
     await page.goto("about:blank");
     await open(page);
     const folded = width < 1000, always = ["map", "box", "zoom:in", "zoom:whole", ...(folded ? ["lists"] : [])];
+    // Open lists leave most of the map free on a phone on its side and little of it on an upright one, and a card there leaves the search and «Lists» free.
+    const beside = width === 844 ? ["map"] : [], under = width === 844 ? [] : ["map"], over = width === 844 ? [] : always.filter((k) => !k.startsWith("zoom") && k !== "map");
     const look = async (what: string, there: string[], gone: string[] = []) => {
       const { all, under } = await stops();
       expect({ width, what, under, missing: there.filter((k) => !all.has(k)), gone: gone.filter((k) => all.has(k)) }).toEqual({ width, what, under: [], missing: [], gone: [] });
@@ -1193,35 +1195,35 @@ test("the focus never comes to something that lies under a panel, and comes to i
     await look("nothing open", always);
     if (folded) {
       await page.locator("#mapLists").click();
-      await look("the new pages", ["lists", "box", `new:${LONE}`], ["zoom:in"]);
+      await look("the new pages", ["lists", "box", `new:${LONE}`, ...beside], ["zoom:in", ...under]);
       await page.locator('[data-tab="areas"]').click();
-      await look("the areas", ["lists", "box", "areas:a3"], ["zoom:in"]);
+      await look("the areas", ["lists", "box", "areas:a3", ...beside], ["zoom:in", ...under]);
       await page.locator("#mapLists").click();
     }
     await page.locator("#mapFind").fill("lantern");
     await look("a search", always);
     await page.locator("#mapFind").press("Enter");
-    await look("a page's card", ["map", "card:close", "card:go"], width === 844 ? ["box", "lists", "zoom:in"] : folded ? ["zoom:in"] : []);
+    await look("a page's card", ["map", "card:close", "card:go", ...over], width === 844 ? ["box", "lists", "zoom:in"] : folded ? ["zoom:in"] : []);
     await page.keyboard.press("Escape");
     await page.locator("#mapFind").fill("");
     await look("the card closed", always);
     await page.goto("about:blank");
     await open(page, "#area=a3");
-    await look("an area's card", ["map", "card:close", "card:fold"], width === 844 ? ["box", "lists", "zoom:in"] : folded ? ["zoom:in"] : []);
+    await look("an area's card", ["map", "card:close", "card:fold", ...over], width === 844 ? ["box", "lists", "zoom:in"] : folded ? ["zoom:in"] : []);
     if (!folded) continue;
     // Forward to an open panel takes the focus from what it lies over.
     await page.goto("about:blank");
     await open(page);
-    const [under, over] = width === 390 ? ["map", "lists"] : ["box", "card"];
+    const [hides, shows] = width === 390 ? ["map", "lists"] : ["box", "card"];
     if (width === 390) await page.locator("#mapLists").click();
     else {
       await page.locator("#mapFind").fill("lantern");
       await page.locator("#mapFind").press("Enter");
     }
     await page.goBack();
-    await page.locator(`[data-key="${under}"]`).focus();
+    await page.locator(`[data-key="${hides}"]`).focus();
     await page.goForward();
-    await expect.poll(() => focused(page)).toBe(over);
+    await expect.poll(() => focused(page)).toBe(shows);
   }
 });
 
@@ -1253,6 +1255,10 @@ test("the focus is marked after a key and not after a press", async ({ page }) =
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
   await sees("Tab back to the search", "box", true);
+  // In Safari this is the way to the buttons.
+  await page.locator("#mapFind").click();
+  await page.keyboard.press("Alt+Tab");
+  await sees("Tab with Alt held", "tab:new", true);
 
   // The page is new after Back from the reader, and what was used is remembered.
   const read = page.locator(`[data-key="read:${LONE}"]`);
@@ -1266,6 +1272,94 @@ test("the focus is marked after a key and not after a press", async ({ page }) =
     await drawn(page);
     await sees(`Back from the reader by ${by}`, `read:${LONE}`, by === "the keys");
   }
+});
+
+test("after a press on plain text Escape closes what is open, and the focus is on what opened it", async ({ page }) => {
+  const row = `new:${LONE}`, press = (on: string, at = { x: 4, y: 4 }) => page.locator(on).first().click({ position: at }), sees = async (what: string, key: string, shut: string) => {
+    await expect(page.locator(shut), what).toBeHidden();
+    expect({ what, key: await focused(page) }).toEqual({ what, key });
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  for (const on of ["#mapLead", ".pm-key", "body > header"]) {
+    await press(`[data-key="${row}"]`);
+    await press(on);
+    expect([on, await focused(page)]).toEqual([on, "BODY"]);
+    await page.keyboard.press("Escape");
+    await sees(on, row, "#mapCard");
+  }
+  // What has the focus in the header has its own keys, and an open menu there takes the first Escape.
+  await press(`[data-key="${row}"]`);
+  const menu = page.locator("body > header details:visible > summary").first();
+  await menu.focus();
+  await page.keyboard.press("Escape");
+  await expect(card(page)).toBeVisible();
+  await menu.click();
+  await expect(page.locator("body > header details[open]")).toHaveCount(1);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("Escape");
+  await expect(page.locator("body > header details[open]")).toHaveCount(0);
+  await expect(card(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await sees("after the menu", row, "#mapCard");
+
+  // The page and its list stay where they are, and the text can be marked.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await press("#mapLists");
+  const stands = () => page.evaluate(() => [scrollX, scrollY, ...[...document.querySelectorAll("#map [data-scroll]")].map((e) => Math.round(e.scrollTop))]), key = page.locator(".pm-key");
+  await page.locator("#mapSide").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  const was = await stands(), text = (await key.boundingBox())!;
+  expect(was[2]).toBeGreaterThan(0);
+  await page.mouse.move(text.x + 24, text.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(text.x + 90, text.y + 8, { steps: 4 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => String(getSelection()).length)).toBeGreaterThan(2);
+  expect(await stands()).toEqual(was);
+  await page.keyboard.press("Escape");
+  await sees("the lists", "lists", "#mapMore");
+});
+
+for (const [width, height, instead] of [[390, 844, "lists"], [820, 1180, "map"]] as const) test.describe(`a finger at ${width} px`, () => {
+  test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+  test("never brings the focus to the search box by itself, which would bring up the keyboard; who taps it has it", async ({ page }) => {
+    const close = card(page).locator(".pm-close"), sees = async (what: string, key: string) => expect.poll(async () => ({ what, key: await focused(page) })).toEqual({ what, key });
+    const search = async () => {
+      await page.goto("about:blank");
+      await open(page);
+      await page.locator("#mapFind").tap();
+      await page.keyboard.type("lantern");
+      await sees("typing", "box");
+      await page.keyboard.press("Enter");
+      await sees("Enter", "card");
+    };
+    await search();
+    await close.tap();
+    await sees("× after Enter", instead);
+    await search();
+    await page.goBack();
+    await expect(card(page)).toBeHidden();
+    await sees("Back", instead);
+    await page.goForward();
+    await expect(card(page)).toBeVisible();
+    await sees("Forward", instead);
+    await page.setViewportSize({ width: height, height: width });
+    await close.tap();
+    await expect(card(page)).toBeHidden();
+    expect(await focused(page)).not.toBe("box");
+    await page.setViewportSize({ width, height });
+    await still(page);
+    expect(await focused(page)).not.toBe("box");
+    await search();
+    // That Enter may be from the keyboard on the screen, so it is no use of the keys.
+    expect(await marked(page)).toBe(false);
+    if (width < 700) return;
+    await page.goto("about:blank");
+    await open(page);
+    // As a screen reader presses: a click with no pointer before it.
+    for (const on of [page.locator(`[data-key="new:${LONE}"]`), page.locator('[data-tab="areas"]'), close]) await on.evaluate((e: HTMLElement) => e.click());
+    await sees("× after another tab", instead);
+  });
 });
 
 test.describe("a tap", () => {

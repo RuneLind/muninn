@@ -464,15 +464,15 @@ describe("the keeper", () => {
 
 test("the focus stays, else goes back to what opened it, else to what stands in", () => {
   const seen = (...keys: string[]) => (k: string) => keys.includes(k);
-  const none = { go: null, back: null };
+  const none = { go: null, back: null, used: "keys" as const };
   expect(focusAfter({ ...none, had: "box", seen: seen("box", "map") })).toBe("box");
   expect(focusAfter({ ...none, go: "card", had: "box", seen: seen("box", "card") })).toBe("card");
-  expect(focusAfter({ had: "card:close", go: null, back: "new:x", seen: seen("new:x", "box", "map") })).toBe("new:x");
-  expect(focusAfter({ had: "card:close", go: null, back: "new:x", seen: seen("lists", "box", "map") })).toBe("lists");
-  expect(focusAfter({ had: "hits:x", go: null, back: null, seen: seen("box", "map") })).toBe("box");
-  expect(focusAfter({ had: "numbers:a", go: null, back: null, seen: seen("box", "map") })).toBe("map");
-  expect(focusAfter({ had: "card:x", go: null, back: null, seen: seen("card", "box", "map") })).toBe("card");
-  // Nothing on the map had it: it is left where it is.
+  expect(focusAfter({ ...none, had: "card:close", back: "new:x", seen: seen("new:x", "box", "map") })).toBe("new:x");
+  expect(focusAfter({ ...none, had: "card:close", back: "new:x", seen: seen("lists", "box", "map") })).toBe("lists");
+  expect(focusAfter({ ...none, had: "hits:x", seen: seen("box", "map") })).toBe("box");
+  expect(focusAfter({ ...none, had: "numbers:a", seen: seen("box", "map") })).toBe("map");
+  expect(focusAfter({ ...none, had: "card:x", seen: seen("card", "box", "map") })).toBe("card");
+  // Something outside the map had it: it is left where it is.
   expect(focusAfter({ ...none, had: null, back: "map", seen: seen("map") })).toBeNull();
 });
 

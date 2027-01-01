@@ -97,11 +97,11 @@ const STYLES = `
     .pm canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     .pm canvas.pm-over { cursor: pointer; }
     .pm canvas.pm-drag { cursor: grabbing; }
-    /* What has the focus is marked when the keys were used last, and only then (map-used.ts): a browser's own rule marks a tap on the map and not a card that opens. */
+    /* What has the focus is marked when the keys were used last, and only then (map-used.ts): a browser's own rule also marks a tap on the map. */
     .pm :focus { outline: none; }
-    .pm[data-keys] :focus { outline: 2px solid var(--accent); }
+    .pm[data-used="keys"] :focus { outline: 2px solid var(--accent); }
     .pm :is(button, a, summary) { outline-offset: -2px; }
-    .pm[data-keys] :is(button, a, summary, h2):focus { border-radius: 6px; }
+    .pm[data-used="keys"] :is(button, a, summary, h2):focus { border-radius: 6px; }
     .pm-said { position: absolute; inset: 40% 24px auto; text-align: center; color: var(--text-muted); }
     /* Until the map has come the panel would be empty. */
     .pm:not(.pm-ready) > :not(canvas, .pm-said) { visibility: hidden; }

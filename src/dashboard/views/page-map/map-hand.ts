@@ -16,7 +16,7 @@ export interface Press {
 const near = (a: Press, at: MapSpot, now: number, { ms, px }: { ms: number; px: number }) => now - a.then < ms && Math.hypot(at[0] - a.at[0], at[1] - a.at[1]) < px;
 /** Two taps so near each other in time and place are one double tap. */
 export const isDouble = (first: Press | null, at: MapSpot, now: number): boolean => first !== null && near(first, at, now, { ms: 300, px: 30 });
-/** From letting go to letting go. Windows lets a double click take 500 ms from press to press; a press that begins half a second after the first ends later. Two taps have no such setting. */
+/** From letting go to letting go. Windows lets a double click take 500 ms from press to press. A press that begins half a second after the first was let go is over the limit when it is held for 30 ms, and under it when it is held for no time. Two taps have no such setting. */
 const SECOND = { mouse: { ms: 520, px: 10 }, finger: { ms: 450, px: 30 } };
 /** A click on a panel that the first press has brought up under the hand: the second half of a double press on the map. The first grows old by itself, so nothing has to end this. */
 export const isSecondHalf = (first: Press | null, at: MapSpot, now: number): boolean => first !== null && first.did !== null && near(first, at, now, SECOND[first.by]);

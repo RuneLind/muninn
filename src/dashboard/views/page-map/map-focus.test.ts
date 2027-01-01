@@ -2,20 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { LONE, TWINS } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { HITS_FIRST } from "./map-find.ts";
-import { focusAfter } from "./map-focus.ts";
+import { focusAfter, type Key } from "./map-focus.ts";
 import { layoutOf } from "./map-layout.ts";
 import { mapModel } from "./map-model.ts";
 import { foundIn } from "./map-state.ts";
-import { usesKeys, watchUse } from "./map-used.ts";
-import { fakeBrowser } from "./map-walk-fixture.ts";
+import { usedLast, watchUse, type Used } from "./map-used.ts";
+import { fakeBrowser, type FakeBrowser } from "./map-walk-fixture.ts";
 
-const map = mapModel(await harbourAnswer()), wide = layoutOf(1440, 851), phone = layoutOf(390, 795, true), low = layoutOf(844, 341, true);
+const map = mapModel(await harbourAnswer()), wide = layoutOf(1440, 851), tablet = layoutOf(820, 1051, true), phone = layoutOf(390, 795, true), low = layoutOf(844, 341, true);
 const row = `new:${LONE}`;
 
 test("what had the focus keeps it while it is there, also when the step remembers another place", () => {
   const seen = () => true;
-  expect(focusAfter({ had: "areas:a1", go: null, back: row, seen })).toBe("areas:a1");
-  expect(focusAfter({ had: null, go: null, back: row, seen })).toBeNull();
+  expect(focusAfter({ had: "areas:a1", go: null, back: row, used: "keys", seen })).toBe("areas:a1");
+  expect(focusAfter({ had: null, go: null, back: row, used: "keys", seen })).toBeNull();
   const b = fakeBrowser(map, wide);
   b.focus = row;
   b.act({ do: "page", path: LONE, from: row });
@@ -25,7 +25,7 @@ test("what had the focus keeps it while it is there, also when the step remember
 });
 
 test("text in a card counts as the card: when the card goes, what opened it has the focus", () => {
-  expect(focusAfter({ had: "card:text", go: null, back: row, seen: (k) => [row, "map"].includes(k) })).toBe(row);
+  expect(focusAfter({ had: "card:text", go: null, back: row, used: "keys", seen: (k) => [row, "map"].includes(k) })).toBe(row);
   const b = fakeBrowser(map, phone);
   b.act({ do: "page", path: LONE, from: "map" });
   b.focus = "card:text";
@@ -36,9 +36,68 @@ test("text in a card counts as the card: when the card goes, what opened it has 
   expect(b.focus).toBe("map");
 });
 
-test("a page that comes back never has the focus in the search, which would bring up a phone's keyboard", () => {
-  const first = (focus: string) => ({ address: "", kept: { hits: false, lists: true, all: false, fold: false, from: null, focus, keys: false, scrolls: {} } });
-  expect([fakeBrowser(map, phone, first("box")).focus, fakeBrowser(map, phone, first(row)).focus]).toEqual([null, row]);
+/**
+ * Each way the focus is put back: what has it before, what is done, and what has it after with the keys or a mouse, which is the search box
+ * whenever that is the nearest thing in sight. By a finger it is what stands after `finger` instead: the box brings up a phone's keyboard.
+ */
+const found = (b: FakeBrowser) => {
+  b.focus = "box";
+  b.act({ do: "type", text: "lantern" });
+  b.act({ do: "page", path: LONE, from: "box" });
+};
+const SCREENS = { wide, tablet, phone, low };
+type Screen = keyof typeof SCREENS;
+const WAYS: [string, readonly Screen[], (b: FakeBrowser) => void, Key, finger: Partial<Record<Screen, Key>>][] = [
+  ["× after Enter in the search", ["wide", "tablet", "phone", "low"], (b) => (found(b), b.focus = "card:close", b.act({ do: "close" })), "box", { wide: "map", tablet: "map", phone: "lists", low: "lists" }],
+  ["Escape on the card", ["wide", "tablet", "phone", "low"], (b) => (found(b), b.act({ do: "escape" })), "box", { wide: "map", tablet: "map", phone: "lists", low: "lists" }],
+  ["Escape after a press on text beside it", ["wide", "tablet", "phone", "low"], (b) => (found(b), b.focus = "page", b.act({ do: "escape" })), "box", { wide: "map", tablet: "map", phone: "lists", low: "lists" }],
+  ["× after an area that was found", ["wide", "tablet"], (b) => (b.act({ do: "type", text: "lantern" }), b.act({ do: "area", id: "a3", from: "hits:a3" }), b.focus = "card:close", b.act({ do: "close" })), "box", { wide: "map", tablet: "map" }],
+  ["× after another tab", ["wide", "tablet"], (b) => (b.act({ do: "page", path: LONE, from: row }), b.focus = "tab:areas", b.act({ do: "list", list: "areas" }), b.focus = "card:close", b.act({ do: "close" })), "box", { wide: "map", tablet: "map" }],
+  ["Back from the card", ["wide", "tablet", "phone", "low"], (b) => (found(b), b.go(-1)), "box", { wide: "map", tablet: "map", phone: "lists", low: "lists" }],
+  ["Back and Forward", ["wide", "tablet", "phone"], (b) => (found(b), b.go(-1), b.go(1)), "box", { wide: "map", tablet: "map", phone: "lists" }],
+  ["a search that is cleared from its list", ["wide", "tablet"], (b) => (b.act({ do: "type", text: "lantern" }), b.focus = `hits:${LONE}`, b.act({ do: "escape" })), "box", { wide: "map", tablet: "map" }],
+  ["a phone with its lists that becomes wider", ["phone", "low"], (b) => (b.act({ do: "lists" }), b.focus = "lists", b.resize(tablet)), "box", { phone: "map", low: "map" }],
+  ["a page that is loaded again", ["wide", "tablet", "phone", "low"], (b) => (b.focus = "box", b.act({ do: "type", text: "lantern" }), b.reload()), "box", { wide: "page", tablet: "page", phone: "page", low: "page" }],
+];
+test.each(WAYS)("by a finger the focus never goes to the search box by itself, with the keys or a mouse it does: %s", (_, screens, way, back, finger) => {
+  for (const screen of screens) for (const used of ["keys", "mouse", "finger"] as const) {
+    const b = fakeBrowser(map, SCREENS[screen]);
+    b.used = used;
+    way(b);
+    expect({ screen, used, focus: b.focus }).toEqual({ screen, used, focus: used === "finger" ? finger[screen]! : back });
+  }
+});
+
+test("who taps the search box has it while typing, through Back, a turn and a cleared search", () => {
+  const b = fakeBrowser(map, phone), still = [() => b.act({ do: "type", text: "lan" }), () => b.act({ do: "type", text: "lantern" }), () => b.wait(900), () => b.resize(low), () => b.resize(phone), () => b.act({ do: "type", text: "" }), () => b.go(-1)];
+  b.used = "finger";
+  b.focus = "box";
+  for (const does of still) {
+    does();
+    expect(b.focus).toBe("box");
+  }
+});
+
+test("a row has the focus again when the page is loaded again, and what is gone gives it to nothing else", () => {
+  const first = (focus: string) => ({ address: "", kept: { hits: false, lists: true, all: false, fold: false, from: null, focus, used: "finger" as const, scrolls: {} } });
+  expect([row, "card", "page"].map((focus) => fakeBrowser(map, phone, first(focus)).focus)).toEqual([row, "page", "page"]);
+});
+
+test("after a press on plain text the focus stays nowhere until something closes, and then it is on what opened that", () => {
+  const b = fakeBrowser(map, wide);
+  b.act({ do: "page", path: LONE, from: row });
+  b.focus = "page";
+  b.resize(phone);
+  b.resize(wide);
+  b.act({ do: "list", list: "new" });
+  expect(b.focus).toBe("page");
+  b.act({ do: "escape" });
+  expect(b.focus).toBe(row);
+  const p = fakeBrowser(map, phone);
+  p.act({ do: "lists" });
+  p.focus = "page";
+  p.act({ do: "escape" });
+  expect(p.focus).toBe("lists");
 });
 
 test("a page or an area pressed on the map opens beside the focus, and one from a row has it", () => {
@@ -75,22 +134,39 @@ test("the focus leaves what a panel comes to lie over", () => {
 });
 
 describe("what was used last", () => {
-  const used = (keys: boolean) => {
-    const page = new EventTarget(), names = new Set<string>();
-    const root = Object.assign(new EventTarget(), { toggleAttribute: (n: string, on: boolean) => (on ? names.add(n) : names.delete(n)), hasAttribute: (n: string) => names.has(n) }) as unknown as HTMLElement;
-    watchUse(page, root, keys);
-    return { keys: () => usesKeys(root), key: (key: string, held = {}) => page.dispatchEvent(Object.assign(new Event("keydown"), { key, ...held })), press: () => page.dispatchEvent(new Event("pointerdown")) };
+  const used = (first: Used) => {
+    const page = new EventTarget(), root = Object.assign(new EventTarget(), { dataset: {} }) as unknown as HTMLElement;
+    watchUse(page, root, first);
+    const send = (type: string, more: object, tagName = "BUTTON") => void page.dispatchEvent(Object.defineProperty(Object.assign(new Event(type), more), "target", { value: { tagName } }));
+    return { last: () => usedLast(root), key: (key: string, held = {}, at?: string) => send("keydown", { key, ...held }, at), press: (pointerType: string) => send("pointerdown", { pointerType }) };
   };
-  test("a key says the keys and a press the pointer", () => {
-    const u = used(false), said = [u.keys()];
-    for (const does of [() => u.key("Tab"), () => u.press(), () => u.key("Tab", { shiftKey: true }), () => u.press(), () => u.key("Enter")]) does(), said.push(u.keys());
-    expect(said).toEqual([false, true, false, true, false, true]);
-    expect(used(true).keys()).toBe(true);
+  test("a key says the keys, and a press the mouse or a finger", () => {
+    for (const first of ["keys", "mouse", "finger"] as const) expect(used(first).last()).toBe(first);
+    for (const [pointer, said] of [["mouse", "mouse"], ["touch", "finger"], ["pen", "finger"]] as const) {
+      const u = used("keys");
+      u.press(pointer);
+      expect([pointer, u.last()]).toEqual([pointer, said]);
+      u.key("Enter");
+      expect(u.last()).toBe("keys");
+    }
   });
-  test("a key that is held for a press, and a command of the browser's, change nothing", () => {
-    const u = used(false);
-    for (const key of ["Shift", "Control", "Alt", "Meta"]) u.key(key);
-    for (const held of ["metaKey", "ctrlKey", "altKey"]) u.key("c", { [held]: true });
-    expect(u.keys()).toBe(false);
+  test("every key with every key held: Tab always says the keys, and else only a key that is pressed alone or with Shift", () => {
+    const HELD = ["", "shiftKey", "ctrlKey", "altKey", "metaKey"], all = HELD, plain = ["", "shiftKey"];
+    const says: Record<string, string[]> = { Tab: all };
+    for (const key of ["Enter", " ", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Backspace", "Delete", "+", "-", "0", "a", "å", "F6"]) says[key] = plain;
+    for (const key of ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn"]) says[key] = [];
+    for (const first of ["mouse", "finger"] as const) for (const [key, by] of Object.entries(says)) for (const held of HELD) {
+      const u = used(first);
+      u.key(key, held && { [held]: true });
+      expect({ first, key, held, last: u.last() }).toEqual({ first, key, held, last: by.includes(held) ? "keys" : first });
+    }
+  });
+  test("what is typed in a field after a tap may come from a keyboard on the screen, and says nothing; a key that such a one lacks does", () => {
+    const typed = ["a", "å", " ", "Enter", "Backspace", "Unidentified", "Process"], real = ["Tab", "Escape", "ArrowDown", "Home", "PageUp"];
+    for (const [first, keys, last] of [["finger", typed, "finger"], ["finger", real, "keys"], ["mouse", typed, "keys"], ["keys", typed, "keys"]] as const) for (const key of keys) {
+      const u = used(first);
+      u.key(key, {}, "INPUT");
+      expect({ first, key, last: u.last() }).toEqual({ first, key, last });
+    }
   });
 });

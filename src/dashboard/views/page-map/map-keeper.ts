@@ -10,6 +10,7 @@ import type { Key } from "./map-focus.ts";
 import { middleOf, roomOf, type Frame, type Layout } from "./map-layout.ts";
 import type { MapModel } from "./map-model.ts";
 import { cardShown, foundIn, next, pageOf, same, START, type Aim, type MapEvent, type MapState, type Place } from "./map-state.ts";
+import type { Used } from "./map-used.ts";
 
 export interface KeeperPorts {
   now(): number;
@@ -23,8 +24,7 @@ export interface KeeperPorts {
   sideHigh(): number;
   /** What has the focus. */
   focused(): Key | null;
-  /** The keys were used last, not a pointer. */
-  keys(): boolean;
+  used(): Used;
   /** Put the focus by the rule in `map-focus.ts`; `had` is what had it before the change. */
   focus(asked: { had: Key | null; go: Key | null; back: Key | null }): void;
   scrolls(): Scrolls;
@@ -94,7 +94,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
 
   const room = () => roomOf(layout, { card: cardShown(state, layout.folded), searching: foundIn(map, state) !== null, sideHigh: ports.sideHigh() });
   const stands = (hand = false) => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place(), hand }).state);
-  const kept = () => keptOf(state, ports.focused(), ports.keys(), ports.scrolls());
+  const kept = () => keptOf(state, ports.focused(), ports.used(), ports.scrolls());
   const written = (step: boolean): Write => ({ step, address: writeAddress(state), kept: kept() });
   const send = (one: Write) => {
     write = null;
@@ -204,10 +204,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       if (camera.moving()) resting = false;
     },
     start(address, was) {
-      read(address, was, () => {
-        // The search box would bring up a phone's keyboard, so only a row gets the focus back.
-        if (was?.focus?.includes(":")) ports.focus({ had: null, go: was.focus, back: null });
-      });
+      read(address, was, () => ports.focus({ had: null, go: was?.focus ?? null, back: null }));
     },
     back(address, was) {
       const had = ports.focused();

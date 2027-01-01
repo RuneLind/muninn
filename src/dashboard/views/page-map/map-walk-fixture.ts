@@ -6,6 +6,7 @@ import type { Layout } from "./map-layout.ts";
 import type { Box, MapModel } from "./map-model.ts";
 import { createPictures, type Pictures, type Shown } from "./map-picture.ts";
 import { cardShown, foundIn, listsShown, pageOf, type MapEvent } from "./map-state.ts";
+import type { Used } from "./map-used.ts";
 import type { View } from "./map-view.ts";
 
 /** About as wide as the letters are, and always the same. */
@@ -25,7 +26,7 @@ export interface Painted {
 
 /** `see` is told of each picture, and the one before; without it none has names. */
 export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { address: "", kept: null }, see: ((now: Painted, was: Painted | null) => void) | null = null) {
-  let now = 1000, focus: Key | null = null, scrolls: Scrolls = {}, steps: Step[] = [structuredClone(first)], at = 0, writes = 0, calm = false, refuses = false, cardHigh = 400;
+  let now = 1000, focus: Key | null = "page", used: Used = "mouse", scrolls: Scrolls = {}, steps: Step[] = [structuredClone(first)], at = 0, writes = 0, calm = false, refuses = false, cardHigh = 400;
   let keeper: Keeper, pictures: Pictures, stale = true, painted: Painted | null = null;
   /** As the page does it: a picture only when something said that the last one is stale. */
   const paint = () => {
@@ -50,6 +51,8 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
     const s = keeper.state(), { folded } = keeper.layout(), [place, ...rest] = key.split(":"), id = rest.join(":");
     const lists = folded ? listsShown(s, true) : true, found = foundIn(map, s), card = cardShown(s, folded);
     switch (place) {
+      case "page":
+        return false;
       case "map":
         return !(folded && lists && keeper.layout().side.openW * 2 > keeper.layout().rest.w);
       case "box":
@@ -75,8 +78,8 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
   const boot = () => {
     keeper = createKeeper(map, layout, {
       now: () => now, calm: () => calm, show: () => void (stale = true), draw: () => void (stale = true), sideHigh,
-      focused: () => focus, keys: () => false,
-      focus: (asked) => void (focus = focusAfter({ ...asked, seen })),
+      focused: () => focus, used: () => used,
+      focus: (asked) => void (focus = focusAfter({ ...asked, used, seen }) ?? focus),
       scrolls: () => scrolls, scrollTo: (to) => void (scrolls = to),
       push: (address, kept) => {
         may();
@@ -102,6 +105,7 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
     get painted() { return painted!; },
     get focus() { return focus; },
     set focus(key: Key | null) { focus = key; },
+    set used(it: Used) { used = it; },
     get writes() { return writes; },
     set calm(is: boolean) { calm = is; },
     set refuses(it: boolean) { refuses = it; },
@@ -142,9 +146,9 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
     /** The page is left and comes back: only the steps are kept. */
     reload() {
       keeper.flush();
-      focus = null;
+      focus = "page";
       painted = null;
-    boot();
+      boot();
     },
     resize(to: Layout) {
       layout = to;
