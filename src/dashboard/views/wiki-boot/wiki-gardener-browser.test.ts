@@ -153,13 +153,60 @@ test("an old draft one has just approved stays on the page, though fifty are new
 });
 
 test("an old group that another tab settled first stays on the page with its note", async () => {
-  const group = (status: string) => ({ ...draft("old-x"), groupKey: "g:old", kind: "lint", status });
+  const group = (status: string) => ({ ...draft("first-x"), groupKey: "g:old", kind: "lint", status });
   const rows = (status: string) => [...H.slice(0, 60).map((h) => applied(h)), group(status)];
   await list(rows("draft"));
-  listed = rows("applied");
+  listed = [waits, ...rows("applied")];
   approveAnswer = { status: 409, body: { outcome: "conflict", error: "another tab was first" } };
   click(doc().querySelector('.gard-card[data-group="g:old"] [data-group-action="approve"]')!);
   await until(() => !doc().querySelector('.gard-card[data-group="g:old"] [data-group-action]'), "the group to settle");
   expect(ids()).toEqual([...H.slice(0, 50), "g:old"]);
   expect(doc().querySelector('.gard-card[data-group="g:old"] .gard-outcome')?.textContent ?? "").toContain("another tab was first");
+});
+
+const old60 = H.slice(0, 60).map((h) => applied(h));
+const locked = { factcheck: { checkedAt: HELD_AT, bad: 1, warn: 0, needsRedraft: true, missingBlock: false } };
+// Ids of their own: the page remembers what it settled, across these tests.
+for (const [id, what, answer, note] of [
+  ["redone", "replaced", { outcome: "drafted" }, ""],
+  ["covered", "found covered", { outcome: "covered", reason: "a page has it" }, "Not redrafted (covered): a page has it"],
+] as const) {
+  test(`an old draft whose Redraft had it ${what} stays on the page`, async () => {
+    await list([...old60, { ...draft(id), ...locked }]);
+    listed = [waits, ...old60, { ...draft(id), status: "stale", held: null, replacedBy: what === "replaced" ? "new" : null }];
+    approveAnswer = { status: 200, body: answer };
+    click(card(id).querySelector('[data-action="redraft"]')!);
+    await until(() => !card(id)?.querySelector(".gard-actions") && !card("last" + lists), "the reload");
+    expect(ids()).toEqual([...H.slice(0, 50), id]);
+    expect(outcome(id)).toBe(note);
+  });
+}
+
+test("an old draft that another tab settled stays with the note its own answer left", async () => {
+  await list([...old60, draft("noted")]);
+  approveAnswer = { status: 409, body: { error: "a.md owns the name", collision: true } };
+  click(card("noted").querySelector('[data-action="approve"]')!);
+  await until(() => outcome("noted") !== "", "the answer");
+  await list([...old60, { ...applied("noted") }]);
+  expect(ids()).toEqual([...H.slice(0, 50), "noted"]);
+});
+
+test("an old group one has just accepted stays on the page", async () => {
+  await list([...old60, { ...draft("pair-x"), groupKey: "g:pair", kind: "lint" }]);
+  approveAnswer = { status: 200, body: { outcome: "applied" } };
+  const group = () => doc().querySelector('.gard-card[data-group="g:pair"]');
+  click(group()!.querySelector('[data-group-action="approve"]')!);
+  await until(() => !group()?.querySelector("[data-group-action]"), "the group to settle");
+  expect(ids()).toEqual([...H.slice(0, 50), "g:pair"]);
+});
+
+test("«Show more» leaves an open preview open, and a closed one closed", async () => {
+  await list([draft("p1"), draft("p2")].map((d) => ({ ...d, previewHtml: "<p>The text</p>" })).concat(old60 as never));
+  const button = (id: string) => card(id).querySelector<HTMLElement>('[data-toggle="preview"]')!;
+  const state = () => ["p1", "p2"].map((id) => [card(id).querySelector('[data-section="preview"]')!.classList.contains("open"), button(id).textContent]);
+  click(button("p1"));
+  const before = state();
+  expect(before.map(([open]) => open)).toEqual([true, false]);
+  click(more()!);
+  expect(state()).toEqual(before);
 });

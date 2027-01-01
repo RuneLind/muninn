@@ -700,6 +700,7 @@ async function redraft(id: string): Promise<void> {
     const outcome = typeof data?.outcome === "string" ? data.outcome : "";
     const reason = typeof data?.reason === "string" ? data.reason : "";
     if (res.ok && outcome === "drafted") {
+      settledHere.add(id); // the old card says what replaced it
       reload = true;
     } else if (res.ok && outcome === "superseded_meanwhile") {
       note = { text: "This draft changed meanwhile; nothing was replaced.", kind: "err" };
@@ -814,8 +815,11 @@ document.getElementById("gardList")!.addEventListener("click", (e) => {
     const cards = () => [...document.querySelectorAll<HTMLElement>("#gardList .gard-card")];
     const key = (c: HTMLElement) => c.dataset.id ?? c.dataset.group;
     const had = new Set(cards().map(key));
+    const open = cards().flatMap((c) => [...c.querySelectorAll<HTMLElement>(".gard-collapsible.open")].map((p) => [key(c), p.dataset.section] as const));
     historyShown += HISTORY_STEP;
     render();
+    // The list was drawn anew: open again what the reader had open.
+    for (const [k, section] of open) cards().find((c) => key(c) === k)?.querySelector<HTMLElement>(`[data-toggle="${section}"]`)?.click();
     // The button is gone or has moved down: go on from the first card it brought.
     const next = cards().find((c) => !had.has(key(c)));
     if (next) next.tabIndex = -1;
