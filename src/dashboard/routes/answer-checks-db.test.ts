@@ -219,6 +219,7 @@ test("the second reading of every claim is refused: the page says how many, a ro
   await store(1, { marks: ["full", "half", "red", "none"], ms: 1 });
   let page = await openedPage(CHECKED);
   expect(page.numbers()).not.toContain("second reading");
+  expect(page.numbers()).toContain("Found no source1");
 
   model.gate = null;
   model.fail = (r) => (r.kind === "words" ? 400 : undefined);
@@ -351,7 +352,8 @@ test("a setting that is refused is no check, and on the pod the page says it in 
   const before = process.env.MUNINN_PROFILE;
   process.env.MUNINN_PROFILE = "nais";
   try {
-    const { first } = await openedPage({ ...CHECKED, answerSources: { tools: [] } });
+    const { first, numbers } = await openedPage({ ...CHECKED, answerSources: { tools: [] } });
+    expect(numbers()).toContain("Fant ingen kilde0");
     expect(first).toStartWith("Sjekken er av nå: ingen bot sjekker svarene sine mot wikien. Tallene under er fra da den var på. «Ingen wikitekst å sjekke mot» betyr som regel");
   } finally {
     if (before === undefined) delete process.env.MUNINN_PROFILE;

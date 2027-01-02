@@ -41,6 +41,7 @@ test.each<[string, number, number[], string, string]>([
   ["13 claims, none skipped", 13, [], "", ""],
   ["15 claims, none of the first 13 skipped", 15, [], "Bare de 13 første påstandene er sjekket. Resten er ikke sjekket.", "Only the first 13 claims are checked. The rest are not checked."],
   ["15 claims, one of the first 13 skipped", 15, [4], "Bare 12 av de 13 første påstandene er sjekket. Resten er ikke sjekket.", "Only 12 of the first 13 claims are checked. The rest are not checked."],
+  ["15 claims, 12 of the first 13 skipped", 15, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "Bare 1 av de 13 første påstandene er sjekket. Resten er ikke sjekket.", "Only 1 of the first 13 claims is checked. The rest are not checked."],
 ])("what is said of the claims that were not checked: %s", (_, count, skipped, nb, en) => {
   const marks = Array.from({ length: count }, (_x, i): ShownMark => ({ mark: i >= 13 || skipped.includes(i) ? "unchecked" : "none" }));
   const answer = panelAnswer(marks, marks.map((_m, i) => ({ text: `claim ${i + 1}` })));
@@ -58,8 +59,8 @@ test("the name of a mark's button, in both languages", () => {
     markName(PANEL_TEXTS[lang], { mark: "opens" }, { text: "a" }),
   ]);
   expect(names).toEqual([
-    ["Kilde 3: siden Loans, avsnittet Late fees", "Kilde 3: siden Loans", "Kilde 3: siden Loans, avsnittet Late fees, sier bare en del av dette", "Passer ikke med siden Loans, avsnittet Late fees", "Ingen kilde til dette", ""],
-    ["Source 3: the page Loans, section Late fees", "Source 3: the page Loans", "Source 3: the page Loans, section Late fees, says only a part of this", "Does not match the page Loans, section Late fees", "No source for this", ""],
+    ["Kilde 3: siden Loans, avsnittet Late fees", "Kilde 3: siden Loans", "Kilde 3: siden Loans, avsnittet Late fees, sier bare en del av dette", "Passer ikke med siden Loans, avsnittet Late fees", "Fant ingen kilde til dette", ""],
+    ["Source 3: the page Loans, section Late fees", "Source 3: the page Loans", "Source 3: the page Loans, section Late fees, says only a part of this", "Does not match the page Loans, section Late fees", "Found no source for this", ""],
   ]);
 });
 

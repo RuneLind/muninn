@@ -50,6 +50,15 @@ describe("shownCheck", () => {
     ["one more", done("A book: three weeks", "A film: one week", "A room")],
     ["another text for one", done("A book: three weeks", "A film: two weeks")],
   ])("the answer is cut into other claims now, %s: not checked", (_what, stored) => expect(shownCheck(stored, ANSWER)).toEqual({ state: "none" }));
+  // Stored before a first reply with nothing usable counted as a failed check.
+  const unread = (...texts: string[]): StoredMarks => ({ state: "done", reason: null, claims: texts.map((t, i) => claim(i + 1, t, "unchecked")) });
+  test.each<[string, StoredMarks, string, object]>([
+    ["every claim", unread("A book: three weeks", "A film: one week"), ANSWER, { state: "failed", reason: "first_call" }],
+    ["every claim, and the answer has other claims now", unread("A book: three weeks", "A film: two weeks"), ANSWER, { state: "none" }],
+    ["one claim of two", { ...unread(), claims: [claim(1, "A book: three weeks", "unchecked"), claim(2, "A film: one week", "opens")] }, ANSWER,
+      { state: "done", marks: [{ mark: "unchecked" }, { mark: "opens" }], claims: [{ text: "A book: three weeks" }, { text: "A film: one week" }] }],
+    ["no claim, as there is none", unread(), "Yes.", { state: "done", marks: [], claims: [] }],
+  ])("stored as done and not checked: %s", (_what, stored, content, shown) => expect(shownCheck(stored, content)).toEqual(shown as ReturnType<typeof shownCheck>));
   test("failed and left out keep their reason", () => {
     expect(shownCheck({ state: "failed", reason: "queue", claims: [] }, ANSWER)).toEqual({ state: "failed", reason: "queue" });
     expect(shownCheck({ state: "left_out", reason: "other_source", claims: [] }, ANSWER)).toEqual({ state: "left-out", reason: "other_source" });
