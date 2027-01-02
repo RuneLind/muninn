@@ -588,7 +588,7 @@ export function stripHtml(text: string): string {
 }
 
 /** What a reader sees as text. Not among it: characters without a picture (U+2800 is an empty braille
- *  cell), and the marks of markdown, which reach the message only when they mark nothing. */
+ *  cell), and the marks of markdown and of our own lists and quotes, which say nothing alone. */
 const VISIBLE = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800`~#>*_-]/u;
 
 /** Whether `markdown` gives a Telegram message in which the reader sees nothing, or no message at all. */

@@ -6,6 +6,7 @@
  * Own `bun test` process: `mock.module` on the connector, Haiku, embeddings and a checker.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
+import { configure, reset } from "@logtape/logtape";
 import { GrammyError, HttpError, type Api } from "grammy";
 import postgres from "postgres";
 import type { BotConfig } from "../bots/config.ts";
@@ -402,6 +403,8 @@ const refusedBy = (code: number, retryAfter?: number) =>
 
 describe("an alert that a watcher failed and that did not get out", () => {
   const HOUR = 3_600_000;
+  /** How a text ends that does not say that the watcher has worked since. */
+  const END = "assume anything it watches has gone unreported since then\\.$";
   const DAILY = 24 * HOUR;
   const noNetwork = () => new HttpError("Network request for 'sendMessage' failed!", new Error("invented"));
   // A bot of its own for each test: what waits outlives one.
@@ -414,7 +417,13 @@ describe("an alert that a watcher failed and that did not get out", () => {
     activity = [];
     stop = activityLog.subscribe((e) => activity.push(e.text));
   });
-  afterEach(() => stop());
+  /** The process's own clock, until the test ends. */
+  let own: { mockRestore: () => void } | undefined;
+  const ownClock = (read: () => number) => (own = spyOn(performance, "now").mockImplementation(read));
+  afterEach(() => {
+    stop();
+    own?.mockRestore();
+  });
 
   const news = (intervalMs = DAILY) => saveWatcher(makeWatcher({ userId: USER, botName: bot.name, name: "Harbour news", type: "news", intervalMs }));
   const pier = (userId: string, name: string) => saveWatcher(makeWatcher({ userId, botName: bot.name, name, type: "news", intervalMs: DAILY }));
@@ -453,7 +462,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     expect([tries, texts(), await healthIds(id)]).toEqual([3, [], []]);
     await minutes(1);
     expect([texts().length, (await healthIds(id)).length]).toEqual([1, 1]);
-    expect(texts()[0]).toMatch(/This message is late: it was written on 10 Jun 08:01, when the watcher failed\.\n[\s\S]*has failed <b>1 run<\/b>/);
+    expect(texts()[0]).toMatch(new RegExp(`This message is late: it was written on 10 Jun 08:01, when the watcher failed\\.\n[\\s\\S]*has failed <b>1 run</b>[\\s\\S]*${END}`));
     expect(activity).toEqual([expect.stringContaining("escalation not delivered"), 'Watcher "Harbour news" escalated late: 1 failure alert(s) sent']);
     expect(await spans("failure_alerts", 3)).toEqual([
       { status: "error", alertsSent: 0, failed: 1, error: expect.stringContaining("Network request") },
@@ -672,7 +681,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await minutes(3);
       expect([tries, texts(), activity]).toEqual([2, [], [expect.stringContaining("escalation not delivered")]]);
       await untilMorning();
-      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 23:00,[\s\S]*2 runs in a row/)]);
+      expect(texts()).toEqual([expect.stringMatching(new RegExp(`written on 10 Jun 23:00,[\\s\\S]*2 runs in a row[\\s\\S]*${END}`))]);
     });
 
     test("is given up when that send is the fifth refusal", async () => {
@@ -756,6 +765,28 @@ describe("an alert that a watcher failed and that did not get out", () => {
       expect((await healthIds(id)).length).toBe(1);
     });
 
+    test("counts the failed reads on when the watcher fails again meanwhile", async () => {
+      const id = await workedAgain();
+      await unreadable();
+      await minutes(2);
+      await runs(id, true);
+      await minutes(1);
+      expect(texts()).toEqual([]);
+      await minutes(1);
+      expect(texts().length).toBe(1);
+    });
+
+    test("is left waiting by an ordinary run, and sent by one by hand", async () => {
+      const id = await news();
+      answers = [noNetwork()];
+      await runs(id, true);
+      await unreadable();
+      await runs(id, true);
+      expect([tries, texts()]).toEqual([1, []]);
+      await byHand(id);
+      expect([tries, texts().length]).toEqual([2, 1]);
+    });
+
     test("counts only reads that fail in a row", async () => {
       await workedAgain();
       await unreadable();
@@ -776,8 +807,10 @@ describe("an alert that a watcher failed and that did not get out", () => {
     const id = await news();
     answers = [refusedBy(429, 90)];
     await runs(id, true);
+    const settings = spyOn(settingsDb, "getUserSettings");
     await minutes(1);
-    expect(tries).toBe(1);
+    expect([tries, settings.mock.calls.length]).toEqual([1, 0]);
+    settings.mockRestore();
     await minutes(1);
     expect([tries, texts().length]).toEqual([2, 1]);
   });
@@ -788,6 +821,27 @@ describe("an alert that a watcher failed and that did not get out", () => {
     await runs(id, true);
     await minutes(12);
     expect([tries, texts(), await healthIds(id)]).toEqual([8, [], []]);
+  });
+
+  test("is not tried a second time in the tick of its fifth refusal when its watcher fails again in it", async () => {
+    const id = await news();
+    answers = Array.from({ length: 5 }, () => refusedBy(403));
+    await runs(id, true);
+    await minutes(3);
+    await runs(id, true);
+    expect([tries, texts(), activity.at(-1)]).toEqual([5, [], expect.stringContaining("escalation not delivered")]);
+    await minutes(1);
+    expect([tries, texts()]).toEqual([6, [expect.stringMatching(/written on 10 Jun 08:05,[\s\S]*2 runs in a row/)]]);
+  });
+
+  test("of a new episode goes out in the tick that has tried the one before it", async () => {
+    const id = await news();
+    answers = [noNetwork(), noNetwork()];
+    await runs(id, true);
+    await runs(id, false);
+    answers = [noNetwork()];
+    await runs(id, true);
+    expect([tries, texts()]).toEqual([5, [expect.not.stringContaining("This message is late")]]);
   });
 
   test.each(["deleted", "switched off"])("is dropped when its watcher is %s", async (how) => {
@@ -818,7 +872,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     await runs(id, true);
     await runs(id, true); // the same episode
     await minutes(2);
-    expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:02,[\s\S]*2 runs in a row/)]);
+    expect(texts()).toEqual([expect.stringMatching(new RegExp(`written on 10 Jun 08:02,[\\s\\S]*2 runs in a row[\\s\\S]*${END}`))]);
   });
 
   test("gives way to the alert of a new episode, and a wait Telegram asked for still holds", async () => {
@@ -873,6 +927,67 @@ describe("an alert that a watcher failed and that did not get out", () => {
     await first;
     await minutes(1);
     expect([tries, (await healthIds(id)).length]).toEqual([2, 1]);
+  });
+
+  test.each([
+    ["has sent it", null],
+    ["is sending it", undefined],
+    ["was told to wait", refusedBy(429, 600)],
+  ] as const)("is left alone by a slow tick when another one %s since it read the watcher", async (_, ends) => {
+    const id = await news();
+    answers = [noNetwork()];
+    await runs(id, true);
+    let go!: () => void;
+    const wait = new Promise<void>((resolve) => (go = resolve));
+    const read = spyOn(watchersDb, "getWatcherById").mockImplementationOnce(async (w) => {
+      const row = await getWatcherById(w);
+      await wait;
+      return row;
+    });
+    const slow = minutes(1);
+    for (let i = 0; i < 200 && read.mock.calls.length === 0; i++) await Bun.sleep(10);
+    let answer!: (refusal: Error | null) => void;
+    answers = [new Promise((resolve) => (answer = resolve))];
+    const other = minutes(1);
+    for (let i = 0; i < 400 && tries < 2; i++) await Bun.sleep(5);
+    if (ends !== undefined) {
+      answer(ends);
+      await other;
+    }
+    go();
+    await slow;
+    answer(null);
+    await other;
+    read.mockRestore();
+    expect([tries, texts().length]).toEqual([2, ends ? 0 : 1]);
+  });
+
+  test("leaves no line that its send took too long when it did not", async () => {
+    const id = await news();
+    answers = [noNetwork()];
+    await runs(id, true);
+    const lines: string[] = [];
+    await configure({
+      sinks: { capture: (r) => void lines.push(r.rawMessage.toString()) },
+      loggers: [{ category: ["muninn", "watchers"], sinks: ["capture"], lowestLevel: "info" }],
+      reset: true,
+    });
+    const real = globalThis.setTimeout;
+    let timer: unknown;
+    let timeIsUp = () => {};
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== LATE_SEND_WAIT_MS) return real(run, ms);
+      timeIsUp = run;
+      return (timer = real(() => {}, 0));
+    }) as typeof setTimeout);
+    const cleared = spyOn(globalThis, "clearTimeout");
+    await minutes(1);
+    if (!cleared.mock.calls.some(([t]) => t === timer)) timeIsUp();
+    timers.mockRestore();
+    cleared.mockRestore();
+    await reset();
+    expect(timer).toBeDefined();
+    expect(lines.filter((l) => l.includes("escalation"))).toEqual([expect.stringContaining("failure escalation sent")]);
   });
 
   describe("and whose late send gets no answer", () => {
@@ -940,17 +1055,24 @@ describe("an alert that a watcher failed and that did not get out", () => {
       expect([texts().length, (await healthIds(id)).length]).toEqual([1, 1]);
     });
 
-    test("a shutdown waits for it as for a tick", async () => {
+    test("a shutdown waits for it as for a tick, and for its id to be written", async () => {
       const id = await news();
       answers = [noNetwork()];
       await runs(id, true);
       const answerWith = await hangs(() => minutes(1));
       let over = false;
       const shutdown = waitForPendingTicks(5_000).then(() => (over = true));
-      await Bun.sleep(300);
-      expect(over).toBe(false);
-      await answerWith(null);
-      await shutdown;
+      let written!: () => void;
+      const wait = new Promise<void>((resolve) => (written = resolve));
+      const real = watchersDb.addNotifiedIds;
+      const write = spyOn(watchersDb, "addNotifiedIds").mockImplementationOnce(async (w, ids) => (await wait, real(w, ids)));
+      const answered = answerWith(null);
+      for (let i = 0; i < 200 && write.mock.calls.length === 0; i++) await Bun.sleep(5);
+      await Bun.sleep(250); // it looks every 200 ms
+      expect([write.mock.calls.length, over]).toEqual([1, false]);
+      written();
+      await Promise.all([answered, shutdown]);
+      write.mockRestore();
       expect((await healthIds(id)).length).toBe(1);
     });
 
@@ -1001,10 +1123,34 @@ describe("an alert that a watcher failed and that did not get out", () => {
       answers = [noNetwork(), noNetwork()];
       await runs(id, true);
       const answerWith = await hangs(() => minutes(1));
+      const [wall, awake] = [Date.now(), performance.now()];
+      ownClock(() => awake + Date.now() - wall);
       answers = [refusedBy(429, 600)];
       await minutes(1);
       await answerWith(refusedBy(429, 30));
       await minutes(9);
+      expect(tries).toBe(4);
+      await minutes(1);
+      expect([tries, texts().length]).toEqual([6, 2]);
+    });
+
+    test.each([
+      ["is over by the wall clock", 600, 700],
+      ["has less left by the wall clock", 600, 500],
+      ["is shorter", 60, 0],
+    ])("a wait that %s does not take the place of a new one", async (_, first, jump) => {
+      const id = await news();
+      await pier(USER, "Pier news");
+      answers = [noNetwork(), noNetwork()];
+      await runs(id, true);
+      const answerWith = await hangs(() => minutes(1));
+      answers = [refusedBy(429, first)];
+      await minutes(1);
+      const [wall, awake] = [Date.now() + jump * 1000, performance.now()];
+      setSystemTime(new Date(wall)); // set forward, or the machine slept: its own clock has not moved
+      ownClock(() => awake + Date.now() - wall);
+      await answerWith(refusedBy(429, 300));
+      await minutes(4);
       expect(tries).toBe(4);
       await minutes(1);
       expect([tries, texts().length]).toEqual([6, 2]);
@@ -1023,6 +1169,19 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await minutes(1);
       expect(settings.mock.calls.length).toBe(0); // nothing waits any more
       settings.mockRestore();
+    });
+
+    test("when a new episode's alert took its place and waits, and it ends as sent", async () => {
+      const id = await news();
+      answers = [noNetwork()];
+      await runs(id, true);
+      const answerWith = await hangs(() => minutes(1));
+      await runs(id, false);
+      answers = [noNetwork()];
+      await runs(id, true);
+      await answerWith(null);
+      await minutes(1);
+      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:01,/), expect.stringMatching(/written on 10 Jun 08:04,/)]);
     });
 
     test("when a new episode's alert took its place, and a 429 then holds that one", async () => {
@@ -1049,7 +1208,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await runs(id, true);
       await answerWith(noNetwork());
       await minutes(1);
-      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:03,[\s\S]*2 runs in a row/)]);
+      expect(texts()).toEqual([expect.stringMatching(new RegExp(`written on 10 Jun 08:03,[\\s\\S]*2 runs in a row[\\s\\S]*${END}`))]);
     });
   });
 
@@ -1086,14 +1245,12 @@ describe("an alert that a watcher failed and that did not get out", () => {
     answers = [refusedBy(429, 300)];
     await runs(id, true);
     const awake = performance.now();
-    const clock = spyOn(performance, "now");
     setSystemTime(new Date(Date.now() - 3 * HOUR));
-    clock.mockImplementation(() => awake + 200_000);
+    ownClock(() => awake + 200_000);
     await minutes(1);
     expect(tries).toBe(1);
-    clock.mockImplementation(() => awake + 300_001);
+    ownClock(() => awake + 300_001);
     await minutes(1);
-    clock.mockRestore();
     expect([tries, texts().length]).toEqual([2, 1]);
   });
 

@@ -332,8 +332,10 @@ export interface FailureNotifyDeps extends RunHealthDeps {
   pushActivity: (type: "error" | "system", text: string, extra: Record<string, unknown>) => void;
   /** The watcher with the ids known right now: a late send may have ended since the run read its row. */
   withKnownIds?: (watcher: Watcher) => Watcher;
-  /** This run also sends an alert that waits. Only for a run by hand, in a tick that has not tried the alert. */
+  /** This run also sends an alert that waits. Only for a run by hand. */
   sendsWaiting?: boolean;
+  /** The id of this watcher's alert that the tick has tried already. This run does not try it again. */
+  triedId?: string;
 }
 
 export const DEFAULT_NOTIFY_DEPS: FailureNotifyDeps = {
@@ -471,19 +473,17 @@ function forget(waiting: WaitingAlert): void {
 const chatWaits = new Map<string, { until: number; awakeUntil: number }>();
 const chatKey = (w: { botName: string; userId: string }) => `${w.botName} ${w.userId}`;
 
-/** Over when either clock says so: one set back must not make the wait longer, nor must a sleep. */
-function mustWait(chat: { botName: string; userId: string }): boolean {
+/** What is left of the chat's wait, in ms. It is over when either clock says so: one set back must
+ *  not make it longer, nor must a sleep. */
+function waitLeft(chat: { botName: string; userId: string }): number {
   const wait = chatWaits.get(chatKey(chat));
-  if (!wait) return false;
-  if (Date.now() < wait.until && performance.now() < wait.awakeUntil) return true;
-  chatWaits.delete(chatKey(chat));
-  return false;
+  return wait ? Math.min(wait.until - Date.now(), wait.awakeUntil - performance.now()) : 0;
 }
 
 function keepWait(chat: { botName: string; userId: string }, ms: number): void {
-  const awakeUntil = performance.now() + ms;
-  // A send that was out meanwhile may bring a shorter one.
-  if ((chatWaits.get(chatKey(chat))?.awakeUntil ?? 0) < awakeUntil) chatWaits.set(chatKey(chat), { until: Date.now() + ms, awakeUntil });
+  // A send that was out meanwhile may bring a shorter one. By each clock the later end counts.
+  const { until, awakeUntil } = chatWaits.get(chatKey(chat)) ?? { until: 0, awakeUntil: 0 };
+  chatWaits.set(chatKey(chat), { until: Math.max(until, Date.now() + ms), awakeUntil: Math.max(awakeUntil, performance.now() + ms) });
 }
 
 type SendResult = DeliveryResult | { ids: string[]; outcome: "failed"; error: string };
@@ -519,7 +519,7 @@ async function trySend(waiting: WaitingAlert, send: () => Promise<DeliveryResult
 
 /** The owner's time zone when this alert may be tried now, else null. */
 async function dueInZone(waiting: WaitingAlert, botName: string): Promise<string | null> {
-  if (waiting.botName !== botName || waiting.sending || mustWait(waiting)) return null;
+  if (waiting.botName !== botName || waiting.sending || waitLeft(waiting) > 0) return null;
   const settings = await getUserSettings(waiting.userId);
   const timezone = knownTimeZone(settings.timezone);
   return inQuietHours({ ...settings, timezone }, new Date()) ? null : timezone;
@@ -560,8 +560,8 @@ export interface RetryStep {
   ended: Promise<RetryResult>;
   /** What the tick waits for, at most {@link LATE_SEND_WAIT_MS}: false when a send is still out. */
   inTime: Promise<boolean>;
-  /** The watchers whose alert this step has tried to send. It grows until the step is over. */
-  tried: ReadonlySet<string>;
+  /** The ids of the alerts this step has tried to send, by watcher. It grows until the step is over. */
+  tried: ReadonlyMap<string, string>;
 }
 
 /**
@@ -579,7 +579,7 @@ export function retryFailureAlerts(
   let waited = false;
   const step = { botName };
   stepsOut.add(step);
-  const tried = new Set<string>();
+  const tried = new Map<string, string>();
   const ended = sendWaiting(api, botName, record, () => waited, tried).finally(() => stepsOut.delete(step));
   const inTime = new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => {
@@ -596,7 +596,7 @@ export function retryFailureAlerts(
 }
 
 async function sendWaiting(
-  api: Api, botName: string, record: (watcherId: string, ids: string[]) => Promise<void>, tickWentOn: () => boolean, tried: Set<string>,
+  api: Api, botName: string, record: (watcherId: string, ids: string[]) => Promise<void>, tickWentOn: () => boolean, tried: Map<string, string>,
 ): Promise<RetryResult> {
   const result: RetryResult = { alertsSent: 0, failed: 0 };
   for (const waiting of [...waitingAlerts.values()]) {
@@ -614,8 +614,8 @@ async function sendWaiting(
       const late = { ...alert, summary: await lateSummary(waiting, alert.summary, failedAt, timeZone) };
       const asNamed = { ...watcher, name: waiting.name }; // the text has that name, also after a rename
       // An overlapping tick, a newer failure or a 429 may have come during the reads above.
-      if (tickWentOn() || waiting.sending || mustWait(waiting) || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
-      tried.add(waiting.watcherId);
+      if (tickWentOn() || waiting.sending || waitLeft(waiting) > 0 || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
+      tried.set(waiting.watcherId, alert.id);
       let recorded: Promise<void> | undefined;
       const sent = await trySend(waiting, async () => {
         const out = await deliverFailureAlerts(api, asNamed, botName, [late], false, DEFAULT_NOTIFY_DEPS, true);
@@ -681,7 +681,8 @@ async function sendOrWait(
     };
     waitingAlerts.set(watcher.id, waiting);
   }
-  if (mustWait(waiting)) return { ids: [], outcome: "held" };
+  // One given up in this tick is new here, and was tried all the same.
+  if (deps.triedId === alert.id || waitLeft(waiting) > 0) return { ids: [], outcome: "held" };
   const result = await trySend(waiting, () => deliverFailureAlerts(api, watcher, tag, [alert], quietHours, deps));
   return result.outcome === "failed" ? { ids: [], outcome: "held" } : result;
 }

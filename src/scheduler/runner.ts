@@ -168,7 +168,7 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
 
     // 5. Alerts that a watcher failed and that did not get out. They follow no slot. Before the
     //    watchers, so that one failing again now finds its alert sent.
-    let alertsTried: ReadonlySet<string> | undefined;
+    let alertsTried: ReadonlyMap<string, string> | undefined;
     if (failureAlerts) {
       t?.start("failure_alerts");
       const step = sendWaitingFailureAlerts(api, botName);

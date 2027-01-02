@@ -999,11 +999,13 @@ type, off the runner's `catch`:
     for it as for a tick.
   - It is sent outside the owner's quiet hours, and after the time a 429 asks for. That wait
     (`chatWaits`) is the chat's: it holds every failure alert of the bot to that owner, also a new
-    one, and it is over when the wall clock or the process's own clock says so. No answer,
+    one, and it is over when the wall clock or the process's own clock says so. Of two waits the later
+    end counts, by each clock, so none of them is lost. No answer,
     429 and 5xx are tried without a limit; any other error counts, and the fifth gives the alert
     up with one error line (`readSendError` in `send-error.ts`, the digests' rule too). No
     answer can mean that Telegram did take it, so it can come twice. A watcher that fails again
-    after its alert was given up starts a new one.
+    after its alert was given up starts a new one; in the tick of the fifth refusal that one waits
+    for the next tick, so no alert is tried twice in a tick.
   - The late message (`lateSummary`) begins with when it was written, since its own text speaks from
     that time. When the watcher has worked later, it ends with that time in place of «It is still
     scheduled …». It has the name the watcher had then, in the heading, the activity row and the log
@@ -1013,8 +1015,10 @@ type, off the runner's `catch`:
   - When the watcher fails again meanwhile, the waiting alert takes the newest text and the next try
     sends it. A run by hand sends it itself, at once and not as a late message, also in the quiet
     hours. It leaves it waiting when this tick has tried it already, when a send of it is still out,
-    or when the chat must wait. An ordinary run never sends it: the tick's own step tries it just
-    before, without holding the tick. A new episode's alert replaces it and is tried at once, unless the chat must wait.
+    or when the chat must wait. Its send holds the tick until Telegram answers. An ordinary run never
+    sends it, also not when the step could not try it (the watcher's state could not be read): it then
+    waits for the next tick. A new episode's alert replaces it and is tried at once, also in a tick that
+    has tried the old one, unless the chat must wait.
   - The failure path looks up the known ids right before its send (`withKnownIds`): a late send
     can have ended after the run read its row.
   - Dropped when the watcher is deleted or switched off, and by a restart.

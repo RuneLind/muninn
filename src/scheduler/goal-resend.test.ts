@@ -218,6 +218,16 @@ describe("a scheduled task", () => {
     expect(sent).toEqual(["paint", "sail"]);
   });
 
+  test("that the owner edits meanwhile, and that Telegram then refuses, costs one model call and has a next time", async () => {
+    const id = await dueTask("paint", { userId: "u-later" });
+    failing(tasksDb, "updateTaskLastRun", 1);
+    await ticks(1);
+    await tasksDb.updateScheduledTask(id, { title: "sail" });
+    refused.add("u-later");
+    await ticks(4);
+    expect([sent, modelCalls, await moved()]).toEqual([["paint"], ["paint", "sail"], true]);
+  });
+
   test("whose write took effect without an answer is sent at its next time", async () => {
     const id = await dueTask("paint");
     const real = tasksDb.updateTaskLastRun;
