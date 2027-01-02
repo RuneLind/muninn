@@ -533,9 +533,7 @@ export function claudeResultToHaiku(r: ClaudeResult, effectiveModel: string): Ha
     toolCalls: r.toolCalls ?? [],
     numTurns: r.numTurns,
     costUsd: r.costUsd,
-    // At its token limit the CLI goes on by itself and then reports `end_turn` (2.1.358):
-    // that is what a second turn without a tool is.
-    stop: r.numTurns > 1 && !r.toolCalls?.length ? "cut" : answerStop(r.stopReason),
+    stop: answerStop(r.stopReason),
   };
 }
 
@@ -579,7 +577,7 @@ export function parseLegacyHaikuOutput(stdout: string, effectiveModel: string): 
     backend: "cli",
     numTurns: parsed.num_turns ?? 1,
     costUsd: parsed.total_cost_usd ?? parsed.cost_usd ?? 0,
-    // More than one turn: tools, or an answer that was cut. This output does not tell which.
+    // More than one turn: an answer that was cut, or not. This output does not tell which.
     stop: parsed.num_turns > 1 ? "unknown" : answerStop(parsed.stop_reason),
   };
 }

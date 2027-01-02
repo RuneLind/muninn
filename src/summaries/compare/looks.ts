@@ -212,11 +212,11 @@ const oneOf = (words: readonly string[]) => (answer: Answer): WrongAnswer | null
 
 const isBlank = (said: unknown): boolean => String(said ?? "").trim() === "";
 
-/** The model's pieces that stand letter for letter in the point and not in the older one, each once. */
-const newsIn = (answer: Answer, { point, older }: Marked): string[] => [
+/** The model's pieces that stand letter for letter in the point, each once. */
+const newsIn = (answer: Answer, { point }: Marked): string[] => [
   ...new Set(
     (Array.isArray(answer.add) ? answer.add : []).filter(
-      (w): w is string => typeof w === "string" && !isBlank(w) && w.isWellFormed() && point.text.includes(w) && !older?.text.includes(w),
+      (w): w is string => typeof w === "string" && !isBlank(w) && w.isWellFormed() && point.text.includes(w),
     ),
   ),
 ];
@@ -326,7 +326,7 @@ export async function judgePoints(
       m.news = newsIn(a, m);
       // «hide» beside words for what would be lost contradicts itself, and folding away news is the worse mistake.
       if (a.v !== "hide") m.verdict = a.v as "part" | "new";
-      else if (!isBlank(a.missing) || m.news.length) m.verdict = "part";
+      else if (!isBlank(a.missing) || !isBlank(a.add)) m.verdict = "part";
     },
   });
 

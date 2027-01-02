@@ -112,7 +112,7 @@ export interface Comparison extends SummaryDocKey {
   /** `changed`: its points, page or saved time changed under way, or it was removed, so the answer was thrown away. */
   outcome: "done" | "failed" | "changed";
   counts?: VerdictCounts;
-  error?: { code: string; text: string };
+  error?: ComparisonError;
   looks: LookReport[];
   points: (JudgedPoint & Pick<PointToJudge, "heading" | "text">)[];
 }
@@ -123,12 +123,16 @@ export async function pointsToJudge(summary: SummaryToJudge): Promise<PointToJud
   return summary.points.map((p) => ({ ...p, older: near.get(p.n) ?? [] }));
 }
 
-const failureOf = (err: unknown): { code: string; text: string } => {
+/** `cause`: the facts of an error whose `text` is the chat's sentence. */
+interface ComparisonError { code: string; text: string; cause?: string }
+
+function failureOf(err: unknown, fromModel: boolean): ComparisonError {
   if (err instanceof ComparisonFailed) return { code: err.code, text: err.message };
-  const said = describeFailure(err);
-  const isService = ["limit", "busy", "down", "login"].includes(said.kind);
-  return { code: err instanceof ModelTimeoutError ? "late" : "error", text: isService ? failureSentence(said) : loggedFacts(err) };
-};
+  const code = err instanceof ModelTimeoutError ? "late" : "error";
+  const facts = loggedFacts(err);
+  const said = fromModel ? describeFailure(err) : null;
+  return said && ["limit", "busy", "down", "login"].includes(said.kind) ? { code, text: failureSentence(said), cause: facts } : { code, text: facts };
+}
 
 /** Judge one summary and store what came of it. Throws only when stopped, or when the database does. */
 export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?: AbortSignal): Promise<Comparison | null> {
@@ -146,11 +150,12 @@ export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?:
   };
   const base = { ...key, looks, points: [] };
   let result: Comparison;
+  let modelError: unknown;
   try {
     const points = await pointsToJudge(summary);
     const judged = await judgePoints(
       { title: titleOf(key.docId), author: summary.author, day: todayOslo(summary.savedAt), points },
-      (question) => deps.ask(question, run.tracer),
+      (question) => deps.ask(question, run.tracer).catch((err: unknown) => { throw (modelError = err); }),
       { signal, observer },
     );
     signal?.throwIfAborted();
@@ -165,12 +170,12 @@ export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?:
       run.close("stopped", looks);
       throw err;
     }
-    const error = failureOf(err);
+    const error = failureOf(err, err === modelError);
     run.close("failed", looks, error);
     const attempts = await storeComparisonFailure(summary, error, (n) => nextTryAt(n, deps.now()));
     const which = attempts === 0 ? "its finished comparison stands" : "try {attempts} of {max}";
-    log.warn(`A summary could not be compared with what was saved before ({code}, ${which}): {error}`, {
-      code: error.code, attempts: attempts ?? 0, max: MAX_ATTEMPTS, error: error.text, collection: key.collection, docId: key.docId,
+    log.warn(`A summary could not be compared with what was saved before ({code}, ${which}): {error}${error.cause ? " ({cause})" : ""}`, {
+      code: error.code, attempts: attempts ?? 0, max: MAX_ATTEMPTS, error: error.text, cause: error.cause, collection: key.collection, docId: key.docId,
     });
     return attempts === null ? { ...base, outcome: "changed" } : { ...base, outcome: "failed", error };
   }
@@ -197,14 +202,14 @@ function openRun(summary: SummaryToJudge, botName = "") {
         failed ? "error" : "ok",
       );
     },
-    close(outcome: Comparison["outcome"] | "stopped", looks: readonly LookReport[], error?: { code: string; text: string }, counts?: VerdictCounts) {
+    close(outcome: Comparison["outcome"] | "stopped", looks: readonly LookReport[], error?: ComparisonError, counts?: VerdictCounts) {
       const usage = {
         inputTokens: sumTold(looks.map((l) => l.inputTokens)),
         outputTokens: sumTold(looks.map((l) => l.outputTokens)),
         costUsd: sumTold(looks.map((l) => l.costUsd)),
       };
       const status = outcome === "failed" ? "error" : "ok";
-      finishAgentRunTrace(tracer, identity, status, { ...usage, outcome, ...counts, ...(error ? { code: error.code, error: error.text } : {}) });
+      finishAgentRunTrace(tracer, identity, status, { ...usage, outcome, ...counts, ...(error ? { code: error.code, error: error.text, cause: error.cause } : {}) });
       agentStatus.completeRequest(request, { ...usage, status, traceId: tracer.traceId });
     },
   };

@@ -161,21 +161,41 @@ describe("one summary", () => {
     expect(await row("new")).toMatchObject({ code: "late", text: "Haiku timed out after 180000ms", attempts: 2 });
   });
 
-  for (const [what, err, text] of [
-    ["an overloaded service", new Error('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"secret"}}'), FAILURE_SENTENCES.busy.en],
-    ["a used-up limit", new ModelCallError("You've hit your weekly limit · secret", undefined, "rate_limit"), FAILURE_SENTENCES.limit.en],
-    ["no connection", new ModelConnectionError("secret"), FAILURE_SENTENCES.down.en],
-    ["a login that ended", new Error("OAuth token has expired: secret"), FAILURE_SENTENCES.login.en],
+  for (const [what, err, text, cause] of [
+    ["an overloaded service", new Error('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"secret"}}'), FAILURE_SENTENCES.busy.en, "Error"],
+    ["a used-up limit", new ModelCallError("You've hit your weekly limit · secret", undefined, "rate_limit"), FAILURE_SENTENCES.limit.en, "ModelCallError rate_limit"],
+    ["no connection", new ModelConnectionError("secret"), FAILURE_SENTENCES.down.en, "ModelConnectionError"],
+    ["a login that ended", new Error("OAuth token has expired: secret"), FAILURE_SENTENCES.login.en, "Error"],
+    ["a model that is not allowed", new ModelCallError("API Error: 403 secret", 403, "invalid_request"), FAILURE_SENTENCES.login.en, "ModelCallError 403 invalid_request"],
+    ["a server error", new ModelCallError("API Error: 500 secret", 500, "server_error"), FAILURE_SENTENCES.down.en, "ModelCallError 500 server_error"],
   ] as const) {
-    test(`${what} is told in the words a chat uses for it`, async () => {
+    test(`${what} is told in the words a chat uses for it, with the cause beside them in the log and the trace`, async () => {
       await save("old", "2026-12-01", ["ferns"]);
       await save("new", "2026-12-20", ["ferns"]);
       const { w, deps } = world();
       w.before = async () => { throw err; };
-      expect(await judgeSummary(key("new"), deps)).toMatchObject({ error: { code: "error", text } });
+      const told = await logs(async () => expect(await judgeSummary(key("new"), deps)).toMatchObject({ error: { code: "error", text } }));
       expect(await row("new")).toMatchObject({ code: "error", text });
+      expect(told.find((l) => l.startsWith("A summary could not"))).toEndWith(`try 1 of 5): ${text} (${cause})`);
+      const root = async () => (await getDb()`SELECT attributes AS a FROM traces WHERE parent_id IS NULL`)[0]?.a;
+      const end = Date.now() + 5000;
+      while (!(await root())?.outcome && Date.now() < end) await Bun.sleep(10);
+      expect(await root()).toMatchObject({ error: text, cause });
+      expect(JSON.stringify([told, await root()])).not.toContain("secret");
     });
   }
+
+  test("a database error is no failure of the model's service, whatever it says", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    await getDb().unsafe(`
+      CREATE FUNCTION test_refuse_verdict() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'read ECONNRESET'; END $$;
+      CREATE TRIGGER test_refuse_verdict BEFORE UPDATE OF verdict ON summary_points FOR EACH ROW WHEN (NEW.verdict IS NOT NULL) EXECUTE FUNCTION test_refuse_verdict()`);
+    onTestFinished(async () => { await getDb().unsafe("DROP FUNCTION test_refuse_verdict CASCADE"); });
+    const told = await logs(async () => expect(await judgeSummary(key("new"), world().deps)).toMatchObject({ outcome: "failed", error: { code: "error" } }));
+    expect((await row("new")).text).toStartWith("PostgresError P0001");
+    expect(told.find((l) => l.startsWith("A summary could not"))).toEndWith((await row("new")).text);
+  });
 });
 
 describe("what happens under way", () => {
