@@ -271,14 +271,14 @@ bun run dev:chat     # Chat-focused — scheduler off, port 3011
 - SSE overlay for request progress waterfall (from dashboard)
 - Streaming text rendered with `requestAnimationFrame` batching for performance
 
-**Conversation types:** `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
+**Conversation types:** `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`. Where users log in, only an administrator can open another type than `web`; without logins every type can be opened.
 
 #### Chat REST API
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/chat/bots` | List available bots |
-| `POST` | `/chat/conversations` | Create a conversation |
+| `POST` | `/chat/conversations` | Create a conversation (the types: see above) |
 | `GET` | `/chat/conversations` | List all conversations |
 | `GET` | `/chat/conversations/:id` | Get conversation with messages |
 | `DELETE` | `/chat/conversations/:id` | Delete a conversation |

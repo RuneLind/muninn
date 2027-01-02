@@ -84,10 +84,10 @@ export const JCARD_RETRY_HINT = "Prøv igjen med «🧾 Lag Jira-sak» på en me
  */
 export const JCARD_GAVE_UP_MESSAGE = "Utkastet ble ikke ferdig — se arkivet.";
 
-/** Said when the save POST is refused and carried no readable sentence. */
+/** Said when the save POST is refused and carried no readable sentence, and for every 404. */
 export function jiraCardSaveFailedMessage(status: number): string {
   if (status === 0) return "Fikk ikke kontakt med serveren — utkastet ble ikke lagret.";
-  if (status === 404) return "Utkastet finnes ikke lenger.";
+  if (status === 404) return "Utkastet finnes ikke lenger. Kopier teksten herfra hvis du vil beholde den.";
   return `Kunne ikke lagre utkastet (HTTP ${status}).`;
 }
 

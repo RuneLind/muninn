@@ -41,7 +41,7 @@ import {
   JCARD_NOTICE_ID,
   JCARD_SAVE_ATTR,
 } from "./jira-card-pure.ts";
-import { JE_DRAFTING_ATTR } from "./jira-entry-pure.ts";
+import { JE_BTN_ATTR, JE_DRAFTING_ATTR } from "./jira-entry-pure.ts";
 import { JIRA_POLL_INTERVAL_MS, JIRA_POLL_MAX_MS } from "../../../jira/wire.ts";
 
 export function jiraCardScript(): string {
@@ -174,7 +174,12 @@ export function jiraCardScript(): string {
       if (jiraCardThread !== threadId || activeThreadId !== threadId) return;
       if (!res.ok) {
         // A 404 is TERMINAL — the row is gone, and nothing will bring it back.
-        if (res.status === 404) {
+        // Only muninn's own JSON says so; what stands in front of it can 404 too.
+        var said = res.status === 404 ? await res.json().catch(function() { return null; }) : null;
+        if (jiraCardThread !== threadId || activeThreadId !== threadId) return;
+        if (said && typeof said.error === 'string') {
+          var had = document.activeElement;
+          var message = had && had.closest ? had.closest('.msg') : null;
           stopJiraCardPoll(draftId);
           delete jiraCards[draftId];
           removeJiraDraftingNote(draftId); // the note must not outlive the row
@@ -182,6 +187,12 @@ export function jiraCardScript(): string {
           var gone = document.querySelectorAll('[${JCARD_ATTR}="' + cssAttrValue(draftId) + '"]');
           for (var i = 0; i < gone.length; i++) gone[i].remove();
           renderJiraCardNotice();
+          // What had the focus went with the card: the way to a new draft is beside it.
+          if (had !== document.body && document.activeElement === document.body) {
+            var again = message && message.querySelector('[${JE_BTN_ATTR}]');
+            if (again) again.focus({ preventScroll: true });
+            else sourcePanel.focusThreads();
+          }
           return;
         }
         // Anything else is the server blinking, not an answer about the draft:
@@ -411,7 +422,8 @@ export function jiraCardScript(): string {
       renderJiraCardRecord(draftId);
       return;
     }
-    var served = body && typeof body.error === 'string' ? body.error.trim() : '';
+    // A 404 in the card's own words: the text that is left here is the only copy.
+    var served = status !== 404 && body && typeof body.error === 'string' ? body.error.trim() : '';
     setJiraCardMessage(draftId, served || jiraCardSaveFailedMessage(status), 'err');
   }
 

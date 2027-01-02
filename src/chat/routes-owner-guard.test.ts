@@ -99,6 +99,7 @@ describe("resource guards on the conversation routes", () => {
 
   for (const [who, identity, role, others] of [
     ["role user", A, "user", 403],
+    ["logged in with no role", A, null, 403],
     ["an administrator", A, "admin", 201],
     ["nobody logged in", null, null, 201],
   ] as const) {

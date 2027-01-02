@@ -405,7 +405,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     }
 
     // The chat page opens `web` only; the other types are an administrator's tool.
-    if (body.type !== "web" && sessionRole(c) === "user") {
+    if (body.type !== "web" && sessionIdentity(c) && sessionRole(c) !== "admin") {
       return c.json({ error: "Only an administrator can open a conversation of this type" }, 403);
     }
 

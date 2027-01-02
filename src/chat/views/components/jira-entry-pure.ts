@@ -156,7 +156,8 @@ export type JiraEntryOutcome =
  * already running in *this conversation*, the 400 names the bot the thread
  * belongs to, the 503 names which code servers are down and what to pick
  * instead). Re-writing those client-side would be a second, vaguer copy of a
- * message the route already got right.
+ * message the route already got right. The 404 is the exception: its «ukjent
+ * samtale» tells the reader less than the fallback does.
  *
  * The per-status fallbacks below exist only for the cases where there is no body
  * to read: a transport failure (`status === 0`, this module's spelling of "the
@@ -170,11 +171,11 @@ export function jiraEntryOutcome(status: number, body: unknown): JiraEntryOutcom
     return { ok: false, message: "Serveren svarte uten utkast-id — ingenting ble startet." };
   }
   const served = typeof rec.error === "string" ? rec.error.trim() : "";
-  if (served) return { ok: false, message: served };
+  if (served && status !== 404) return { ok: false, message: served };
   return { ok: false, message: jiraEntryFallbackMessage(status) };
 }
 
-/** The sentence for a refusal that carried no readable body. */
+/** The sentence for a refusal that carried no readable body, and for every 404. */
 export function jiraEntryFallbackMessage(status: number): string {
   if (status === 0) return "Fikk ikke kontakt med serveren — utkastet ble ikke startet.";
   if (status === 409) return "Det kjøres allerede en tur i denne samtalen — vent til den er ferdig.";

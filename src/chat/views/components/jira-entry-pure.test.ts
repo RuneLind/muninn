@@ -39,6 +39,15 @@ describe("markup", () => {
   });
 });
 
+describe("jiraEntryOutcome", () => {
+  for (const [what, status, error, message] of [
+    ["a deleted thread is told in the panel's own words", 404, "ukjent samtale", "Samtalen finnes ikke lenger."],
+    ["another refusal keeps the server's words", 400, 'ukjent mal "x"', 'ukjent mal "x"'],
+  ] as const) {
+    test(what, () => expect(jiraEntryOutcome(status, { error })).toEqual({ ok: false, message }));
+  }
+});
+
 /**
  * The placeholder that stands between the 200 and the card.
  *

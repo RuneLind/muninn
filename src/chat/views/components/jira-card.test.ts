@@ -57,9 +57,14 @@ interface Harness {
   addBubble: (messageId: string) => void;
   pendingTimers: () => number;
   setNow: (ms: number) => void;
+  /** Put the focus on the card's link: a removed card leaves it on the page's start. */
+  focusCard: (messageId: string, draftId: string) => void;
+  focused: () => string;
 }
 
 type DraftResponse = { status: number; body: unknown };
+/** A body from something in front of muninn: reading it as JSON throws. */
+const NOT_JSON = "default backend - 404";
 
 function harness(opts: {
   thread?: string | null;
@@ -75,6 +80,8 @@ function harness(opts: {
   listingStatus?: number;
   /** Hold every `GET /api/jira/drafts?thread=` open until `releaseListings()`. */
   holdListing?: boolean;
+  /** Bubbles that have no «Lag Jira-sak» button. */
+  noEntry?: string[];
 }): Harness {
   const fetchCalls: { url: string; method: string; contentType?: string; body?: string }[] = [];
   const cards: Record<string, string> = {};
@@ -90,6 +97,9 @@ function harness(opts: {
   let timerSeq = 0;
   const timers = new Map<number, () => void>();
 
+  const body = { __name: "body" };
+  let active: { __name: string; __card?: string } = body;
+
   const cardKeyFor = (messageId: string, draftId: string) => `${messageId}|${draftId}`;
 
   /** One standing card node. `__msg` is what `contains` is answered from. */
@@ -100,6 +110,7 @@ function harness(opts: {
       __card: draftId,
       remove() {
         delete cards[key];
+        if (active.__card === key) active = body;
       },
       set outerHTML(v: string) {
         cards[key] = v;
@@ -137,6 +148,10 @@ function harness(opts: {
   };
 
   const doc = {
+    body,
+    get activeElement() {
+      return active;
+    },
     addEventListener(type: string, fn: (ev: unknown) => void) {
       (listeners[type] ??= []).push(fn);
     },
@@ -181,6 +196,9 @@ function harness(opts: {
     // and Copy button (#494), and the card is inserted as an HTML STRING, so
     // nothing but an explicit call after the insert can wire them.
     enhanced: [] as string[],
+    focusOn: (name: string) => {
+      active = { __name: name };
+    },
     navigator: {
       clipboard: {
         writeText: async (text: string) => {
@@ -220,7 +238,7 @@ function harness(opts: {
       const queue = opts.drafts?.[id] ?? [{ status: 404, body: { error: "ukjent utkast" } }];
       const n = (draftCalls[id] = (draftCalls[id] ?? 0) + 1);
       const r = queue[Math.min(n - 1, queue.length - 1)]!;
-      return { ok: r.status === 200, status: r.status, json: async () => r.body };
+      return { ok: r.status === 200, status: r.status, json: async () => (r.body === NOT_JSON ? JSON.parse(NOT_JSON) : r.body) };
     },
     pure: {
       jiraCardArchiveUrl,
@@ -238,6 +256,7 @@ function harness(opts: {
   const prelude =
     "var document = ctx.document; var chatMessages = ctx.chatMessages; var authedFetch = ctx.fetch;" +
     "var navigator = ctx.navigator;" +
+    "var sourcePanel = { focusThreads: function() { ctx.focusOn('threads'); } };" +
     "var setTimeout = ctx.setTimeout; var clearTimeout = ctx.clearTimeout;" +
     "var Date = { now: ctx.now };" +
     "var jiraCardArchiveUrl = ctx.pure.jiraCardArchiveUrl;" +
@@ -330,6 +349,18 @@ function harness(opts: {
       for (const [, fn] of pending) fn();
       await flush();
     },
+    focusCard: (messageId, draftId) => {
+      const bubble = {
+        querySelector: (q: string) =>
+          q === "[data-je-btn]" && !opts.noEntry?.includes(messageId) ? { focus: () => ctx.focusOn(`entry of ${messageId}`) } : null,
+      };
+      active = {
+        __name: "card",
+        __card: cardKeyFor(messageId, draftId),
+        closest: (q: string) => (q === ".msg" ? bubble : null),
+      } as typeof active;
+    },
+    focused: () => active.__name,
     clickCopy: (draftId) => fire("click", clickTarget("data-jc-copy", draftId)),
     clickSave: (draftId) => fire("click", clickTarget("data-jc-save", draftId)),
   };
@@ -504,6 +535,59 @@ describe("the poll loop", () => {
     expect([h.cards(), h.pendingTimers(), h.notice()]).toEqual([{}, 0, null]);
   });
 
+  const deletedWhileWritten = { "d-1": [
+    { status: 200, body: readyView({ status: "generating", markdown: null }) },
+    { status: 404, body: { error: "ukjent utkast" } },
+  ] };
+  const written = [[{ draftId: "d-1", messageId: "m-1", status: "generating" }]];
+
+  for (const [where, noEntry, to] of [
+    ["the message's own «Lag Jira-sak»", [], "entry of m-1"],
+    ["the list of threads, where the message has no such button", ["m-1"], "threads"],
+  ] as const) {
+    test(`a card that goes with the focus in it hands it to ${where}`, async () => {
+      const h = harness({ bubbles: ["m-1"], listings: written, drafts: deletedWhileWritten, noEntry: [...noEntry] });
+      await h.refresh();
+      h.focusCard("m-1", "d-1");
+      await h.tick();
+      expect([h.cards(), h.focused()]).toEqual([{}, to]);
+    });
+  }
+
+  test("a card that goes leaves a focus that stands elsewhere, or nowhere", async () => {
+    const h = harness({ bubbles: ["m-1", "m-2"], listings: written, drafts: deletedWhileWritten });
+    await h.refresh();
+    await h.tick();
+    expect([h.cards(), h.focused()]).toEqual([{}, "body"]);
+
+    const other = harness({ bubbles: ["m-1", "m-2"], listings: written, drafts: deletedWhileWritten });
+    await other.refresh();
+    other.focusCard("m-2", "d-2");
+    await other.tick();
+    expect([other.cards(), other.focused()]).toEqual([{}, "card"]);
+  });
+
+  test("a 404 that is not muninn's own keeps the card, and the loop goes on to the finished draft", async () => {
+    const h = harness({
+      bubbles: ["m-1"],
+      listings: written,
+      drafts: { "d-1": [
+        { status: 200, body: readyView({ status: "generating", markdown: null }) },
+        { status: 404, body: NOT_JSON },
+        { status: 404, body: { message: "no route" } },
+        { status: 200, body: readyView() },
+      ] },
+    });
+    await h.refresh();
+    for (let i = 0; i < 2; i++) {
+      await h.tick();
+      expect(h.cards()["m-1|d-1"]).toContain("Skriver utkastet");
+      expect(h.pendingTimers()).toBe(1);
+    }
+    await h.tick();
+    expect(h.cards()["m-1|d-1"]).toContain("Noe er galt");
+  });
+
   test("a non-404 refusal keeps the loop alive — the server blinked, the draft did not die", async () => {
     // Stopping on a 500 was silent: the reader saw «Skriver utkastet …» forever
     // and the give-up line never rendered, because nothing was left to reach it.
@@ -622,6 +706,24 @@ describe("the card's controls", () => {
     // The row's own `savedAt` is adopted — never drawn optimistically.
     expect(h.cards()["m-1|d-1"]).toContain("jira-card-saved");
   });
+
+  for (const [what, status, error, says] of [
+    ["a deleted draft is told in the card's own words", 404, "ukjent utkast", "Utkastet finnes ikke lenger. Kopier teksten herfra hvis du vil beholde den."],
+    ["another refusal keeps the server's words", 409, "utkastet er ikke ferdig", "utkastet er ikke ferdig"],
+  ] as const) {
+    test(`Lagre: ${what}, and the text stays`, async () => {
+      const h = harness({
+        bubbles: ["m-1"],
+        listings: [[{ draftId: "d-1", messageId: "m-1", status: "ready" }]],
+        drafts: { "d-1": [{ status: 200, body: readyView() }] },
+        saveResponse: { status, body: { error } },
+      });
+      await h.refresh();
+      await h.clickSave("d-1");
+      expect(h.cards()["m-1|d-1"]).toContain(`<span class="jira-card-msg jira-card-msg-err">${says}</span>`);
+      expect(h.cards()["m-1|d-1"]).toContain("Noe er galt");
+    });
+  }
 });
 
 /**

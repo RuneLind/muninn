@@ -13,7 +13,7 @@
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
 //            returnToBox, clearInputRefusal, sourcePanel.shutDrawers,
-//            sourcePanel.focusThreads
+//            sourcePanel.focusThreads, jiraEntryVisible (with jiraBotName)
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -449,7 +449,7 @@ export function threadManagerScript(): string {
         for (var i = 0; i < threads.length; i++) {
           if (threads[i].id === threadId) { threadName = threads[i].name; break; }
         }
-        if (!confirm(${say("deleteThreadAsk", "threadName")})) return;
+        if (!confirm(deleteThreadQuestion(threadId, threadName))) return;
         authedFetch('/chat/threads/' + encodeURIComponent(threadId), { method: 'DELETE' })
           .then(function(res) {
             if (!res.ok) throw new Error('Failed to delete');
@@ -472,6 +472,12 @@ export function threadManagerScript(): string {
           .catch(function() { alert(${say("deleteFailed")}); });
       };
     });
+  }
+
+  function deleteThreadQuestion(threadId, threadName) {
+    return jiraEntryVisible({ selectedBot: selectedBot, jiraBot: jiraBotName, threadId: threadId })
+      ? ${say("deleteThreadAskDrafts", "threadName")}
+      : ${say("deleteThreadAsk", "threadName")};
   }
 
   function selectThread(threadId) {

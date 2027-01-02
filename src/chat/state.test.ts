@@ -449,10 +449,13 @@ describe("ChatState", () => {
 
   describe("findOrCreateChannel", () => {
 
-    test("returns existing channel conversation", () => {
+    test("returns the person's own channel conversation, and makes one for another person", () => {
       const first = state.findOrCreateChannel("jarvis", "#general", "123", "testuser");
-      const second = state.findOrCreateChannel("jarvis", "#general", "456", "other");
-      expect(first.id).toBe(second.id);
+      const other = state.findOrCreateChannel("jarvis", "#general", "456", "other");
+      expect([other.userId, other.username, other.channelName]).toEqual(["456", "other", "#general"]);
+      expect(other.id).not.toBe(first.id);
+      expect(state.findOrCreateChannel("jarvis", "#general", "123", "testuser").id).toBe(first.id);
+      expect(state.findOrCreateChannel("jarvis", "#general", "456", "other").id).toBe(other.id);
     });
   });
 
