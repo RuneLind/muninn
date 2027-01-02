@@ -2326,8 +2326,6 @@ export function registerWikiGardenerRoutes(
         );
       }
       if (upstream === 404) {
-        // The source is gone: huginn may have finished an earlier delete this route had given up on.
-        notifySummaryDocumentDeleted({ collection, id });
         const removed = done.proposals?.deleted.length ?? 0;
         return c.json(
           {

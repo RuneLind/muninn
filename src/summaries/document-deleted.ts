@@ -12,8 +12,7 @@
  * A module-level listener set rather than a route option: the two routes are
  * registered by different factories with no shared handle, and the delete
  * route must not import a capture vertical to tell it something. Listeners are
- * called synchronously, after huginn has CONFIRMED the delete (or, on a second
- * try, that the source file is gone), never before —
+ * called synchronously, after huginn has CONFIRMED the delete, never before —
  * a refused delete leaves every cache as it was, because the document is still
  * there.
  */

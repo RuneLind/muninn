@@ -1346,11 +1346,6 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
       const refused = await del({ collection: "youtube-summaries", id: "gone.md" });
       expect(refused.status).toBe(404);
       expect(heard).toHaveLength(1);
-
-      // huginn finished the first delete after the route had given up on it; this is the second try.
-      deleteResponse = huginnGone404;
-      expect((await del({ collection: "youtube-summaries", id: "late.md" })).status).toBe(404);
-      expect(heard.slice(1)).toEqual([{ collection: "youtube-summaries", id: "late.md" }]);
     } finally {
       off();
     }
