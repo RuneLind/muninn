@@ -5,8 +5,8 @@
  */
 import {
   candidateSummarizedAt,
+  capturePrompts,
   deleteSummaries,
-  firstCapturePrompts,
   getSummaryPointsHash,
   listReadSummaries,
   storeSummaryPoints,
@@ -37,6 +37,8 @@ export interface ListedSummary extends SummaryDocKey {
   url: string | null;
   date: string | null;
   modifiedTime: string;
+  /** When what it takes over from was saved: see `summariesToRead`. */
+  savedAt?: number;
 }
 
 export interface ReadDeps {
@@ -74,14 +76,24 @@ export function listedSummaries(byCollection: CollectionListings["byCollection"]
   );
 }
 
-/** What is not read yet, was written since, or has another model's vectors: the newest first. */
+const pageOf = (d: SummaryDocKey & { url: string | null }) => JSON.stringify([d.collection, d.url]);
+
+/**
+ * What is not read yet, was written since, or has another model's vectors: the newest first.
+ * A document moved to another category is a new id with the same url, and takes over
+ * `savedAt` from the row whose id is no longer listed: its capture prompt may be gone.
+ */
 export function summariesToRead(listed: readonly ListedSummary[], read: readonly ReadSummary[]): ListedSummary[] {
   const known = new Map(read.map((r) => [keyOf(r), r]));
+  const ids = new Set(listed.map(keyOf));
+  const left = new Map<string, number>();
+  for (const r of read) if (r.url && !ids.has(keyOf(r))) left.set(pageOf(r), Math.min(r.savedAt, left.get(pageOf(r)) ?? Infinity));
   return listed
     .filter((d) => {
       const row = known.get(keyOf(d));
       return !row || row.modifiedTime !== d.modifiedTime || row.model !== EMBED_MODEL;
     })
+    .map((d) => (known.has(keyOf(d)) ? d : { ...d, savedAt: left.get(pageOf(d)) }))
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
 }
 
@@ -92,16 +104,18 @@ export async function readPoints(doc: SummaryDocKey, deps: Pick<ReadDeps, "readF
   return { points: pointsOf(sourceTextOfRaw(raw)), author: author === undefined ? null : textOrNull(String(decodeFrontmatterScalar(author))) };
 }
 
-/** The first capture prompt by copy key, read from the database once, when first asked for. */
-export function capturePromptTimes(): () => Promise<Map<string, number>> {
-  let times: Promise<Map<string, number>> | null = null;
+/** The capture prompts by copy key, the earliest first, read from the database once, when first asked for. */
+export function capturePromptTimes(): () => Promise<Map<string, number[]>> {
+  let times: Promise<Map<string, number[]>> | null = null;
   const load = async () => {
-    const first = new Map<string, number>();
-    for (const { url, at } of await firstCapturePrompts()) {
+    const byKey = new Map<string, number[]>();
+    for (const { url, at } of await capturePrompts()) {
       const key = copyKeyOf(url)!;
-      first.set(key, Math.min(at, first.get(key) ?? Infinity));
+      const times = byKey.get(key);
+      if (times) times.push(at);
+      else byKey.set(key, [at]);
     }
-    return first;
+    return byKey;
   };
   return () => (times ??= load());
 }
@@ -110,7 +124,7 @@ export function capturePromptTimes(): () => Promise<Map<string, number>> {
 export async function readSummary(
   doc: ListedSummary,
   deps: Omit<ReadDeps, "list">,
-  promptTimes: () => Promise<Map<string, number>>,
+  promptTimes: () => Promise<Map<string, number[]>>,
   signal?: AbortSignal,
 ): Promise<"stored" | "same"> {
   const { points, author } = await readPoints(doc, deps);
@@ -127,11 +141,11 @@ export async function readSummary(
     ...facts,
     model: EMBED_MODEL,
     pointsHash,
-    savedAt: savedAtOf({
+    savedAt: doc.savedAt ?? savedAtOf({
       date: doc.date,
       dateIsSources: doc.collection === POST_DATED,
       modifiedTime: doc.modifiedTime,
-      firstPromptAt: (facts.copyKey && (await promptTimes()).get(facts.copyKey)) || null,
+      promptsAt: (facts.copyKey && (await promptTimes()).get(facts.copyKey)) || [],
       candidateAt: doc.collection === POST_DATED ? await candidateSummarizedAt(doc.docId) : null,
       now: deps.now(),
     }),
@@ -148,9 +162,11 @@ export interface ReadMemory {
   failures: Map<string, number>;
   /** What the log has been told already, until it is over. */
   told: Set<string>;
+  /** The read documents the last full run did not find in a listing it believed. */
+  missing: Set<string>;
 }
 
-export const newReadMemory = (): ReadMemory => ({ failures: new Map(), told: new Set() });
+export const newReadMemory = (): ReadMemory => ({ failures: new Map(), told: new Set(), missing: new Set() });
 
 function tellOnce(memory: ReadMemory, what: string, tell: () => void): void {
   if (memory.told.has(what)) return;
@@ -158,10 +174,10 @@ function tellOnce(memory: ReadMemory, what: string, tell: () => void): void {
   tell();
 }
 
-/** The read documents huginn no longer lists, of the collections whose listing can be believed. */
+/** The read documents huginn did not list in this full run nor the last, of the collections whose listing can be believed. */
 function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[], memory: ReadMemory): ReadSummary[] {
   const failed = new Set(listings.errors.map((e) => e.collection));
-  return Object.entries(listings.byCollection).flatMap(([collection, docs]) => {
+  const missing = Object.entries(listings.byCollection).flatMap(([collection, docs]) => {
     const listed = new Set(docs.map((d) => d?.id));
     const known = read.filter((r) => r.collection === collection);
     const gone = known.filter((r) => !listed.has(r.docId));
@@ -181,6 +197,9 @@ function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[
     );
     return [];
   });
+  const before = memory.missing;
+  memory.missing = new Set(missing.map(keyOf));
+  return missing.filter((r) => before.has(keyOf(r)));
 }
 
 export interface ReadRun {
@@ -205,9 +224,14 @@ export async function readSummaries(
     SUMMARY_SOURCES.map((s) => s.collection).filter((c) => !opts.only || opts.only.some((d) => d.collection === c)),
   );
   const known = await listReadSummaries();
-  if (!only) run.removed = await deleteSummaries(goneSummaries(listings, known, memory));
+  const toRead = summariesToRead(listedSummaries(listings.byCollection), known);
+  if (!only) {
+    // A row stays until the document that takes over its `savedAt` is read.
+    const awaited = new Set(toRead.filter((d) => d.savedAt !== undefined).map(pageOf));
+    run.removed = await deleteSummaries(goneSummaries(listings, known, memory).filter((r) => !awaited.has(pageOf(r))));
+  }
   const times = (d: SummaryDocKey) => memory.failures.get(keyOf(d)) ?? 0;
-  const todo = summariesToRead(listedSummaries(listings.byCollection), known)
+  const todo = toRead
     .filter((d) => !only || only.has(keyOf(d)))
     .sort((a, b) => times(a) - times(b));
   const promptTimes = capturePromptTimes();

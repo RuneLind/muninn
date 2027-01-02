@@ -3,8 +3,8 @@ import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import {
   candidateSummarizedAt,
+  capturePrompts,
   deleteSummaries,
-  firstCapturePrompts,
   getSummaryPointsHash,
   listReadSummaries,
   nearestOlderPoints,
@@ -101,7 +101,9 @@ describe("what is stored", () => {
     const before = await getDb()`SELECT xmin::text, n FROM summary_points`;
     await touchSummary({ ...summary("a", []), modifiedTime: "later", author: "Another" });
     expect([...(await getDb()`SELECT xmin::text, n FROM summary_points`)]).toEqual([...before]);
-    expect(await listReadSummaries()).toEqual([{ collection: "youtube-summaries", docId: "a", modifiedTime: "later", model: "a model" }]);
+    expect(await listReadSummaries()).toEqual([
+      { collection: "youtube-summaries", docId: "a", url: "https://example.com/a", savedAt: DAY, modifiedTime: "later", model: "a model" },
+    ]);
   });
 
   test("a delete takes the points too, and only the documents named", async () => {
@@ -116,7 +118,7 @@ describe("what is stored", () => {
 });
 
 describe("when something was saved", () => {
-  test("the first capture prompt of each url, and no chat's", async () => {
+  test("every capture prompt with a url, the earliest first, and no chat's", async () => {
     const add = (kind: string, url: string | null, at: number) =>
       getDb()`INSERT INTO prompt_snapshots (trace_id, system_prompt, user_prompt, kind, source_url, created_at)
               VALUES (${crypto.randomUUID()}, '', '', ${kind}, ${url}, ${new Date(at)})`;
@@ -124,7 +126,7 @@ describe("when something was saved", () => {
     await add("capture", "https://example.com/a", DAY);
     await add("capture", null, DAY - 9);
     await add("chat", "https://example.com/a", DAY - 9);
-    expect(await firstCapturePrompts()).toEqual([{ url: "https://example.com/a", at: DAY }]);
+    expect(await capturePrompts()).toEqual([DAY, DAY + 9].map((at) => ({ url: "https://example.com/a", at })));
   });
 
   test("the candidate that became the document, once it is summarized", async () => {
