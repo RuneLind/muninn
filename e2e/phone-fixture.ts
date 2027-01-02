@@ -135,6 +135,8 @@ const ANSWERS: Record<string, unknown> = {
   "/api/wiki/decision-triage/overview": { pass: { modelOff: false, model: LONG_MODEL, hour: 5, on: true, why: null, covered: ["harbour"], skipped: [] }, wikis: [{ wiki: "harbour", lastRun: { at: NOW, outcome: "ran", reason: "", cards: 3, model: LONG_MODEL, codeFacts: 2 }, reposNotFound: [], nextDueAt: NOW + 3_600_000 }] },
   "/api/wiki/sources/overview": { wikis: [{ wiki: "harbour", now: NOW, pill: { tone: "ok", label: "Fresh", red: 0, amber: 0 }, entries: [], html: "<p>Every source was read today.</p>" }] },
   "/api/summaries/factcheck/result": { result: null, stale: null }, "/api/summaries/links/options": { available: true },
+  "/api/summaries/new": { summaries: [{ source: "youtube", docId: DOCS[0]!.id, counted: 17, had: 3, part: 11, comparedAt: NOW }] },
+  "/api/summaries/new/doc": { waiting: false, comparison: null },
   "/api/summaries/factcheck/badges": { badges: [{ source: "youtube", docId: DOCS[0]!.id, bad: 1, total: 4 }] },
   "/api/anthropic/candidates/stats": { byKind: [{ source: "anthropic", kind: "blog", ...outcome }], byBand: [{ band: 0.9, ...outcome }], suggestedFloors: [{ kind: "blog", suggestedFloor: 0.7 }], recent: { windowDays: 7, since: "2026-12-20", target: 0.3, repackaging: { cap: 0.4, since: "2026-12-01", floored: false }, bySource: [{ source: "x", captured: 9, pending: 2, triaged: 7, summarized: 3, dismissedManual: 3, dismissedAuto: 1, error: 0, acceptanceRate: 0.43 }] } },
   "/api/wiki/ingest-backlog": BACKLOG,

@@ -33,6 +33,7 @@ import { sumLatestRailStyles, sumLatestRailScript } from "./components/sum-lates
 import { sumReaderStyles, sumReaderScript } from "./components/sum-reader.ts";
 import { sumFactcheckStyles, sumFactcheckClientScript } from "./components/sum-factcheck.ts";
 import { sumLinksStyles, sumLinksClientScript } from "./components/sum-links.ts";
+import { sumNewClientScript, sumNewStyles } from "./components/sum-new.ts";
 import { sumDiscoverStyles, sumDiscoverClientScript } from "./components/sum-discover.ts";
 import { shareDialogStyles } from "./components/wiki-share-dialog.ts";
 import { shareDialogClientScript } from "./components/share-dialog-client.ts";
@@ -99,6 +100,8 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
   const linksClient = await sumLinksClientScript();
   // The doc panel's ▶ Find on YouTube section (sum-discover-client.ts).
   const discoverClient = await sumDiscoverClientScript();
+  // What is new in each summary: the lists' share, the marks and the folds (sum-new-client.ts).
+  const newClient = await sumNewClientScript();
   // Percentile cuts on the CURRENT huginn author ranking, computed once at render and
   // embedded — the page is fully server-rendered, so the X author tier badges + "Top
   // authors" filter read these directly (no extra endpoint). null when the scores file
@@ -137,6 +140,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
     ${sumFactcheckStyles()}
     ${sumLinksStyles()}
     ${sumDiscoverStyles()}
+    ${sumNewStyles()}
     ${sumOutcomesStyles()}
     ${sumStatsStyles()}
     ${agentPresenceStyles()}
@@ -296,6 +300,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
   <script>${factcheckClient}</script>
   <script>${linksClient}</script>
   <script>${discoverClient}</script>
+  <script>${newClient}</script>
   <script>
     // Summary-source registry projection (from src/summaries/sources.ts).
     const SOURCES = ${clientSourcesJson()};
@@ -365,6 +370,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
       loadCandidates();
       loadShelf();
       sumFactcheckLoadBadges();
+      sumNewLoadShares();
       loadOutcomes();
       renderDomainFilter();
 

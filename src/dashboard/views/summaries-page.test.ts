@@ -176,8 +176,8 @@ describe("the not-saved line on a page opened with ?job=", () => {
       json: async () => (url === "/api/youtube/jobs" ? { jobs: [job] } : {}),
     });
     const silent = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : silent), apply: () => "" }) as unknown;
-    await new Function("window", "document", "location", "localStorage", "history", "console", "fetch", "marked", "sumFactcheckLoadBadges", `${main[at - 1]}\n${boot}`)(
-      window, window.document, window.location, window.localStorage, window.history, { ...console, error() {}, warn() {} }, fetchStub, silent, () => {},
+    await new Function("window", "document", "location", "localStorage", "history", "console", "fetch", "marked", "sumFactcheckLoadBadges", "sumNewLoadShares", `${main[at - 1]}\n${boot}`)(
+      window, window.document, window.location, window.localStorage, window.history, { ...console, error() {}, warn() {} }, fetchStub, silent, () => {}, () => {},
     );
     return window.document;
   }

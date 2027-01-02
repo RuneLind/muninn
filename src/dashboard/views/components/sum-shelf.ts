@@ -233,6 +233,8 @@ export function sumShelfHtml(): string {
         <div class="source-filter" id="sourceFilter"></div>
         <!-- Category browsing demoted to a filter. -->
         <select class="shelf-cat-select" id="shelfCategoryFilter" aria-label="Filter by category"></select>
+        <!-- Shown when any saved summary is compared, on the page or not (sum-new-client.ts). -->
+        <button type="button" class="shelf-new-first" id="shelfNewFirst" aria-pressed="false" title="Within each day" hidden>Most new first</button>
       </div>
       <div class="shelf-lead" id="shelfLead"></div>
       <div id="shelfList">
@@ -450,6 +452,9 @@ export function sumShelfScript(): string {
           var ta = a._date ? a._date.getTime() : -Infinity;
           var tb = b._date ? b._date.getTime() : -Infinity;
           if (tb !== ta) return tb - ta;
+          // «Most new first» sorts within the day, never across days.
+          var byNew = typeof sumNewOrder === 'function' ? sumNewOrder(a, b) : 0;
+          if (byNew) return byNew;
           return b._ts - a._ts;
         });
 
@@ -491,6 +496,7 @@ export function sumShelfScript(): string {
               '<span class="recent-item-title">' + esc(title) + '</span>' +
               '<span class="category-badge">' + esc(cat) + '</span>' +
               sourceLink(doc) +
+              (typeof sumNewShareHtml === 'function' ? sumNewShareHtml(doc.source, doc.id) : '') +
               '<span class="recent-item-time">' + esc(formatDocDate(doc._date, now)) + '</span>' +
             '</div>';
           }).join('');

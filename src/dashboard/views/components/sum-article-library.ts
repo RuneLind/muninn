@@ -158,7 +158,9 @@ export function sumArticleLibraryStyles(): string {
     }
     /* min-width:0 lets code blocks shrink; cap + center the reading column so
        full-page width doesn't stretch lines uncomfortably wide */
-    .sum-col-main { min-width: 0; max-width: 1000px; justify-self: center; }
+    /* The width is set: centred without one, the column grew to a wide code
+       block's width and lay under the side columns. A long address breaks. */
+    .sum-col-main { width: 100%; min-width: 0; overflow-wrap: break-word; max-width: 1000px; justify-self: center; }
     /* The stored transcript sits under the summary as a "## Transcript"
        section and is longer than the summary by an order of magnitude; it
        opens on request, the summary is what the panel is for. */
@@ -422,6 +424,7 @@ export function sumArticleLibraryScript(): string {
       if (typeof sumFactcheckOnClose === 'function') sumFactcheckOnClose();
       if (typeof sumLinksOnClose === 'function') sumLinksOnClose();
       if (typeof sumDiscoverOnClose === 'function') sumDiscoverOnClose();
+      if (typeof sumNewOnClose === 'function') sumNewOnClose();
       // A re-run started from this panel keeps running. Its ONE stream moves to
       // the shelf's job card, which is the surface the reader can now see; the
       // menu and its status line go with the panel.
@@ -1360,6 +1363,8 @@ export function sumArticleLibraryScript(): string {
       if (typeof sumLinksOnOpen === 'function') sumLinksOnOpen(docId, _shareDoc ? source : null, null);
       // ▶ Find on YouTube: shown only on a registered youtube document.
       if (typeof sumDiscoverOnOpen === 'function') sumDiscoverOnOpen(docId, _shareDoc ? source : null, null);
+      // What was new in the summary before this one goes.
+      if (typeof sumNewOnOpen === 'function') sumNewOnOpen(docId, null, null);
 
       var titleEl = document.getElementById('docPanelTitle');
       var linksEl = document.getElementById('docPanelLinks');
@@ -1481,6 +1486,7 @@ export function sumArticleLibraryScript(): string {
           if (typeof sumFactcheckOnOpen === 'function') sumFactcheckOnOpen(docId, _shareDoc ? source : null, mainEl);
           if (typeof sumLinksOnOpen === 'function') sumLinksOnOpen(docId, _shareDoc ? source : null, mainEl);
           if (typeof sumDiscoverOnOpen === 'function') sumDiscoverOnOpen(docId, _shareDoc ? source : null, mainEl);
+          if (typeof sumNewOnOpen === 'function') sumNewOnOpen(docId, _shareDoc ? source : null, mainEl);
         }
 
         // Similar searches the summary's opening (readerSimilarQuery), the

@@ -126,7 +126,7 @@ export function sumReaderStyles(): string {
     }
     .doc-panel-body a.sum-nav-link:hover { border-color: var(--accent); color: var(--text-primary); text-decoration: none; }
     .sum-nav-older { text-align: right; margin-left: auto; }
-    /* Newer/Older move focus here (tabindex -1), so Tab continues in the
+    /* A link to another summary moves focus here (tabindex -1), so Tab continues in the
        article; the column itself needs no ring. */
     .sum-col-main:focus { outline: none; }
     /* A wide table scrolls in its own box, and a long inline code span
@@ -454,10 +454,10 @@ ${[...READER_IMPORTS, ...READER_FUNCTIONS].map((fn) => `    var ${fn.name} = ${f
       scroller.addEventListener('click', function(e) {
         var link = e.target.closest && e.target.closest('#sumOutline a.sum-outline-link');
         if (!link) {
-          var nl = e.target.closest && e.target.closest('#sumArticleNav a.sum-nav-link');
+          var nl = e.target.closest && e.target.closest('#sumArticleNav a.sum-nav-link, a.sum-new-link');
           if (!nl || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();
-          var opened = openSummaryDoc(nl.getAttribute('data-doc-id'), nl.getAttribute('data-doc-url'), nl.getAttribute('data-source'));
+          var opened = openSummaryDoc(nl.getAttribute('data-doc-id'), nl.getAttribute('data-doc-url') || '', nl.getAttribute('data-source'));
           var req = _docRequestId;
           // The link that had focus is gone with the old article: focus the
           // new one, so Tab continues in it rather than from <body>. Only when
