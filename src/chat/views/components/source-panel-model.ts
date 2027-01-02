@@ -1,4 +1,5 @@
 /** What the source panel shows of one checked answer. No DOM here. */
+import { MAX_CHECKED_CLAIMS } from "../../../answer-sources/limits.ts";
 import type { ShownClaim, ShownMark, ShownPlace } from "../../../answer-sources/shown.ts";
 import type { PanelTexts } from "./source-panel-texts.ts";
 
@@ -17,8 +18,10 @@ export interface PanelAnswer {
   /** Claims with no source, by their index in the answer. */
   without: { index: number; text: string }[];
   pages: number;
-  /** Claims past the ones that are checked. */
-  unchecked: boolean;
+  /** Whether the answer has more claims than are checked. */
+  past: boolean;
+  /** How many of the claims that should be checked were not. */
+  skipped: number;
 }
 
 /** One place of a page, as `shownMarks` tells them apart. */
@@ -56,8 +59,15 @@ export function panelAnswer(marks: readonly ShownMark[], claims: readonly ShownC
     sources,
     without,
     pages: new Set(sources.map((c) => `${c.place.wiki}\n${c.place.relPath}`)).size,
-    unchecked: marks.some((m) => m.mark === "unchecked"),
+    past: marks.length > MAX_CHECKED_CLAIMS,
+    skipped: marks.slice(0, MAX_CHECKED_CLAIMS).filter((m) => m.mark === "unchecked").length,
   };
+}
+
+/** What is said of the claims that were not checked; "" when all were. */
+export function uncheckedLine(t: PanelTexts, { past, skipped }: Pick<PanelAnswer, "past" | "skipped">): string {
+  if (past) return t.unchecked(MAX_CHECKED_CLAIMS, skipped);
+  return skipped ? t.skipped(skipped) : "";
 }
 
 /** The card a claim's mark opens. */

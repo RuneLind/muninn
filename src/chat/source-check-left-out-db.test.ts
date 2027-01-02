@@ -69,6 +69,7 @@ test("every text of the line, in both languages, and the page gets those of the 
   expect(sourceCheckTexts("default")).toMatchObject({ running: "Checking the answer against the wiki …", failed: "Could not check the answer against the wiki.", none: "Not checked against the wiki." });
   // The panel's own words where no page opens by itself, and before the first answer.
   expect([PANEL_TEXTS.nb.refused, PANEL_TEXTS.en.refused]).toEqual(["Siden kan ikke vises her. Åpne den i en ny fane.", "The page cannot be shown here. Open it in a new tab."]);
+  expect(PANEL_TEXTS.nb.noSourceWhy).toBe("Sjekken fant ikke noe sted som sier dette, i det boten leste av sidene svaret lenker til.");
   expect(PANEL_TEXTS.nb.comes).toBe("Her kommer stedene i wikien som svarene bygger på.");
   expect(PANEL_TEXTS.nb.notSoFar).toBe("Svarene så langt er ikke sjekket mot wikien. Kildene til nye svar kommer her.");
   const before = process.env.MUNINN_PROFILE;
@@ -84,11 +85,13 @@ test("every text of the line, in both languages, and the page gets those of the 
 });
 
 test.each([
-  ["nais", { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
-  ["default", { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
-] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, reasons, usual, others) => {
+  ["nais", ["Tid hos modellen, midterste", "tregeste", "Påstander uten andre lesing"], { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
+  ["default", ["Time at the model, median", "slowest", "Claims without the second reading"], { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
+] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, labels, reasons, usual, others) => {
   const html = renderAnswerChecksPage(true, profile);
-  expect(JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!).reasons).toMatchObject(reasons);
+  const texts = JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!);
+  expect(texts.reasons).toMatchObject(reasons);
+  expect([texts.time, texts.slowest, texts.unread]).toEqual([...labels]);
   const intro = /<p class="ac-intro">(.*?)<\/p>/s.exec(html)![1]!;
   for (const words of [usual, ...others]) expect(intro).toContain(words);
 });
@@ -185,8 +188,9 @@ test("what the source panel says of a check that has no numbers to show", async 
   expect(await tell({ state: "left-out", reason: "other_source" })).toBe("Not checked against the wiki: the answer also uses other sources.");
   expect(await tell({ state: "left-out", reason: "no_wiki_text" })).toBe(NO_TEXT);
   const claims = LOANS_MARKS.map(() => ({ text: "A claim." }));
-  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("Only the first 13 claims are checked. The rest are not checked.");
+  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("6 claims were not checked. They have no mark.");
   expect(page.all("#inspectorSources .src-without li").map((n) => n.textContent)).toEqual(["A claim."]);
+  expect(page.$("#inspectorSources .src-without p")!.textContent).toBe("The check found no place that says this, in what the bot read of the pages the answer links to.");
 });
 
 /** A message from before this page: what a thread read finds, with no check. */

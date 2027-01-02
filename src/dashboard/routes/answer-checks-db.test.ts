@@ -201,7 +201,46 @@ test("more red marks than the page lists: the newest 300, and how many there are
 });
 
 test("no checks at all: empty numbers, and no share of nothing", async () => {
-  expect(await report(as(BOSS, "admin"), 7)).toEqual({ outcomes: [], longAnswers: 0, medianMs: null, slowestMs: null, marks: {}, answersWithRed: 0, redCount: 0, reds: [] });
+  expect(await report(as(BOSS, "admin"), 7)).toEqual({ outcomes: [], longAnswers: 0, medianMs: null, slowestMs: null, marks: {}, secondReading: { without: 0, known: 0, unknown: 0 }, answersWithRed: 0, redCount: 0, reds: [] });
+});
+
+test("the second reading of every claim is refused: the page says how many, a row that does not say counts as neither, and the chat is not told", async () => {
+  const mate = as(MATE, "user");
+  const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: MATE, username: "Mate" });
+  const thread = await createThread(MATE, BOT, "unread");
+  const check = async (n: number) => {
+    const sent = await mate.request(`/chat/conversations/${conv.id}/messages`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: LOANS.question, threadId: thread.id }),
+    });
+    expect(sent.status).toBe(202);
+    await until("it is checked", async () => (await getDb()`SELECT 1 FROM answer_source_checks`).length === n);
+  };
+  // From before it was stored: two claims with a place, and nothing on the second reading.
+  await store(1, { marks: ["full", "half", "red", "none"], ms: 1 });
+  let page = await openedPage(CHECKED);
+  expect(page.numbers()).not.toContain("second reading");
+
+  model.gate = null;
+  model.fail = (r) => (r.kind === "words" ? 400 : undefined);
+  try {
+    await check(2);
+  } finally {
+    model.fail = null;
+  }
+  const boss = as(BOSS, "admin");
+  const first = await report(boss, 7);
+  expect(first.secondReading).toEqual({ without: 4, known: 4, unknown: 2 });
+  expect(first.outcomes).toEqual([{ state: "done", reason: null, count: 2 }]);
+  page = await openedPage(CHECKED);
+  expect(page.numbers()).toContain("Claims without the second reading4of 4 to be compared, 2 older not counted");
+  expect(page.numbers()).toContain("the words of the claim were not compared with it");
+
+  await check(3);
+  expect((await report(boss, 7)).secondReading).toEqual({ without: 4, known: 8, unknown: 2 });
+
+  const told = await (await mate.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).text();
+  expect(told).toContain('"mark":"half"');
+  expect(told).not.toContain("unread");
 });
 
 test.each([["not set", undefined, false], ["off", "off", false], ["local", "local", false], ["entra", "entra", true]])("MUNINN_AUTH %s: the page says that reading is logged exactly when a row is written", async (_what, setting, logged) => {

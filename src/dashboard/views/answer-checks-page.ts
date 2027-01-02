@@ -24,11 +24,15 @@ const TEXTS = {
     checks: "Sjekker",
     failed: "Feilet",
     leftOut: "Utelatt",
-    time: "Tid, midterste",
+    time: "Tid hos modellen, midterste",
     slowest: "tregeste",
     withRed: "Svar med rødt merke",
     long: `Svar med over ${MAX_CHECKED_CLAIMS} påstander`,
     longSub: "resten er ikke sjekket",
+    unread: "Påstander uten andre lesing",
+    unreadOf: "som skulle sammenlignes",
+    unreadUnknown: "eldre er ikke talt",
+    unreadNote: "«Påstander uten andre lesing»: stedet ble funnet, men ordene i påstanden ble ikke sammenlignet med det, fordi det andre kallet feilet, tiden gikk ut eller påstanden ble hoppet over. Merket er da «Siden sier en del», også når siden kan si alt.",
     outcomes: "Hvordan det gikk",
     marks: "Merker",
     reasons: {
@@ -68,11 +72,15 @@ const TEXTS = {
     checks: "Checks",
     failed: "Failed",
     leftOut: "Left out",
-    time: "Time, median",
+    time: "Time at the model, median",
     slowest: "slowest",
     withRed: "Answers with a red mark",
     long: `Answers with over ${MAX_CHECKED_CLAIMS} claims`,
     longSub: "the rest is not checked",
+    unread: "Claims without the second reading",
+    unreadOf: "to be compared",
+    unreadUnknown: "older not counted",
+    unreadNote: "“Claims without the second reading”: the place was found, but the words of the claim were not compared with it, because the second call failed, the time ran out or the claim was skipped. The mark is then “The page says a part”, also when the page may say all of it.",
     outcomes: "How it went",
     marks: "Marks",
     reasons: {
@@ -241,6 +249,8 @@ const CLIENT = `(function() {
     if (wasOn) wasOn.hidden = !d.outcomes.length;
     var of = function(state) { return d.outcomes.filter(function(o) { return o.state === state; }).reduce(function(n, o) { return n + o.count; }, 0); };
     var done = of('done'), failed = of('failed'), leftOut = of('left_out');
+    // Left out when no check says: one from before it was stored is never counted as read.
+    var second = d.secondReading || { known: 0 };
     var tiles = el('div', 'summary-tiles');
     tiles.innerHTML = [
       { label: t.checks, value: done + failed + leftOut },
@@ -249,7 +259,12 @@ const CLIENT = `(function() {
       { label: t.time, value: seconds(d.medianMs), sub: t.slowest + ' ' + seconds(d.slowestMs) },
       { label: t.withRed, value: done ? Math.round(100 * d.answersWithRed / done) + ' %' : '–', sub: d.answersWithRed + ' ' + t.of + ' ' + done, tone: d.answersWithRed ? 'error' : '' },
       { label: t.long, value: d.longAnswers, sub: t.longSub }
-    ].map(window.tileHtml).join('');
+    ].concat(second.known ? [{
+      label: t.unread, value: second.without, tone: second.without ? 'warning' : '',
+      sub: t.of + ' ' + second.known + ' ' + t.unreadOf + (second.unknown ? ', ' + second.unknown + ' ' + t.unreadUnknown : '')
+    }] : []).map(window.tileHtml).join('');
+    var marks = table(t.marks, Object.keys(t.markNames).map(function(m) { return [t.markNames[m], d.marks[m] || 0]; }));
+    if (second.without) marks.appendChild(el('p', 'ac-note', t.unreadNote));
     var reds = under(el('section'), el('h3', '', t.reds + ' (' + d.redCount + ')'));
     if (!d.redCount) reds.appendChild(el('p', 'ac-note', t.redsNone));
     if (d.redCount > d.reds.length) reds.appendChild(el('p', 'ac-note', t.newest + ' ' + d.reds.length + ' ' + t.of + ' ' + d.redCount + '.'));
@@ -257,7 +272,7 @@ const CLIENT = `(function() {
     body.textContent = '';
     under(body, tiles, under(el('div', 'ac-tables'),
       table(t.outcomes, d.outcomes.map(function(o) { var key = o.reason || o.state; return [t.reasons[key] || key, o.count]; })),
-      table(t.marks, Object.keys(t.markNames).map(function(m) { return [t.markNames[m], d.marks[m] || 0]; }))), reds);
+      marks), reds);
   }
 
   function load(days) {

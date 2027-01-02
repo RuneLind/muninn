@@ -38,7 +38,7 @@ const nb = {
   and: " eller ",
   misfits: (n: number) => (n === 1 ? "1 påstand passer ikke med siden" : `${n} påstander passer ikke med siden`),
   noSource: "Uten kilde",
-  noSourceWhy: "Boten fant ikke noe sted på sidene den leste, som sier dette.",
+  noSourceWhy: "Sjekken fant ikke noe sted som sier dette, i det boten leste av sidene svaret lenker til.",
   // How the check went, under the answer and in the panel. The last three: why there was none.
   check: {
     running: "Sjekker svaret mot wikien …",
@@ -50,7 +50,9 @@ const nb = {
     no_wiki_text: "Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.",
     none: "Ikke sjekket mot wikien.",
   },
-  unchecked: (max: number) => `Bare de ${max} første påstandene er sjekket. Resten er ikke sjekket.`,
+  // For an answer with more than `max` claims, `skipped` of the first ones not checked either.
+  unchecked: (max: number, skipped: number) => `Bare ${skipped ? `${max - skipped} av ` : ""}de ${max} første påstandene er sjekket. Resten er ikke sjekket.`,
+  skipped: (n: number) => (n === 1 ? "1 påstand ble ikke sjekket. Den har ikke noe merke." : `${n} påstander ble ikke sjekket. De har ikke noe merke.`),
   comes: "Her kommer stedene i wikien som svarene bygger på.",
   notSoFar: "Svarene så langt er ikke sjekket mot wikien. Kildene til nye svar kommer her.",
   neverHere: "Svarene i denne samtalen blir ikke sjekket mot wikien.",
@@ -91,7 +93,7 @@ const en: typeof nb = {
   and: " or ",
   misfits: (n) => (n === 1 ? "1 claim does not match the page" : `${n} claims do not match the page`),
   noSource: "Without a source",
-  noSourceWhy: "The bot found no place that says this on the pages it read.",
+  noSourceWhy: "The check found no place that says this, in what the bot read of the pages the answer links to.",
   check: {
     running: "Checking the answer against the wiki …",
     step1: "Checking, step 1 of 2: finding each claim in the wiki. It can take two minutes.",
@@ -102,7 +104,8 @@ const en: typeof nb = {
     no_wiki_text: "Not checked against the wiki: found no wiki text to check against.",
     none: "Not checked against the wiki.",
   },
-  unchecked: (max) => `Only the first ${max} claims are checked. The rest are not checked.`,
+  unchecked: (max, skipped) => `Only ${skipped ? `${max - skipped} of ` : ""}the first ${max} claims are checked. The rest are not checked.`,
+  skipped: (n) => (n === 1 ? "1 claim was not checked. It has no mark." : `${n} claims were not checked. They have no mark.`),
   comes: "The places in the wiki that the answers rest on will be shown here.",
   notSoFar: "The answers so far are not checked against the wiki. The sources for new answers will be shown here.",
   neverHere: "The answers in this thread are not checked against the wiki.",

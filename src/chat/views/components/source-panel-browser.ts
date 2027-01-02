@@ -12,7 +12,7 @@ import type { ShownClaim, ShownMark } from "../../../answer-sources/shown.ts";
 import { MAX_CHECKED_CLAIMS } from "../../../answer-sources/limits.ts";
 import { MODAL_SELECTOR } from "../../../dashboard/views/components/wiki-panes.ts";
 import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, withoutOf, type CardHost } from "./source-panel-cards.ts";
-import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
+import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, uncheckedLine, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { FIELDS, pageFrame, type PageOutcome } from "./source-panel-page.ts";
 import { SOURCE_PANEL_NARROW, THREADS_NARROW } from "./source-panel-styles.ts";
 import { textAtTop } from "./text-at-top.ts";
@@ -296,7 +296,8 @@ export function makeSourcePanel(host: Host) {
       return;
     }
     if (content.sources.length) top.append(el("p", "src-sum", t.summary(content.sources.length, content.pages)));
-    if (content.unchecked) top.append(el("p", "src-line", t.unchecked(MAX_CHECKED_CLAIMS)));
+    const unchecked = uncheckedLine(t, content);
+    if (unchecked) top.append(el("p", "src-line", unchecked));
     top.append(keyOf(t));
     for (const card of [...content.reds, ...content.sources]) {
       const item = cardOf(card, cardHost);

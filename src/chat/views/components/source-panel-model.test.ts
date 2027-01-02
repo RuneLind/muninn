@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ShownClaim, ShownMark, ShownPlace } from "../../../answer-sources/shown.ts";
-import { cardOfClaim, forbidsFrame, markName, panelAnswer } from "./source-panel-model.ts";
+import { cardOfClaim, forbidsFrame, markName, panelAnswer, uncheckedLine } from "./source-panel-model.ts";
 import { PANEL_TEXTS } from "./source-panel-texts.ts";
 
 const at = (sentence: string, more: Partial<ShownPlace> = {}): ShownPlace =>
@@ -18,7 +18,7 @@ describe("panelAnswer", () => {
   test("one card for each sentence, the red ones by themselves", () => {
     expect(got.reds.map((c) => c.claims.map((x) => x.text))).toEqual([["b", "e"]]);
     expect(got.sources.map((c) => [c.no, c.kind, c.claims.map((x) => x.text)])).toEqual([[1, "half", ["c", "f"]], [2, "half", ["d"]]]);
-    expect([got.pages, got.unchecked, got.without]).toEqual([2, true, [{ index: 6, text: "g" }]]);
+    expect([got.pages, got.past, got.skipped, got.without]).toEqual([2, false, 1, [{ index: 6, text: "g" }]]);
   });
   test("a shared card shows as much of the page as any of its claims needs", () => {
     expect(got.sources[0]!.place.around).toEqual(wide);
@@ -33,6 +33,18 @@ describe("panelAnswer", () => {
   test("a mark opens the card of its own claim", () => {
     expect(marks.map((_, i) => cardOfClaim(got, i)?.place.around.sentence ?? "")).toEqual(["", "Red.", "One.", "Two.", "Red.", "One.", "", ""]);
   });
+});
+
+test.each<[string, number, number[], string, string]>([
+  ["3 claims, one skipped", 3, [1], "1 påstand ble ikke sjekket. Den har ikke noe merke.", "1 claim was not checked. It has no mark."],
+  ["13 claims, two skipped", 13, [0, 12], "2 påstander ble ikke sjekket. De har ikke noe merke.", "2 claims were not checked. They have no mark."],
+  ["13 claims, none skipped", 13, [], "", ""],
+  ["15 claims, none of the first 13 skipped", 15, [], "Bare de 13 første påstandene er sjekket. Resten er ikke sjekket.", "Only the first 13 claims are checked. The rest are not checked."],
+  ["15 claims, one of the first 13 skipped", 15, [4], "Bare 12 av de 13 første påstandene er sjekket. Resten er ikke sjekket.", "Only 12 of the first 13 claims are checked. The rest are not checked."],
+])("what is said of the claims that were not checked: %s", (_, count, skipped, nb, en) => {
+  const marks = Array.from({ length: count }, (_x, i): ShownMark => ({ mark: i >= 13 || skipped.includes(i) ? "unchecked" : "none" }));
+  const answer = panelAnswer(marks, marks.map((_m, i) => ({ text: `claim ${i + 1}` })));
+  expect([uncheckedLine(PANEL_TEXTS.nb, answer), uncheckedLine(PANEL_TEXTS.en, answer)]).toEqual([nb, en]);
 });
 
 test("the name of a mark's button, in both languages", () => {
