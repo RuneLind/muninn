@@ -38,6 +38,7 @@ import {
   type ModelQuestion,
   type PointToJudge,
 } from "./looks.ts";
+import type { waitOf } from "./read.ts";
 
 const log = getLog("summaries", "compare");
 
@@ -218,14 +219,12 @@ function openRun(summary: SummaryToJudge, botName = "") {
 /**
  * One turn of the job: at most one summary, so that new saves are read between two of them, and none
  * while older ones are still to be read: a finished comparison is not made again.
- * `unread`: `ReadRun.left`, or null when there is nothing new to say of it, and the collections they are in. `refusal`: {@link askRefusal}.
+ * `wait`: {@link waitOf}. `refusal`: {@link askRefusal}.
  */
-export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null }): (unread: number | null, signal?: AbortSignal, unreadIn?: readonly string[]) => Promise<Comparison | null> {
-  let lastUnread: number | null = null;
-  let lastUnreadIn: readonly string[] = [];
+export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null }): (wait: ReturnType<typeof waitOf>, signal?: AbortSignal) => Promise<Comparison | null> {
   const told = new Map<string, number>();
   const toldToday = (why: string) => deps.now() - (told.get(why) ?? -Infinity) < DAY_MS;
-  const standsStill = (why: "refused" | "unlisted" | "unread" | "limit", tell: () => void): null => {
+  const standsStill = (why: string, tell: () => void): null => {
     if (!toldToday(why)) {
       told.set(why, deps.now());
       tell();
@@ -238,13 +237,11 @@ export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null 
     told.set("given up", deps.now());
     log.warn("Summaries given up after {max} failed tries: {count}. scripts/compare-summaries.ts tries them again", { max: MAX_ATTEMPTS, count });
   };
-  return async (unread, signal, unreadIn = []) => {
+  return async (wait, signal) => {
     await tellGivenUp();
-    if (unread !== null) [lastUnread, lastUnreadIn] = [unread, unreadIn];
     const refusal = deps.refusal();
     if (refusal) return standsStill("refused", () => log.warn("No summary is judged: {refusal}", { refusal }));
-    if (lastUnread === null) return standsStill("unlisted", () => log.warn("No summary is judged: huginn has listed none of the collections since the start"));
-    if (lastUnread > 0) return standsStill("unread", () => log.warn("No summary is judged: {unread} are still to be read first, in {collections}", { unread: lastUnread, collections: lastUnreadIn.join(", ") }));
+    if (wait) return standsStill(wait.kind, () => log.warn("No summary is judged: {why}", { why: wait.says }));
     const now = deps.now();
     const key = await nextSummaryToJudge({ since: JUDGE_SINCE, model: EMBED_MODEL, now });
     if (!key || signal?.aborted) return null;
