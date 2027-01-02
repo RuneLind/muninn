@@ -45,7 +45,7 @@ Scheduler (60s tick, independent)
 - Fires `trackUsage()` → INSERT into `haiku_usage` table (fire-and-forget)
 - Returns `{ result, inputTokens, outputTokens, model }`
 
-**`callHaikuMessageWithFallback(prompt, fallback, opts)`** (`src/ai/haiku-direct.ts`) — the high-level wrapper the scheduler uses. Routes through the Haiku router (`cli` / `anthropic` / `copilot` / `vertex`, picked per bot) and returns `{ text, usage }` with `text` = the `fallback` string on error. The scheduler reaches `spawnHaiku` only as the router's fallback.
+**`callHaikuMessageWithFallback(prompt, fallback, opts)`** (`src/ai/haiku-direct.ts`) — the high-level wrapper the scheduler uses. Routes through the Haiku router (`cli` / `anthropic` / `copilot` / `vertex`, picked per bot) and returns `{ text, usage }` with `text` = the `fallback` string on error, or when Telegram would show nothing of the answer (`showsNothing`). The scheduler reaches `spawnHaiku` only as the router's fallback.
 
 `spawnHaiku` times out after `HAIKU_TIMEOUT_MS` (60 s) unless the caller passes `timeoutMs`.
 
@@ -162,7 +162,7 @@ Runs on configurable interval (default 60s). Guard `tickRunning` prevents overla
 
 **Three sequential jobs per tick:**
 
-1. **Scheduled tasks** (`task-executor.ts`): `getTasksDueNow()` → update `next_run_at` FIRST (prevent re-fire) → `callHaikuMessageWithFallback()` → Telegram
+1. **Scheduled tasks** (`task-executor.ts`): `getTasksDueNow()` → `callHaikuMessageWithFallback()` → Telegram → `next_run_at` (a failed write is tried again at the next tick, without a send)
 2. **Goal deadline reminders** (`goal-runner.ts`): Deadline within 24h, not reminded in 12h → `callHaikuMessageWithFallback()` → Telegram
 3. **Goal check-ins** (`goal-runner.ts`): Not checked in 3+ days → `callHaikuMessageWithFallback()` → Telegram (max 1 per tick). A failed one waits 5, 15, 45, then 60 minutes, and the next stale goal goes on the next tick
 

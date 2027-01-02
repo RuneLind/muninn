@@ -18,7 +18,7 @@ import { resolveCopilotModelId } from "./connectors/copilot-model-id.ts";
 import { resolveAgentCwd } from "./agent-cwd.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
 import { allEnded, runsOn, untilAborted } from "../utils/abort.ts";
-import { answerText } from "../utils/answer-text.ts";
+import { showsNothing } from "../bot/telegram-format.ts";
 import { withoutProviderText } from "./failure.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
@@ -628,7 +628,7 @@ export interface HaikuMessageResult {
  * to tie the `haiku_usage` row back to the request trace (the backends' own
  * `trackUsage` reads `opts.tracer?.traceId`).
  *
- * A blank answer (`answerText`) gives the `fallback` too, with its usage: the call was paid.
+ * A blank answer, one in which Telegram shows nothing, gives the `fallback` too, with its usage: the call was paid.
  */
 export async function callHaikuMessageWithFallback(
   prompt: string,
@@ -637,7 +637,7 @@ export async function callHaikuMessageWithFallback(
 ): Promise<HaikuMessageResult> {
   try {
     const haiku = await callHaikuWithFallback(prompt, opts);
-    const blank = answerText(haiku.result) === "";
+    const blank = showsNothing(haiku.result);
     if (blank) log.warn("haiku-router message call gave a blank answer, returning fallback text", { botName: opts.botName ?? "haiku", source: opts.source });
     return {
       text: blank ? fallback : haiku.result.trim(),

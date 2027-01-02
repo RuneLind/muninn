@@ -257,19 +257,7 @@ describe("runScheduledTasksFromList — the Telegram send", () => {
     expect(lastRunUpdates).toBe(1);
   });
 
-  // Fix round 1 of #949: a result that renders to nothing made no API call and read as
-  // sent: saved as "" and settled ok. On main Telegram 400'd the empty text.
-  test("a result that renders empty (---) settles error and saves nothing", async () => {
-    connectorResult = { ...connectorResult, result: "---" };
-    const { api: a, calls } = fakeApi();
-    await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
-    expect(calls).toHaveLength(0);
-    expect(savedMessages).toHaveLength(0);
-    expect(FakeTracer.instances[0]!.finished?.status).toBe("error");
-    expect(FakeTracer.instances[0]!.finished?.attrs?.error).toContain("nothing to send");
-  });
-
-  test.each(["", "   ", "\u200b", "```\n```"])("a blank briefing (%j) sends the ready text, and its trace keeps the tokens and the fault", async (text) => {
+  test.each(["", "   ", "\u200b", "```\n```", "---", "** **"])("a blank briefing (%j) sends the ready text, and its trace keeps the tokens and the fault", async (text) => {
     connectorResult = { ...connectorResult, result: text };
     const { api: a, calls } = fakeApi();
     await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);

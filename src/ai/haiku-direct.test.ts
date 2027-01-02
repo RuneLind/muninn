@@ -517,12 +517,12 @@ describe("callHaikuMessageWithFallback", () => {
     return callHaikuMessageWithFallback("hi", "Ready text", { source: "test", connector: "copilot-sdk" });
   };
 
-  test.each(["", "  \n", "\u200b", "```\n```", "```markdown\n\n```"])("a blank answer (%j) gives the ready text and keeps its usage", async (content) => {
+  test.each(["", "  \n", "\u200b", "```\n```", "```markdown\n\n```", "---", "` `", "\u2800", "#", ">", "-", "~~~\n~~~"])("a blank answer (%j) gives the ready text and keeps its usage", async (content) => {
     expect(await ask(content)).toEqual({ text: "Ready text", usage: expect.objectContaining({ inputTokens: 7, outputTokens: 3, backend: "copilot" }) });
   });
 
-  test("an answer in a code fence is kept as it is", async () => {
-    expect((await ask("```\nStretch now\n```\n")).text).toBe("```\nStretch now\n```");
+  test.each(["```\nStretch now\n```", "```Stretch now", "&nbsp;", "<!-- nothing -->", "\u{1F44D}", "?"])("an answer that Telegram shows (%j) is kept as it is", async (content) => {
+    expect((await ask(`${content}\n`)).text).toBe(content);
   });
 });
 

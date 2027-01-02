@@ -10,19 +10,21 @@ import { resolveConnector } from "../ai/connector.ts";
 import { buildBriefingPrompt } from "./briefing-prompt.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
+import { showsNothing } from "../bot/telegram-format.ts";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { attachToolSpans } from "../core/tool-spans.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
 import { loggedError, loggedTitle } from "../observability/logged-error.ts";
-import { answerText } from "../utils/answer-text.ts";
 
 const log = getLog("scheduler", "task-executor");
 
-/** Tasks whose message is out while the write of their next time failed, as they were read, until
- *  `nextAt`, the time after this message. The next tick writes it and sends nothing. */
-const unstamped = new Map<string, { task: ScheduledTask; nextAt: number }>();
+/** A message that is out: its task as it was read, when it was sent, and the next time after it. */
+interface Sent { task: ScheduledTask; at: number; nextAt?: number }
+
+/** Messages whose next time could not be written. Until that time the next tick writes it and sends nothing. */
+const unstamped = new Map<string, Sent>();
 
 /** What the owner can change, and the time the task was due. */
 const asRead = (t: ScheduledTask) =>
@@ -31,24 +33,22 @@ const asRead = (t: ScheduledTask) =>
 /** Whether this due message is out already. Then its next time is written again. */
 async function sentBefore(task: ScheduledTask, tag: string): Promise<boolean> {
   const before = unstamped.get(task.id);
-  const now = Date.now();
-  // Not due: someone pressed Run.
-  if (!before || task.nextRunAt === null || task.nextRunAt > now) return false;
-  if (asRead(before.task) !== asRead(task) || now >= before.nextAt) {
+  if (!before) return false;
+  if (asRead(before.task) !== asRead(task) || Date.now() >= (before.nextAt ?? Infinity)) {
     unstamped.delete(task.id);
     return false;
   }
-  await stampSent(task, tag, before.nextAt);
+  await stampSent(before, tag);
   return true;
 }
 
 /** Never throws: Telegram has the message, so an error here must not lead to a second one. Returns it as text. */
-async function stampSent(task: ScheduledTask, tag: string, nextAt?: number): Promise<string | undefined> {
-  const entry = { task, nextAt: nextAt ?? Infinity };
-  unstamped.set(task.id, entry);
+async function stampSent(sent: Sent, tag: string): Promise<string | undefined> {
+  const { task, at } = sent;
+  unstamped.set(task.id, sent);
   try {
-    entry.nextAt = nextAt ?? computeNextRun(task).getTime(); // throws on a time zone that is none
-    await updateTaskLastRun(task);
+    sent.nextAt ??= computeNextRun(task).getTime(); // throws on a time zone that is none
+    await updateTaskLastRun(task, { at, nextAt: sent.nextAt });
     unstamped.delete(task.id);
   } catch (err) {
     log.error("Scheduled task {taskId} sent, but its next time could not be written, will try again: {error}", { botName: tag, taskId: task.id, error: loggedError(err) });
@@ -58,10 +58,11 @@ async function stampSent(task: ScheduledTask, tag: string, nextAt?: number): Pro
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export async function runScheduledTasksFromList(api: Api, config: Config, botConfig: BotConfig, dueTasks: ScheduledTask[], traceContext?: TraceContext): Promise<void> {
+/** `byHand`: the owner pressed Run, so each task is sent, also one whose last message is out. */
+export async function runScheduledTasksFromList(api: Api, config: Config, botConfig: BotConfig, dueTasks: ScheduledTask[], traceContext?: TraceContext, { byHand = false } = {}): Promise<void> {
   const tag = botConfig.name;
   for (const task of dueTasks) {
-    if (await sentBefore(task, tag)) continue;
+    if (!byHand && (await sentBefore(task, tag))) continue;
     let requestId: string | undefined;
     // Per-task child tracer under the scheduler_tick trace — mirrors the watcher
     // runner's `watcher:<type>` span (child of the tick root). Absent when the
@@ -90,7 +91,7 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       agentStatus.set("sending_telegram", task.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
       const telegramMessageId = await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: loggedTitle(task.title, task.id) });
-      const failures = [await stampSent(task, tag)].filter((text) => text !== undefined);
+      const failures = [await stampSent({ task, at: Date.now() }, tag)].filter((text) => text !== undefined);
       try {
         const threadId = await getActiveThreadId(task.userId, tag);
         await saveMessage({
@@ -126,7 +127,9 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       if (tt) finishAgentRunTrace(tt, run, "error", { ...spent, error: errText(err) });
       log.error("Failed to execute scheduled task {taskId}: {error}", { botName: tag, taskId: task.id, error: loggedError(err) });
 
-      // Still advance schedule to prevent infinite retry storms (same pattern as watchers)
+      // Still advance schedule to prevent infinite retry storms (same pattern as watchers), except
+      // when the next time after an earlier message waits to be written: the next tick does that.
+      if (unstamped.has(task.id)) continue;
       try {
         await updateTaskLastRun(task);
       } catch (updateErr) {
@@ -256,7 +259,7 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
     claudeStarted = true;
     const result = await resolveConnector(botConfig)(userPrompt, config, botConfig, systemPrompt, createProgressCallback(requestId, "running_task"));
     const toolCount = result.toolCalls?.length ?? 0;
-    const blank = answerText(result.result) === "";
+    const blank = showsNothing(result.result);
     // NB: do NOT add `connector` to this briefing task-span meta — the nested
     // `claude` child span owns it. Stamping it here too would make the
     // read-side walk's connector-bearing token sum double-count briefing
