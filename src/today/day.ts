@@ -127,16 +127,12 @@ export interface DayAlerts {
   doneUnread: boolean;
 }
 
-/** What came today and waits, in numbers, as today's own page lists it. */
+/** What came today and waits, in numbers, as today's own page lists it. `DayAlerts` says for both days what could not be read. */
 export interface CameToday {
   urgent: number;
   mails: number;
   /** What other watchers found. */
   others: number;
-  /** How much of it could not be read. */
-  unread: "none" | "some" | "all";
-  /** The marks could not be read, so what is done is counted too. */
-  doneUnread: boolean;
 }
 
 /** An older page of the wiki that belongs to the day (`shelf.ts`). */
@@ -163,7 +159,7 @@ export interface Day {
   /** Set when the news of this day is deleted by now: after how many days that is. */
   newsKeptDays: number | null;
   alerts: DayAlerts;
-  /** Only when no day was asked for and yesterday is shown. */
+  /** Only when no day was asked for and yesterday is shown, and not for a bot with no default user. */
   cameToday: CameToday | null;
   /** The names of the pages whose draft waits, and how many drafts each has; empty on an older day. */
   drafts: { name: string; drafts: number }[] | null;
@@ -368,7 +364,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     news,
     newsKeptDays: held && rows.length === 0 && startOf(day) < now - newsDays * DAY_MS ? newsDays : null,
     alerts: { ...alertsOn(isShown), ...unread },
-    cameToday: asked === null && day === yesterday ? cameOf({ ...alertsOn(isToday), ...unread }) : null,
+    cameToday: asked === null && day === yesterday && (owner === null || userId !== null) ? cameOf(alertsOn(isToday)) : null,
     drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
     failedRuns,
     lateWatchers,
@@ -505,8 +501,8 @@ function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[], don
   };
 }
 
-function cameOf({ urgent, mails, others, heldUnread, sentUnread, doneUnread }: DayAlerts): CameToday {
-  return { urgent: urgent.length, mails: mails.length, others: others.length, unread: heldUnread && sentUnread ? "all" : heldUnread || sentUnread ? "some" : "none", doneUnread };
+function cameOf({ urgent, mails, others }: Pick<DayAlerts, "urgent" | "mails" | "others">): CameToday {
+  return { urgent: urgent.length, mails: mails.length, others: others.length };
 }
 
 /** «**Fra:** Name — text», as the mail watcher writes it. Its oldest messages have `<b>` for the stars. */

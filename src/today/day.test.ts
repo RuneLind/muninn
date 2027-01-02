@@ -93,16 +93,16 @@ describe("what came today, on yesterday's page", () => {
   const storm = mailAlert("Ann", "Storm", { urgency: "high", queuedAt: at("08:00") });
   const came = async (w: World, over: Partial<DayRequest> = {}) => {
     const { day: shown, cameToday } = await day(w, over);
-    return [shown, cameToday && [cameToday.urgent, cameToday.mails, cameToday.others, cameToday.unread]];
+    return [shown, cameToday && [cameToday.urgent, cameToday.mails, cameToday.others]];
   };
   test("an urgent mail of this morning is counted until a save of today has its page, and only when no day was asked for", async () => {
     const queued = [storm];
-    expect(await came({ queued }, { now: at("10:00") })).toEqual(["2026-06-09", [1, 0, 0, "none"]]);
-    expect(await came({ queued, rows: [saved("Cranes", { status: "draft", addedAt: at("11:00") })] }, { now: at("11:05") })).toEqual(["2026-06-09", [1, 0, 0, "none"]]);
+    expect(await came({ queued }, { now: at("10:00") })).toEqual(["2026-06-09", [1, 0, 0]]);
+    expect(await came({ queued, rows: [saved("Cranes", { status: "draft", addedAt: at("11:00") })] }, { now: at("11:05") })).toEqual(["2026-06-09", [1, 0, 0]]);
     expect(await came({ queued, rows: [saved("Cranes", { addedAt: at("11:00") })], pages: page("Cranes") }, { now: at("12:05") })).toEqual(["2026-06-10", null]);
     expect(await came({ queued }, { wanted: "2026-06-09" })).toEqual(["2026-06-09", null]);
     expect(await came({ queued }, { wanted: "2026-06-10" })).toEqual(["2026-06-10", null]);
-    expect(await came({ queued }, { wanted: "tomorrow" })).toEqual(["2026-06-09", [1, 0, 0, "none"]]);
+    expect(await came({ queued }, { wanted: "tomorrow" })).toEqual(["2026-06-09", [1, 0, 0]]);
   });
   const everyKind: World = {
     queued: [
@@ -119,14 +119,14 @@ describe("what came today, on yesterday's page", () => {
   test("it is what today's own page lists, without what is done, failed test runs and news; and the shown day has none of it", async () => {
     const { alerts: today } = await day(everyKind, { wanted: "2026-06-10" });
     expect([today.urgent.length, today.mails.length, today.others.length, today.failedRuns]).toEqual([2, 2, 1, 1]);
-    expect(await came(everyKind)).toEqual(["2026-06-09", [2, 2, 1, "none"]]);
+    expect(await came(everyKind)).toEqual(["2026-06-09", [2, 2, 1]]);
     const { shelf: _a, cameToday: _b, ...shown } = await day(everyKind);
     const { shelf: _c, cameToday: _d, ...asked } = await day(everyKind, { wanted: "2026-06-09" });
     expect(shown).toEqual(asked);
     expect([shown.news!.fresh.map((s) => s.headline), shown.alerts.mails.map((m) => m.text)]).toEqual([["Cranes: of yesterday"], ["Of yesterday", "Of yesterday too"]]);
   });
   test("one that is done, only failed test runs, or only news: nothing came", async () => {
-    const nothing: Awaited<ReturnType<typeof came>> = ["2026-06-09", [0, 0, 0, "none"]];
+    const nothing: Awaited<ReturnType<typeof came>> = ["2026-06-09", [0, 0, 0]];
     expect(await came({ queued: [{ ...storm, id: 803 }], doneAlerts: async () => ["held:803"] })).toEqual(nothing);
     expect(await came({ queued: [everyKind.queued![5]!] })).toEqual(nothing);
     expect(await came({ queued: everyKind.queued!.slice(6) })).toEqual(nothing);
@@ -134,16 +134,17 @@ describe("what came today, on yesterday's page", () => {
   test("the day changes at the owner's midnight", async () => {
     const [late, early] = [mailAlert("Ann", "Late", { queuedAt: oslo("2026-06-09T23:55") }), mailAlert("Bo", "Early", { queuedAt: oslo("2026-06-10T00:05") })];
     const w = { queued: [late, early] };
-    expect(await came(w, { now: oslo("2026-06-10T00:10") })).toEqual(["2026-06-09", [0, 1, 0, "none"]]);
-    expect(await came({ queued: [late] }, { now: oslo("2026-06-09T23:58") })).toEqual(["2026-06-08", [0, 1, 0, "none"]]);
-    expect(await came(w, { now: oslo("2026-06-10T23:50") })).toEqual(["2026-06-09", [0, 1, 0, "none"]]);
+    expect(await came(w, { now: oslo("2026-06-10T00:10") })).toEqual(["2026-06-09", [0, 1, 0]]);
+    expect(await came({ queued: [late] }, { now: oslo("2026-06-09T23:58") })).toEqual(["2026-06-08", [0, 1, 0]]);
+    expect(await came(w, { now: oslo("2026-06-10T23:50") })).toEqual(["2026-06-09", [0, 1, 0]]);
   });
-  test("what could not be read is told, and the rest is counted", async () => {
+  test("what could be read is counted, and a bot with no default user has nothing of today", async () => {
     const broken = async () => { throw new Error("away"); };
-    expect(await came({ ...everyKind, alerts: broken })).toEqual(["2026-06-09", [1, 1, 0, "some"]]);
-    expect(await came({ ...everyKind, alerts: broken, sentAtOnce: broken })).toEqual(["2026-06-09", [0, 0, 0, "all"]]);
-    expect(await came({ ...everyKind, owner: broken })).toEqual(["2026-06-09", [0, 0, 0, "all"]]);
-    expect((await day({ ...everyKind, doneAlerts: broken })).cameToday).toEqual({ urgent: 3, mails: 3, others: 2, unread: "none", doneUnread: true });
+    expect(await came({ ...everyKind, alerts: broken })).toEqual(["2026-06-09", [1, 1, 0]]);
+    expect(await came({ ...everyKind, alerts: broken, sentAtOnce: broken })).toEqual(["2026-06-09", [0, 0, 0]]);
+    expect(await came({ ...everyKind, owner: broken })).toEqual(["2026-06-09", [0, 0, 0]]);
+    expect(await came({ ...everyKind, doneAlerts: broken })).toEqual(["2026-06-09", [3, 3, 2]]);
+    expect(await came({ ...everyKind, owner: async () => ({ userId: null, timeZone: "Europe/Oslo" }) })).toEqual(["2026-06-09", null]);
   });
   test("a story of eight days ago is told for yesterday and new today", async () => {
     const line = post("Cranes: first", { queuedAt: oslo("2026-06-02T12:00"), placement: "line" });

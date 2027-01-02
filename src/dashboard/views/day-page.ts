@@ -343,35 +343,41 @@ function waitsHtml({ drafts, alerts, cameToday, now }: Day, place: DayPlace): st
     html: `<span id="${ref}">${before}${sender && `<b>${apart(sender)}.</b> `}${apart(text)}</span>
         <button type="button" class="day-done" data-ref="${ref}" aria-describedby="${ref}">Done</button><small role="status"></small>`,
   });
-  const came = cameToday && cameHtml(cameToday, dayHref(now, place));
-  const items = [
-    ...(came ? [came] : []),
-    ...(heldUnread || sentUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of this day could not be read.`] : []),
-    ...(doneUnread && urgent.length + mails.length + others.length > 0 ? ["What you have marked as done could not be read, so it stands here too."] : []),
-    ...urgent.map((m) => mail(m, `<b class="day-urgent">Urgent.</b> `)),
-    ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, place.owner)]),
+  const line = cameToday ? cameHtml(cameToday, dayHref(now, place)) : "";
+  const mailsUnread = heldUnread || sentUnread;
+  const faults = [
+    ...(mailsUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of ${cameToday ? "yesterday and today" : "this day"} could not be read.`] : []),
+    ...(doneUnread && (line || urgent.length + mails.length + others.length > 0) ? ["What you have marked as done could not be read, so it stands here too."] : []),
+  ];
+  const urgentOnes = urgent.map((m) => mail(m, `<b class="day-urgent">Urgent.</b> `));
+  const waiting = !drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, place.owner)];
+  const rest = [
     ...mails.map((m) => mail(m)),
     ...others.map(({ from, text, ref }) => mail({ sender: from, text, ref })),
     ...(failedRuns === 0 ? [] : [`${plural(failedRuns, "mail")} about failed test runs.`]),
   ];
-  return items.length === 0 ? "" : `<section class="day-first">
+  // Where something is said of today, the rows of yesterday stand apart from it, or they are taken for today's.
+  const [first, ofYesterday] = cameToday && (line || mailsUnread)
+    ? [[...(line ? [line] : []), ...faults, ...waiting], [...urgentOnes, ...rest]]
+    : [[...faults, ...urgentOnes, ...waiting, ...rest], []];
+  const points = (items: typeof rest) => `<ul class="day-waits">${items.map((i) => (typeof i === "string" ? `<li>${i}</li>` : `<li class="day-mail">${i.html}</li>`)).join("")}</ul>`;
+  return first.length === 0 ? "" : `<section class="day-first">
       <h2>Waits for you</h2>
-      <ul class="day-waits">${items.map((i) => (typeof i === "string" ? `<li>${i}</li>` : `<li class="day-mail">${i.html}</li>`)).join("")}</ul>
+      ${points(first)}${ofYesterday.length === 0 ? "" : `
+      <h3 class="day-from">From yesterday</h3>
+      ${points(ofYesterday)}`}
     </section>`;
 }
 
-/** One line of what came today, or "" when nothing did: «2 urgent mails and 3 others came today.» */
-function cameHtml({ urgent, mails, others, unread, doneUnread }: CameToday, href: string): string {
-  const rest = mails + others;
+/** What waits from today, or "" when nothing does: «2 urgent mails, 2 other mails and 1 alert from today.» The link
+ *  holds all of it: on a phone it is a block of its own, and a word after it would stand beside that block. */
+function cameHtml({ urgent, mails, others }: CameToday, href: string): string {
   const counts = [
     ...(urgent === 0 ? [] : [`<b class="day-urgent">${plural(urgent, "urgent mail")}</b>`]),
-    ...(urgent > 0 ? (rest === 0 ? [] : [plural(rest, "other")]) : [...(mails === 0 ? [] : [plural(mails, "mail")]), ...(others === 0 ? [] : [plural(others, "alert")])]),
+    ...(mails === 0 ? [] : [plural(mails, urgent === 0 ? "mail" : "other mail")]),
+    ...(others === 0 ? [] : [plural(others, "alert")]),
   ];
-  return [
-    counts.length > 0 && `${linkHtml(href, `${counts.join(" and ")} came today`)}.`,
-    counts.length > 0 && doneUnread && "Those marked as done are counted too, because the marks could not be read.",
-    unread !== "none" && `${unread === "all" ? "What" : "Some of what"} came today could not be read.`,
-  ].filter(Boolean).join(" ");
+  return counts.length === 0 ? "" : linkHtml(href, `${[counts.slice(0, -1).join(", "), counts.at(-1)].filter(Boolean).join(" and ")} from today.`);
 }
 
 function draftsHtml(drafts: NonNullable<Day["drafts"]>, owner: string): string {
@@ -437,6 +443,7 @@ const STYLES = `
     .day-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-primary); }
     .day-waits b { color: var(--text-primary); font-weight: 600; }
     .day-waits .day-urgent { color: var(--ink-error); }
+    .day .day-from { font: inherit; font-size: 13px; color: var(--text-muted); margin: 14px 0 0; }
     .day-mail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: start; }
     .day-done { font: inherit; font-size: 12px; line-height: 19px; padding: 0 8px; border: 1px solid var(--border-secondary); border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
     .day-done:hover { color: var(--text-primary); border-color: var(--text-muted); }
