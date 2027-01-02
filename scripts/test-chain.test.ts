@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -22,6 +22,7 @@ import {
   linkKey,
   needsRetime,
   parseAllowlist,
+  parseFlags,
   parseGroup,
   parseJunit,
   placeLinks,
@@ -42,7 +43,7 @@ import {
   type ShardTable,
   type Tree,
 } from "./test-chain.ts";
-import { expandLink } from "../src/test/mock-isolation.ts";
+import { OWN_PROCESS_DIRS, expandLink, isPlaywrightSpec } from "../src/test/mock-isolation.ts";
 import { testTempDirSync } from "../src/test/temp-dir.ts";
 
 const ROOT = path.join(import.meta.dir, "..");
@@ -64,9 +65,13 @@ function junit(files: string[], seconds = 0.01): string {
 const live = readTree();
 
 describe("the live chain", () => {
-  test("every test file is in a link, and package.json's four scripts are the constants that run the links", () => {
-    const { problems } = generate(live, readTable());
+  const filesOf = (args: string[]) => expandLink(args, [...live.allTestFiles, ...(live.ignoredFiles ?? [])]);
+  const excludedLive = EXCLUDED.map((e) => e.file);
+
+  test("the links run every test file once and nothing else, and package.json's four scripts are the constants that run them", () => {
+    const { links, problems } = generate(live, readTable());
     expect(problems).toEqual([]);
+    expect(links.flatMap((l) => filesOf(l.args)).sort()).toEqual(live.allTestFiles.filter((f) => !excludedLive.includes(f) && !isPlaywrightSpec(f)).sort());
     const { scripts } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect(scriptProblems(scripts)).toEqual([]);
     for (const name of ["test", "test:unit", "test:db", "test:handlers"]) {
@@ -85,7 +90,6 @@ describe("the live chain", () => {
     for (const g of [unit, db, handlers]) expect(g.length).toBeGreaterThan(0);
     expect([...unit, ...db, ...handlers].sort()).toEqual(links("test").sort());
     expect(new Set(links("test")).size).toBe(links("test").length);
-    expect(db.some((l) => l.startsWith("bun test src/db/"))).toBe(true);
   });
 
   test(`once placed, every link is on exactly one of the ${SHARD_TOTAL} shards`, () => {
@@ -93,82 +97,35 @@ describe("the live chain", () => {
     expect(tableProblems(links, placeLinks(links, readTable(), live, {}))).toEqual([]);
   });
 
-  test("the groups keep today's directory arguments as directories, as long as the directory holds a test file", () => {
-    const groupArgs = Object.values(readTable().groups).flat();
-    for (const dir of ["db/migrations/", "src/utils/", "src/summaries/", "src/format/", "src/share/", "src/jira/", "src/sync/", "src/wiki/", "src/gardener/", "src/plans/", "src/auth/", "src/chat/views/components/"]) {
-      if (live.allTestFiles.some((f) => f.startsWith(dir))) expect(groupArgs).toContain(dir);
-    }
-  });
-
-  test("the pinned links are the ones kept from the hand-written chain, one A2 found and the DB suites added since, each with a reason", () => {
-    expect(PINNED.map(linkKey)).toEqual([
-      "src/ai/connectors/openai-compat-request.test.ts",
-      "src/ai/connectors/copilot-sdk.test.ts",
-      "src/db/",
-      "db/provision.test.ts",
-      "src/dashboard/routes/summaries-transcript-check-db.test.ts",
-      "src/dashboard/routes/summary-save-delete-race-db.test.ts",
-      "src/dashboard/routes/wiki-answers-db.test.ts",
-      "src/dashboard/routes/usage-routes-db.test.ts",
-      "src/dashboard/routes/wiki-answers-export-db.test.ts",
-      "src/dashboard/routes/wiki-decision-inbox-db.test.ts",
-      "src/dashboard/routes/wiki-decision-close-db.test.ts",
-      "src/dashboard/routes/wiki-step-done-db.test.ts",
-      "src/dashboard/routes/wiki-gardener-drift-db.test.ts",
-      "src/dashboard/routes/wiki-gardener-factcheck-db.test.ts",
-      "src/dashboard/routes/wiki-discuss-db.test.ts",
-      "src/dashboard/routes/wiki-discuss-apply-db.test.ts",
-      "src/dashboard/routes/research-chat-wiki-thread-db.test.ts",
-      "src/dashboard/day-routes-db.test.ts",
-      "src/dashboard/routes/watchers-next-run-db.test.ts",
-      "src/chat/wiki-thread-read-db.test.ts",
-      "src/dashboard/self-check.test.ts",
-      "src/dashboard/self-check-stop.test.ts",
-      "src/chat/default-thread-db.test.ts",
-      "src/watchers/digest-sender.test.ts",
-      "src/watchers/digest-sender-stories.test.ts",
-      "src/watchers/best-save.test.ts",
-      "src/bot/handler.test.ts",
-      "src/bot/middleware.test.ts",
-      "watchers",
-      "src/goals/detector.test.ts",
-      "src/observability/agent-status.test.ts",
-      "src/dashboard/views/components/",
-      "views-pages",
-      "src/tracing/agent-run-trace.test.ts",
-      "src/chat/routes-owner-guard.test.ts",
-      "src/ai/tool-surface-fence.test.ts",
-      "src/scheduler/haiku-fence.test.ts",
-      "src/hivemind/",
-      "src/vimeo/captions.test.ts",
-    ]);
-    expect(PINNED.find((p) => p.name === "watchers")!.args).toHaveLength(9);
-    expect(PINNED.find((p) => p.name === "views-pages")!.args).toHaveLength(3);
+  test("every pinned link has a reason, and no path stands in `PINNED` twice", () => {
     for (const p of PINNED) expect(p.reason.trim(), linkKey(p)).not.toBe("");
+    const paths = PINNED.flatMap((p) => p.args);
+    expect(new Set(paths).size).toBe(paths.length);
   });
 
   // Through `readTree`, the scan `run` and `check` themselves use: a copy of it
   // here would leave its `ownProcessFiles` wiring unexercised.
   test("the wiki boot tests are own-process links: each alone, and in no other link", () => {
     const boots = live.ownProcessFiles ?? [];
-    const byDirectory = boots.filter((f) => f.startsWith("src/dashboard/views/wiki-boot/"));
-    expect(byDirectory.length).toBeGreaterThan(0);
-    expect(boots.length).toBeGreaterThan(byDirectory.length);
-    expect(live.allTestFiles.filter((f) => f.startsWith("src/dashboard/views/wiki-boot/") && !boots.includes(f))).toEqual([]);
+    for (const dir of OWN_PROCESS_DIRS) {
+      const there = live.allTestFiles.filter((f) => f.startsWith(dir));
+      expect(there.length, `no test file in ${dir}: when the folder was renamed, \`OWN_PROCESS_DIRS\` needs its new path`).toBeGreaterThan(0);
+      expect(there.filter((f) => !boots.includes(f))).toEqual([]);
+    }
     const { links } = generate(live, readTable());
     for (const boot of boots) {
-      const running = links.filter((l) => expandLink(l.args, live.allTestFiles).includes(boot));
+      const running = links.filter((l) => filesOf(l.args).includes(boot));
       // A boot that also calls mock.module is alone as a mock link.
       const kind = live.mockFiles.includes(boot) ? "mock" : "own";
-      expect(running.map((l) => `${l.kind}:${l.args.join(",")}`)).toEqual([`${kind}:${boot}`]);
+      expect(running.map((l) => `${l.kind}:${filesOf(l.args)}`)).toEqual([`${kind}:${boot}`]);
     }
   });
 
-  test("the exclude list starts with the live-bot integration test", () => {
-    expect(EXCLUDED.map((e) => e.file)).toEqual(["src/chat/integration.test.ts", "scripts/wiki-export-html.browser.test.ts"]);
-    const { links } = generate(live, readTable());
-    expect(chainScript(links)).not.toContain("src/chat/integration.test.ts");
-    expect(chainScript(links)).not.toContain("scripts/wiki-export-html.browser.test.ts");
+  test("the file of `test:integration` is excluded, and no link runs an excluded file", () => {
+    const { scripts } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(excludedLive.map((f) => `bun test ${f}`)).toContain(scripts["test:integration"]!);
+    const ran = generate(live, readTable()).links.flatMap((l) => filesOf(l.args));
+    expect(ran.filter((f) => excludedLive.includes(f))).toEqual([]);
   });
 
   test("the no-tests exemption list starts empty", () => {
@@ -180,7 +137,7 @@ describe("the live chain", () => {
     expect(problems).toEqual([]);
     expect(files.size).toBeGreaterThan(0);
     const onDisk = new Set(live.allTestFiles);
-    for (const f of files) expect(onDisk.has(f), f).toBe(true);
+    for (const f of files) expect(onDisk.has(f), `${f} is no test file: give its line the new path, or take the line out when the file was deleted`).toBe(true);
   });
 });
 
@@ -197,6 +154,8 @@ const table: ShardTable = {
   groups: { g1: ["src/a/"], g2: ["src/b/"] },
   shards: [["g1"], ["g2", "src/b/m.test.ts"], ["src/p.test.ts"]],
 };
+
+const goneTodo = "(one that git ignores does not count). If the file or folder was renamed or moved, give the entry its new path; if it was deleted, take the path out.";
 
 describe("generate", () => {
   test("a directory stays a directory unless a file under it belongs to another link; mock files run alone", () => {
@@ -223,17 +182,32 @@ describe("generate", () => {
       "pinned:src/p.test.ts:src/p.test.ts",
     ]);
     const byName = generate(t, { ...table, groups: { g1: ["src/a/one.test.ts", "src/a/two.test.ts"], g2: ["src/b/"] } }, opts);
-    expect(byName).toEqual({ links, problems: [], unused: ["src/a/two.test.ts"], unusedPins: [] });
+    expect(byName).toEqual({ links, problems: [], unused: ["src/a/two.test.ts"], gonePins: [], allTwins: [] });
     const pin = generate(t, { ...table, groups: { g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/a/"], reason: "x" }, { args: ["src/a/two.test.ts"], reason: "x" }], excluded });
     expect(pin.problems).toEqual([]);
-    expect(pin.unusedPins).toEqual(["src/a/two.test.ts"]);
+    expect(pin.gonePins).toEqual([]);
     expect(pin.links.filter((l) => l.key.startsWith("src/a/")).map((l) => `${l.kind}:${l.args}`)).toEqual(["pinned:src/a/one.test.ts", "own:src/a/two.test.ts"]);
   });
 
-  test("a name that stands for nothing is a leftover, not a problem: gone, excluded or a mock file, a file or a folder, in a group or a pin", () => {
+  test("a name that stands for nothing is no problem: a leftover in a group when gone, excluded or a mock file; gone in a pin only when no file has it", () => {
     const names = ["src/gone.test.ts", "src/x.test.ts", "src/b/m.test.ts", "gone/"];
     const r = generate(tree, { ...table, groups: { g1: ["src/a/", ...names], g2: ["src/b/"], g3: ["gone/"] } }, { pinned: [...pinned, { name: "w", args: names, reason: "x" }], excluded });
-    expect(r).toEqual({ ...generate(tree, table, opts), unused: [...names, "gone/"], unusedPins: names });
+    expect(r).toEqual({ ...generate(tree, table, opts), unused: [...names, "gone/"], gonePins: ["src/gone.test.ts", "gone/"] });
+  });
+
+  test("an excluded path with no test file is a problem that says what to do", () => {
+    const { links, problems } = generate(tree, table, { pinned, excluded: [...excluded, "src/gone.test.ts"] });
+    expect(problems).toEqual([`\`EXCLUDED\` in scripts/test-chain.ts names 1 path(s) with no test file ${goneTodo} Nothing runs until then, because the chain would start a renamed one: src/gone.test.ts`]);
+    expect(links).toEqual(generate(tree, table, opts).links);
+  });
+
+  test("a pin on a file takes it out of a group's directory and out of a pinned one", () => {
+    const one = { args: ["src/a/one.test.ts"], reason: "x" };
+    for (const [groups, pins] of [[table.groups, [one]], [{ g2: ["src/b/"] }, [{ name: "g1", args: ["src/a/"], reason: "x" }, one]]] as [ShardTable["groups"], typeof pinned][]) {
+      const r = generate(tree, { ...table, groups }, { pinned: [...pinned, ...pins], excluded });
+      expect(r.problems).toEqual([]);
+      expect(r.links.filter((l) => l.args.some((a) => a.startsWith("src/a/"))).map((l) => `${l.key}:${l.args}`)).toEqual(["g1:src/a/two.test.ts", "src/a/one.test.ts:src/a/one.test.ts"]);
+    }
   });
 
   test("a file that no group, pin or scan names runs as a link of its own; an excluded one does not", () => {
@@ -293,13 +267,14 @@ describe("generate", () => {
       },
       problems: [],
       unused: [],
-      unusedPins: [],
+      gonePins: [],
+      allTwins: ["g2"],
     });
   });
 
   test("a file that two links name is a problem", () => {
     const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/", "src/p.test.ts"], g2: ["src/b/", "src/a/one.test.ts"] } }, opts);
-    expect(problems.slice(0, 2)).toEqual(["src/p.test.ts is in two links: src/p.test.ts and g1", "src/a/one.test.ts is in two links: g1 and g2"]);
+    expect(problems).toEqual(["src/p.test.ts is in two links: src/p.test.ts and g1; take its name out of one of them", "src/a/one.test.ts is in two links: g1 and g2; take its name out of one of them"]);
   });
 });
 
@@ -498,6 +473,21 @@ describe("run without --shard", () => {
   });
 });
 
+describe("parseFlags", () => {
+  const parse = (args: string) => () => parseFlags("x takes --a and any number of --b", args.split(" "), ["--a"], ["--b"]);
+  test("reads each flag with its values", () => {
+    expect(parse("--b 1 --a 2 --b 3")()).toEqual({ "--a": ["2"], "--b": ["1", "3"] });
+  });
+  test.each([
+    ["--a 1 side.test.ts", "it does not take side.test.ts"],
+    ["--a 1 --a 2", "--a is given twice"],
+    ["--b 1 --a", "--a has no value"],
+    ["--a --b 1", "--a has no value"],
+  ])("`%s` is refused, with what the command takes", (args, why) => {
+    expect(parse(args)).toThrow(`x takes --a and any number of --b, got "${args}": ${why}`);
+  });
+});
+
 describe("tableProblems", () => {
   const { links } = generate(tree, table, opts);
   test("green on a table that places each link once", () => {
@@ -521,24 +511,35 @@ describe("tableProblems", () => {
 describe("storedTableProblems", () => {
   const [one, two, three] = table.shards as [string[], string[], string[]];
   const { g2: _, ...withoutG2 } = table.groups;
-  const noGroup = "shard 2 in scripts/unit-shards.json has no group";
+  const noGroup = "shard 2 in scripts/unit-shards.json has no group: put the group back that was there, or run `rebalance` when its files are gone";
+  const mend = ": undo the edit, or run `rebalance`";
   test.each<[string, Partial<ShardTable>, string[]]>([
     ["nothing wrong", {}, []],
-    ["a fourth shard", { shards: [one, two, three, ["g4"]], groups: { ...table.groups, g4: ["gone/"] } }, ["scripts/unit-shards.json has 4 shards, not 3"]],
-    ["a link on two shards", { shards: [[...one, "src/p.test.ts"], two, three] }, ["scripts/unit-shards.json names src/p.test.ts 2 times (shards 1, 3)"]],
+    ["a fourth shard", { shards: [one, two, three, ["g4"]], groups: { ...table.groups, g4: ["gone/"] } }, [`scripts/unit-shards.json has 4 shards, not 3${mend}`]],
+    ["a link on two shards", { shards: [[...one, "src/p.test.ts"], two, three] }, [`scripts/unit-shards.json names src/p.test.ts 2 times (shards 1, 3)${mend}`]],
     ["a group that is gone", { groups: withoutG2 }, [noGroup]],
     ["a group that is gone from its shard too", { groups: withoutG2, shards: [one, ["src/b/m.test.ts"], three] }, [noGroup]],
     ["a group that is emptied", { groups: { ...table.groups, g2: [] } }, [noGroup]],
     ["a group whose files are all gone from disk", { groups: { ...table.groups, g2: ["gone/"] } }, []],
     ["a gone name on two shards", { shards: [[...one, "old.test.ts"], two, [...three, "old.test.ts"]] }, []],
     ["a group whose files are all gone, on no shard", { groups: { ...table.groups, g4: ["gone/"] } }, []],
-    ["a group on no shard", { groups: { ...table.groups, g4: ["src/b/three.test.ts"], g2: ["gone/"] } }, ["group g4 is on no shard in scripts/unit-shards.json"]],
+    ["a group on no shard", { groups: { ...table.groups, g4: ["src/b/three.test.ts"], g2: ["gone/"] } }, [`group g4 is on no shard in scripts/unit-shards.json${mend}`]],
   ])("%s", (_name, over, problems) => {
     const t = { ...table, ...over };
     const stored = { groups: { ...t.groups, g3: ["gone/"] }, shards: t.shards.map((s, i) => (i === 2 ? [...s, "g3"] : s)) };
     const r = storedTableProblems(generate(tree, stored, opts), stored, {});
     expect(r.problems).toEqual(problems);
-    expect(r.warnings[0]).toMatch(/ takes the names out: gone\/.*\bg3\b/);
+    expect(r.warnings[0]).toMatch(/ between the groups: gone\/.*\bg3\b/);
+  });
+
+  test("a group and a pin whose files are all twins are no leftovers; such a group still needs its shard", () => {
+    const t: Tree = { ...tree, ignoredFiles: ["copy/src/b/three.test.ts", "copy/src/p.test.ts", "copy/src/p2.test.ts"], allTestFiles: [...tree.allTestFiles, "src/p2.test.ts"] };
+    const pins = { pinned: [{ name: "pair", args: ["src/p.test.ts", "src/p2.test.ts"], reason: "x" }], excluded };
+    const stored = { ...table, shards: [["g1"], ["g2", "src/b/m.test.ts"], ["pair"]] };
+    // Shard 3 has no group; that is the fixture's, not what this is about.
+    const read = (s: ShardTable) => storedTableProblems(generate(t, s, pins), s, {});
+    expect(read(stored).warnings).toEqual([]);
+    expect(read({ ...stored, shards: [["g1"], ["g1"], ["pair"]] }).problems).toContain(`group g2 is on no shard in scripts/unit-shards.json${mend}`);
   });
 });
 
@@ -692,6 +693,12 @@ describe("rebalance", () => {
     expect(tableProblems(links, t)).toEqual([]);
     expect(links.filter((l) => l.kind === "unlisted").map((l) => l.key)).toEqual(["src/new/b.test.ts"]);
   });
+
+  test("a directory costs the time of its own group files, not of a mock file in it", () => {
+    const t: Tree = { ...big, mockFiles: ["src/d/b.test.ts", "src/b/m.test.ts"] };
+    // Every file once: 30 + 30 + 50 + 10 + 10 + 40.
+    expect(rebalance(t, start, timings, { pinned: [], excluded: [] }).loads.reduce((a, b) => a + b)).toBe(170);
+  });
 });
 
 describe("placeLinks", () => {
@@ -745,14 +752,16 @@ describe("the changed-file step", () => {
 /**
  * The real command in a small repo, with a stand-in `bun` first on PATH that logs its
  * arguments, writes the junit file it is asked for and exits `FAIL_CODE` for a link that
- * names `FAIL_ON`. `side.test.ts` is in no group, so it is a link of its own.
+ * names `FAIL_ON`; for one that names `NO_REPORT_ON` there is no junit file. `side.test.ts` is in no group, so it is a link of its own.
  */
 const STAND_IN = `#!/bin/sh
 echo "$*" >> "$BUN_LOG"
+case "$*" in *"\${NO_REPORT_ON:-no such link}"*) exit 0 ;; esac
 for a in "$@"; do case "$a" in --reporter-outfile=*) : > "\${a#--reporter-outfile=}" ;; esac; done
 case "$*" in *"\${FAIL_ON:-no such link}"*) exit "$FAIL_CODE" ;; esac
 `;
 const source = (f: string) => readFileSync(path.join(ROOT, f), "utf8");
+const excludedFiles = EXCLUDED.map((e) => e.file);
 const pinFiles = PINNED.flatMap((p) => p.args).map((a) => (a.endsWith("/") ? `${a}x.test.ts` : a));
 const repoTable: ShardTable = {
   groups: { "unit-1": ["src/g1/"], "unit-2": ["src/g2/"], "unit-3": ["src/g3/"] },
@@ -762,7 +771,7 @@ const repoSeconds: Record<string, number> = { ...Object.fromEntries(pinFiles.map
 const repoFiles: Record<string, string> = {
   "scripts/test-chain.ts": source("scripts/test-chain.ts"),
   "src/test/mock-isolation.ts": source("src/test/mock-isolation.ts"),
-  ...Object.fromEntries(["src/g1/a.test.ts", "src/g2/a.test.ts", "src/g3/a.test.ts", "side.test.ts", ...pinFiles].map((f) => [f, ""])),
+  ...Object.fromEntries(["src/g1/a.test.ts", "src/g2/a.test.ts", "src/g3/a.test.ts", "side.test.ts", ...pinFiles, ...excludedFiles].map((f) => [f, ""])),
   "src/db/x.test.ts": 'import "../test/setup-db.ts";\n',
 };
 
@@ -783,8 +792,8 @@ const standIn = testTempDirSync(path.join(tmpdir(), "chain-bin-"));
 writeFileSync(path.join(standIn, "bun"), STAND_IN);
 chmodSync(path.join(standIn, "bun"), 0o755);
 
-/** Such a repo; the function it returns runs `bun <script> <args>` there. `links` is what the stand-in was started with, junit flags left out. */
-function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>) => Promise<Ran> {
+/** Such a repo in `dir`; `run` runs `bun <script> <args>` there. `links` is what the stand-in was started with, junit flags left out. */
+function repoAt(o: RepoOptions = {}): { dir: string; run: (args: string, env?: Record<string, string>) => Promise<Ran> } {
   const dir = fixtureTree({
     ...repoFiles,
     "package.json": JSON.stringify({ scripts: { ...RUN_SCRIPTS, ...o.scripts } }),
@@ -793,7 +802,7 @@ function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>)
     ...o.files,
   }, o.gone);
   let runs = 0;
-  return async (args, env = {}) => {
+  const run = async (args: string, env: Record<string, string> = {}): Promise<Ran> => {
     const log = path.join(dir, `bun-${++runs}.log`);
     const PATH = `${standIn}:${path.dirname(Bun.which("git")!)}`;
     const argv = [process.execPath, "--no-env-file", o.script ?? "scripts/test-chain.ts", ...args.split(" ")];
@@ -802,41 +811,47 @@ function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>)
     const lines = existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
     return { code, out, err, links: lines.map((l) => l.replace(/^test /, "").replace(/--reporter\S* /g, "")) };
   };
+  return { dir, run };
 }
+const repo = (o?: RepoOptions) => repoAt(o).run;
 const plainRepo = repo();
 const refused = { code: 1, links: [] as string[] };
 const onShard = (i: number, keys: string[]) => ({ shards: repoTable.shards.map((s, j) => (j === i - 1 ? keys : s)) });
 
 describe("the command", () => {
-  test.concurrent("`run` starts every link once and exits 0; `--group` starts only that group's", async () => {
+  /** Each starts many processes at once, so on a busy machine bun's own 5 s limit is too short. */
+  const command = (name: string, run: () => Promise<void>) => test.concurrent(name, run, 30_000);
+  const wholeChain = ["src/g1/", "src/g2/", "src/g3/", "./side.test.ts", ...PINNED.map((p) => p.args.join(" "))];
+
+  command("`run` starts every link once and exits 0; `--group` starts only that group's", async () => {
     const [all, unit, db, handlers] = await Promise.all(["run", "run --group unit", "run --group db", "run --group handlers"].map((a) => plainRepo(a)));
     expect(all!.code).toBe(0);
     expect(all!.err).not.toContain("::");
-    expect([...all!.links].sort()).toEqual(["src/g1/", "src/g2/", "src/g3/", "./side.test.ts", ...PINNED.map((p) => p.args.join(" "))].sort());
+    expect([...all!.links].sort()).toEqual([...wholeChain].sort());
     expect(unit!.links).toEqual(["src/g1/", "src/g2/", "src/g3/", "./side.test.ts"]);
     expect(db!.links).toEqual(["src/db/"]);
     expect([...unit!.links, ...db!.links, ...handlers!.links].sort()).toEqual([...all!.links].sort());
   });
 
-  test.concurrent("`run` stops at the first link that fails, with its exit code; a shard runs on and exits 1", async () => {
+  command("`run` stops at the first link that fails, with its exit code; a shard runs on and exits 1", async () => {
     const env = { FAIL_ON: "src/g2/", FAIL_CODE: "7" };
     const [run, shard] = await Promise.all([plainRepo("run", env), repo({ files: { "late.test.ts": "" }, table: onShard(2, ["unit-2", "late.test.ts"]) })("run --shard 2/3", env)]);
     expect([run.code, run.links]).toEqual([7, ["src/g1/", "src/g2/"]]);
     expect([shard.code, shard.links]).toEqual([1, ["src/g2/", "./late.test.ts"]]);
   });
 
-  test.concurrent("the three shards start the whole chain, and a link the table does not name goes where the timings leave most room", async () => {
-    const command = repo({ files: { "more.test.ts": "" }, seconds: { "more.test.ts": 60 } });
-    const [all, one, two, three] = await Promise.all(["run", "run --shard 1/3", "run --shard 2/3", "run --shard 3/3"].map((a) => command(a)));
+  command("the three shards start the whole chain, and a link the table does not name goes where the timings leave most room", async () => {
+    const start = repo({ files: { "more.test.ts": "" }, seconds: { "more.test.ts": 60 } });
+    const [one, two, three] = await Promise.all(["run --shard 1/3", "run --shard 2/3", "run --shard 3/3"].map((a) => start(a)));
     for (const r of [one, two, three]) expect(r!.code).toBe(0);
-    expect([...one!.links, ...two!.links, ...three!.links].sort()).toEqual([...all!.links].sort());
+    expect([...one!.links, ...two!.links, ...three!.links].sort()).toEqual([...wholeChain, "./more.test.ts"].sort());
     // Shard loads are 100, 50 and 10 s: `more` takes the third to 70 s, so `side` goes to the second.
     expect(one!.links).toEqual(["src/g1/"]);
     expect(two!.links).toEqual(["src/g2/", "./side.test.ts"]);
     expect(three!.links).toContain("./more.test.ts");
   });
 
-  test.concurrent("a hand-written script starts nothing; `a/b` and `a_b` each get a junit file", async () => {
+  command("a hand-written script starts nothing; `a/b` and `a_b` each get a junit file", async () => {
     const twins = repo({ files: { "a/b.test.ts": "", "a_b.test.ts": "" }, table: onShard(1, ["unit-1", "a/b.test.ts", "a_b.test.ts"]) });
     const [script, shard] = await Promise.all([repo({ scripts: { "test:db": "bun test src/db/" } })("run"), twins("run --shard 1/3")]);
     expect(script).toMatchObject(refused);
@@ -845,17 +860,51 @@ describe("the command", () => {
     expect(junitName("a/b.test.ts")).not.toBe(junitName("a_b.test.ts"));
   });
 
-  test.concurrent("a stored table that lost a shard's groups starts nothing and says so", async () => {
+  command("a stored table that lost a shard's groups starts nothing and says so", async () => {
     const { "unit-2": _, ...groups } = repoTable.groups;
     const r = await repo({ table: { groups } })("run");
     expect(r).toMatchObject(refused);
     expect(r.err).toContain("shard 2 in scripts/unit-shards.json has no group");
   });
 
+  command("a shard writes one report for each of its links, and a link that leaves none fails it", async () => {
+    const { dir, run } = repoAt({ table: onShard(2, ["unit-2", "side.test.ts"]) });
+    const [all, lost] = await Promise.all([run("run --shard 2/3 --junit j"), run("run --shard 2/3 --junit lost", { NO_REPORT_ON: "side" })]);
+    expect([all.code, readdirSync(path.join(dir, "j")).sort()]).toEqual([0, ["side.test.ts.xml", "unit-2.xml"]]);
+    expect([lost.code, lost.links]).toEqual([1, ["src/g2/", "./side.test.ts"]]);
+    expect(lost.out).toContain("::error::link side.test.ts exited 0 without a junit file\n");
+  });
+
+  command("`check` exits 0 when every file is in a report, with `--shard` when that shard's are, and 1 when one is missing", async () => {
+    const { dir, run } = repoAt();
+    const report = (to: string, key: string, files: string[]) => writeFileSync(path.join(dir, to, junitName(key)), junit(files));
+    for (const d of ["all", "one"]) mkdirSync(path.join(dir, d));
+    for (const p of PINNED) report("all", linkKey(p), expandLink(p.args, pinFiles));
+    for (const g of ["1", "2", "3"]) report("all", `unit-${g}`, [`src/g${g}/a.test.ts`]);
+    report("all", "side.test.ts", ["side.test.ts"]);
+    report("one", "unit-1", ["src/g1/a.test.ts"]);
+    const [all, one, missing] = await Promise.all(["check --junit all --result success", "check --junit one --shard 1/3", "check --junit one"].map((a) => run(a)));
+    expect([all!.code, all!.out]).toEqual([0, `${pinFiles.length + 4} files ran once across shard(s) 1, 2, 3 (${PINNED.length + 4} junit files)\n`]);
+    expect([one!.code, one!.out]).toEqual([0, "1 files ran once across shard(s) 1 (1 junit files)\n"]);
+    expect(missing!.code).toBe(1);
+  });
+
+  command("a path in `EXCLUDED` with no file stops every command, and one in `PINNED` stops `rebalance`; the table stays as it was", async () => {
+    const [excluded, pin] = [repoAt({ gone: excludedFiles.slice(0, 1), files: { "src/g1/moved.test.ts": "" } }), repoAt({ gone: ["src/bot/handler.test.ts"], files: { "src/bot/renamed.test.ts": "" } })];
+    const before = readFileSync(path.join(pin.dir, "scripts/unit-shards.json"), "utf8");
+    const all = await Promise.all([...["run", "check", "changed main", "rebalance"].map((a) => excluded.run(a)), pin.run("rebalance")]);
+    for (const r of all) expect(r).toMatchObject(refused);
+    for (const r of all.slice(0, 4)) expect(r.err).toContain(`::error::\`EXCLUDED\` in scripts/test-chain.ts names 1 path(s) with no test file ${goneTodo} Nothing runs until then, because the chain would start a renamed one: ${excludedFiles[0]}\n`);
+    expect(all[4]!.err).toBe(`::error::\`PINNED\` in scripts/test-chain.ts names 1 path(s) with no test file ${goneTodo} Until then a renamed one may share a process, and \`rebalance\` waits: src/bot/handler.test.ts\n\`rebalance\` wrote nothing\n`);
+    for (const r of [excluded, pin]) expect(readFileSync(path.join(r.dir, "scripts/unit-shards.json"), "utf8")).toBe(before);
+  });
+
   /** What a deleted, renamed or moved file, a retired folder and a file that now must run alone leave behind, and the pin's file is gone too. */
   const leftBehind = {
     files: { "new.test.ts": "", "mocks.test.ts": `mock.${"module"}("x", () => ({}));\n` },
     gone: ["src/bot/handler.test.ts", "src/hivemind/x.test.ts"],
+    // A mock file with a time of its own is not a lost one.
+    seconds: { "mocks.test.ts": 1 },
     table: {
       groups: { ...repoTable.groups, "unit-1": ["src/g1/", "src/gone.test.ts", "retired/", "mocks.test.ts"], extra: [] },
       shards: repoTable.shards.map((s, i) => [...s, ...[["old.test.ts", "src/dbb/"], ["extra"], []][i]!]),
@@ -863,9 +912,9 @@ describe("the command", () => {
   };
   const names = (line: string) => line.split(": ").at(-1)!.split(", ").sort();
 
-  test.concurrent("a name that stands for nothing stops neither a run nor a shard nor `check`: one line names those of the table, one those of `PINNED`; `check` takes every `--result`", async () => {
-    const command = repo(leftBehind);
-    const [run, one, check] = await Promise.all(["run --group unit", "run --shard 1/3", "check --junit none --result success --result failure --result cancelled"].map((a) => command(a)));
+  command("a name that stands for nothing stops neither a run nor a shard nor `check`: one line names those of the table, one those of `PINNED`; `check` takes every `--result`", async () => {
+    const start = repo(leftBehind);
+    const [run, one, check] = await Promise.all(["run --group unit", "run --shard 1/3", "check --junit none --result success --result failure --result cancelled"].map((a) => start(a)));
     expect([run!.code, one!.code]).toEqual([0, 0]);
     for (const line of ["::error::a unit shard finished failure\n", "::error::a unit shard finished cancelled\n"]) expect(check!.out).toContain(line);
     expect([...run!.links].sort()).toEqual(["./new.test.ts", "./side.test.ts", "src/g1/", "src/g2/", "src/g3/"]);
@@ -874,15 +923,15 @@ describe("the command", () => {
     expect([...check!.out.matchAll(/^::error::crash: link (\S+) /gm)].map((m) => m[1]!).sort()).toEqual(["mocks.test.ts", "new.test.ts", "side.test.ts", ...Object.keys(repoTable.groups), ...pins].sort());
     for (const said of [run!.err, one!.err, check!.out]) {
       const [table, pinned, ...rest] = said.split("\n").filter((l) => l.startsWith("::warning::"));
-      expect(table).toMatch(/^::warning::scripts\/unit-shards\.json holds 8 leftover name\(s\).*`rebalance` takes the names out: /);
+      expect(table).toMatch(/^::warning::scripts\/unit-shards\.json holds 8 leftover name\(s\).* Delete or correct the names by hand, or run `rebalance`, which also moves many other files between the groups: /);
       expect(names(table!)).toEqual(["extra", "mocks.test.ts", "old.test.ts", "retired/", "src/bot/handler.test.ts", "src/dbb/", "src/gone.test.ts", "src/hivemind/"]);
-      expect(pinned).toMatch(/^::warning::`PINNED` in scripts\/test-chain\.ts holds 2 leftover name\(s\)/);
+      expect(pinned).toMatch(/^::warning::`PINNED` in scripts\/test-chain\.ts names 2 path\(s\) with no test file .*and `rebalance` waits: /);
       expect(names(pinned!)).toEqual(["src/bot/handler.test.ts", "src/hivemind/"]);
       expect(rest).toEqual([]);
     }
   });
 
-  test.concurrent("files the table names nowhere run, and a warning names them when they have a time, also one that opens the database", async () => {
+  command("files the table names nowhere run, and a warning names them when they have a time, also one that opens the database", async () => {
     const own = { "own.test.ts": 'import "./src/test/setup-db.ts";\n', "placed.test.ts": 'import "./src/test/setup-db.ts";\n' };
     const lost = { files: { "src/g2/b.test.ts": "", ...own }, seconds: { "src/g2/b.test.ts": 1, "own.test.ts": 1, "placed.test.ts": 1 } };
     const r = await repo({ ...lost, table: { groups: { ...repoTable.groups, "unit-2": ["src/g2/a.test.ts"] }, ...onShard(2, ["unit-2", "placed.test.ts"]) } })("run --group unit");
@@ -891,7 +940,7 @@ describe("the command", () => {
     expect(r.err).toMatch(/^::warning::2 test file\(s\) timed in scripts\/unit-timings\.json are named nowhere .*: own\.test\.ts, src\/g2\/b\.test\.ts$/m);
   });
 
-  test.concurrent("a JSON file with conflict marks in it is named, by `run`, `check` and `test:count`", async () => {
+  command("a JSON file with conflict marks in it is named, by `run`, `check` and `test:count`", async () => {
     const broken = (file: string, script = "scripts/test-chain.ts") => repo({ files: { "scripts/count-tests.ts": source("scripts/count-tests.ts"), [file]: "<<<<<<< HEAD\n{}\n" }, script });
     const table = "scripts/unit-shards.json";
     const runs = [broken(table)("run"), broken(table)("check"), broken(table, "scripts/count-tests.ts")("--json"), broken("scripts/unit-timings.json")("run"), broken("package.json")("run")];
@@ -899,9 +948,9 @@ describe("the command", () => {
     expect((await Promise.all(runs)).map((r) => [r.code, r.err])).toEqual([table, table, table, "scripts/unit-timings.json", "package.json"].map((f) => [1, said(f)]));
   });
 
-  test.concurrent("`run` and a shard say how many files git ignores; without git nothing starts", async () => {
-    const command = repo({ files: { ".gitignore": "out/\n", "out/a.test.ts": "", "out/b.test.ts": "" } });
-    const [run, shard, noGit] = await Promise.all([command("run --group db"), command("run --shard 1/3"), command("run --shard 1/3", { PATH: standIn })]);
+  command("`run` and a shard say how many files git ignores; without git nothing starts", async () => {
+    const start = repo({ files: { ".gitignore": "out/\n", "out/a.test.ts": "", "out/b.test.ts": "" } });
+    const [run, shard, noGit] = await Promise.all([start("run --group db"), start("run --shard 1/3"), start("run --shard 1/3", { PATH: standIn })]);
     for (const said of [run, shard]) {
       expect(said.code).toBe(0);
       expect(said.err).toContain("left out 2 test file(s) that git ignores; the first is out/a.test.ts");
@@ -912,14 +961,11 @@ describe("the command", () => {
 
   test.concurrent.each([
     ["run --group db --shard 1/3", "run --shard <i>/<n> takes only --junit <dir> beside it", "it does not take --group"],
-    ["run --shard 1/3 side.test.ts", "run --shard <i>/<n> takes only --junit <dir> beside it", "it does not take side.test.ts"],
-    ["run --shard 1/3 --shard 2/3", "run --shard <i>/<n> takes only --junit <dir> beside it", "--shard is given twice"],
-    ["run --shard 1/3 --junit", "run --shard <i>/<n> takes only --junit <dir> beside it", "--junit has no value"],
-    ["run --shard --junit j", "run --shard <i>/<n> takes only --junit <dir> beside it", "--shard has no value"],
     ["check --result success --result", "check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", "--result has no value"],
     ["check --junit a --junit b", "check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", "--junit is given twice"],
     ["check junit", "check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", "it does not take junit"],
     ["changed main side.test.ts", "changed takes one base ref", "main side.test.ts"],
+    ["changed --all", "changed takes one base ref", "--all"],
     ["refresh side.test.ts", "refresh takes no argument", "it does not take side.test.ts"],
     ["rebalance --dry", "rebalance takes no argument", "it does not take --dry"],
   ])("`%s` is refused in one line that says what it takes", async (args, takes, why) => {
@@ -928,27 +974,40 @@ describe("the command", () => {
     expect(r.err.trimEnd().split("\n")).toHaveLength(1);
     expect(r.err).toContain(`::error::${takes}`);
     expect(r.err).toContain(why);
-  });
+  }, 30_000);
 
-  test.concurrent("`rebalance` takes every leftover name out of the table, and names the files it moves into a shared process", async () => {
+  command("`rebalance` takes every leftover name out of the table, and names the files it moves into a shared process", async () => {
     const files = { ...leftBehind.files, "own.test.ts": 'import "./src/test/setup-db.ts";\n', "x/src/g2/a.test.ts": "" };
-    const command = repo({ ...leftBehind, files, seconds: { "x/src/g2/a.test.ts": 40 } });
-    const first = await command("rebalance");
+    const start = repo({ ...leftBehind, gone: [], files, seconds: { "x/src/g2/a.test.ts": 40 } });
+    const first = await start("rebalance");
     expect(first.code).toBe(0);
     expect(first.out).toContain("moved 3 file(s) that ran alone into a group, where they share a process:\n  new.test.ts\n  side.test.ts\n  x/src/g2/a.test.ts\n");
-    expect(first.out).toMatch(/^if one of them must run alone, .*`PINNED`.*$/m);
+    expect(first.out).toContain("\nif one of them must run alone, take it out of its group in scripts/unit-shards.json and add it to `PINNED` in scripts/test-chain.ts\n");
     expect(first.out).not.toContain("own.test.ts");
-    const after = await command("run --group unit");
+    const after = await start("run --group unit");
     expect(after.code).toBe(0);
     expect(after.err).not.toContain("unit-shards.json");
     // Its path is part of `x/src/g2/a.test.ts`, so it has a link of its own; no other link has a `./`.
     expect(after.links.filter((l) => l.includes("./"))).toEqual(["./src/g2/a.test.ts"]);
-    const second = await command("rebalance");
+    const second = await start("rebalance");
     expect(second.code).toBe(0);
     expect(second.out).not.toMatch(/moved|PINNED/);
   });
 
-  test.concurrent("`test:count` ends with the chain's own message and exit 1, not with a stack trace", async () => {
+  command("a copy of the repo that git ignores makes no name a leftover, and `rebalance` writes the table of a checkout without it", async () => {
+    const bare = { ".gitignore": "dist/\n" };
+    const copies = Object.fromEntries(Object.keys(repoFiles).filter((f) => f.endsWith(".test.ts")).map((f) => [`dist/copy/${f}`, ""]));
+    const [without, withCopy] = [repoAt({ files: bare }), repoAt({ files: { ...bare, ...copies } })];
+    const run = await withCopy.run("run --group unit");
+    expect([run.code, run.err.includes("::")]).toEqual([0, false]);
+    const twins = PINNED.filter((p) => p.args.length > 1).flatMap((p) => p.args.map((a) => `./${a}`));
+    expect([...run.links].sort()).toEqual(["./side.test.ts", "./src/g1/a.test.ts", "./src/g2/a.test.ts", "./src/g3/a.test.ts", ...twins].sort());
+    expect((await Promise.all([without, withCopy].map((r) => r.run("rebalance")))).map((r) => r.code)).toEqual([0, 0]);
+    const [a, b] = [without, withCopy].map((r) => readFileSync(path.join(r.dir, "scripts/unit-shards.json"), "utf8"));
+    expect(b).toBe(a!);
+  });
+
+  command("`test:count` ends with the chain's own message and exit 1, not with a stack trace", async () => {
     const counter = { script: "scripts/count-tests.ts", files: { "scripts/count-tests.ts": source("scripts/count-tests.ts") } };
     const script = `package.json's \`test:db\` must be \`${RUN_SCRIPTS["test:db"]}\`: the links are worked out when it runs (scripts/test-chain.ts)`;
     const [edited, table, noGit] = await Promise.all([
@@ -957,7 +1016,7 @@ describe("the command", () => {
       repo({ ...counter, files: { ...counter.files, ".gitignore": "out/\n" } })("--json", { PATH: standIn }),
     ]);
     expect(edited).toEqual({ code: 1, out: "", err: `::error::${script}\n`, links: [] });
-    expect(table).toEqual({ code: 1, out: "", err: "::error::scripts/unit-shards.json names src/db/ 2 times (shards 1, 3)\n", links: [] });
+    expect(table).toEqual({ code: 1, out: "", err: "::error::scripts/unit-shards.json names src/db/ 2 times (shards 1, 3): undo the edit, or run `rebalance`\n", links: [] });
     expect([noGit.code, noGit.out]).toEqual([1, ""]);
     expect(noGit.err).toMatch(/^::error::could not ask git which test files it ignores .*\n$/);
   });

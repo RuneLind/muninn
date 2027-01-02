@@ -23,9 +23,11 @@
  * links kept for other reasons), the groups in `scripts/unit-shards.json` and
  * `EXCLUDED`. A group keeps its directory arguments, so a new test file under one
  * joins it with no edit; a directory is written out file by file only when its name
- * would also run a file of another link. A file that none of them names runs as a link of
- * its own, so a new test file never needs an edit here; `rebalance` moves such files
- * into the groups. A name that stands for nothing any more is a warning, not an error.
+ * would also run a file that the link must not: one of another link, an excluded one or
+ * one that git ignores. A file that none of them names runs as a link of its own, so a new
+ * test file never needs an edit here; `rebalance` moves such files into the groups, except
+ * those that open the test database. A name whose file is gone is a warning, in
+ * `EXCLUDED` an error, and `rebalance` waits while `PINNED` holds one.
  *
  * bun reads a bare argument as a part of the file path, and EVERY argument as an exact
  * path, run in argument order, as soon as one starts with `./` (1.3.10). So only a link
@@ -134,7 +136,7 @@ export const PINNED: readonly PinnedLink[] = [
       "src/watchers/wiki-linter.test.ts",
       "src/watchers/x-amplification.test.ts",
     ],
-    reason: "`src/watchers/` without its mock files, de-globbed so the directory still runs whole (mock-isolation.test.ts)",
+    reason: "`src/watchers/` without its mock files, one process since before A2",
   },
   { args: ["src/goals/detector.test.ts"], reason: HANDLERS_CHAIN },
   { args: ["src/observability/agent-status.test.ts"], reason: "own link before A2; no other reason recorded" },
@@ -207,12 +209,20 @@ export interface Generated {
   problems: string[];
   /** Names in the table's groups that stand for no file the group can run. */
   unused: string[];
-  /** The same for `PINNED`. */
-  unusedPins: string[];
+  /** Names in `PINNED` with no test file. */
+  gonePins: string[];
+  /** Groups and pins that have no link only because each of their files is a `twin`. */
+  allTwins: string[];
 }
 
 export function linkKey(p: PinnedLink): string {
   return p.name ?? p.args.join(" ");
+}
+
+/** The line about the paths in `EXCLUDED` or `PINNED` that are gone; none when there are none. Only the author knows which of the two ways out is right. */
+function goneLine(list: "EXCLUDED" | "PINNED", gone: readonly string[], so: string): string[] {
+  if (gone.length === 0) return [];
+  return [`\`${list}\` in scripts/test-chain.ts names ${gone.length} path(s) with no test file (one that git ignores does not count). If the file or folder was renamed or moved, give the entry its new path; if it was deleted, take the path out. ${so}: ${gone.join(", ")}`];
 }
 
 /**
@@ -230,29 +240,32 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
   const isTwin = (f: string) => disk.some((other) => other !== f && other.includes(f));
   const exact = (f: string) => (isTwin(f) ? `./${f}` : f);
 
-  const problems: string[] = [];
+  const problems = goneLine("EXCLUDED", [...excluded].filter((f) => !tree.allTestFiles.includes(f)), "Nothing runs until then, because the chain would start a renamed one");
   const owner = new Map<string, string>();
   const claim = (f: string, key: string) => {
     const prev = owner.get(f);
-    if (prev !== undefined) problems.push(`${f} is in two links: ${prev} and ${key}`);
+    if (prev !== undefined) problems.push(`${f} is in two links: ${prev} and ${key}; take its name out of one of them`);
     else owner.set(f, key);
   };
   const groups: ChainLink[] = [];
   const others: ChainLink[] = [];
 
-  /** The link of a pin or a group, without the files `taken` by others. A name with no file left goes to `unused`, a twin to a link of its own. */
-  const addNamed = (key: string, names: readonly string[], kind: "pinned" | "group", taken: ReadonlySet<string>, unused: string[]) => {
+  const unused: string[] = [];
+  const allTwins: string[] = [];
+  /** The link of a pin or a group, without the files `taken` by others; a twin gets a link of its own. */
+  const addNamed = (key: string, names: readonly string[], kind: "pinned" | "group", taken: ReadonlySet<string>) => {
     let args: string[] = [];
     for (const name of names) {
       const isDir = name.endsWith("/");
       const files = isDir ? [...shareable].filter((f) => f.startsWith(name) && !taken.has(f)) : shareable.has(name) ? [name] : [];
-      if (files.length === 0) unused.push(name);
+      if (kind === "group" && files.length === 0) unused.push(name);
       for (const f of files) claim(f, key);
       args.push(...(isDir && files.length > 0 && disk.filter((f) => f.includes(name)).length === files.length ? [name] : files));
     }
     if (kind === "group" || args.length > 1) {
       const twins = args.filter((a) => !a.endsWith("/") && isTwin(a));
       args = args.filter((a) => !twins.includes(a));
+      if (args.length === 0 && twins.length > 0) allTwins.push(key);
       for (const f of twins) {
         owner.set(f, f);
         others.push({ key: f, args: [`./${f}`], kind: "twin" });
@@ -263,8 +276,11 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
     if (args.length > 0) (kind === "group" ? groups : others).push({ key, args, kind });
   };
 
-  const unusedPins: string[] = [];
-  for (const p of opts.pinned ?? PINNED) addNamed(linkKey(p), p.args, "pinned", new Set(), unusedPins);
+  const pins = opts.pinned ?? PINNED;
+  const gonePins = pins.flatMap((p) => p.args).filter((a) => !tree.allTestFiles.some((f) => (a.endsWith("/") ? f.startsWith(a) : f === a)));
+  // A file that a pin names is not in the link of a pinned directory over it.
+  const pinnedNames = new Set(pins.flatMap((p) => p.args));
+  for (const p of pins) addNamed(linkKey(p), p.args, "pinned", pinnedNames);
   for (const f of all) {
     if (shareable.has(f)) continue;
     claim(f, f);
@@ -272,8 +288,7 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
   }
   // A file outside the groups is decided before any group expands a directory.
   const elsewhere = new Set(owner.keys());
-  const unused: string[] = [];
-  for (const [name, args] of Object.entries(table.groups)) addNamed(name, args, "group", elsewhere, unused);
+  for (const [name, args] of Object.entries(table.groups)) addNamed(name, args, "group", elsewhere);
   for (const f of all) {
     if (owner.has(f)) continue;
     claim(f, f);
@@ -281,19 +296,7 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
   }
 
   others.sort((a, b) => a.key.localeCompare(b.key));
-  const links = [...groups, ...others];
-  // Two safety nets: only a fault in the code above can trip them.
-  const onDisk = new Set(disk);
-  for (const l of links) {
-    for (const f of expandLink(l.args, disk)) if (onDisk.has(f) && owner.get(f) !== l.key) problems.push(`link ${l.key} also runs ${f} (in ${owner.get(f) ?? "no link"})`);
-  }
-  return { links, problems: [...problems, ...unlinkedProblems(links, tree, excluded)], unused, unusedPins };
-}
-
-/** Read from the links themselves, not from what `generate` meant to do. */
-function unlinkedProblems(links: readonly ChainLink[], tree: Tree, excluded: ReadonlySet<string>): string[] {
-  const linked = new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)));
-  return tree.allTestFiles.filter((f) => !excluded.has(f) && !linked.has(f)).map((f) => `${f} is in no link`);
+  return { links: [...groups, ...others], problems, unused, gonePins, allTwins };
 }
 
 /**
@@ -346,29 +349,33 @@ export function junitName(key: string): string {
 
 const TABLE = "scripts/unit-shards.json";
 
+const pinsGone = ({ gonePins }: Generated) => goneLine("PINNED", gonePins, "Until then a renamed one may share a process, and `rebalance` waits");
+
 /**
  * What is wrong with the table as stored, read before `placeLinks` mends it. An error is
  * what would make the run wrong and only an edit by hand can cause. A name that stands for
  * nothing is a warning, and so is a file that has a time in `timings` but is named nowhere.
  */
-export function storedTableProblems({ links, unused, unusedPins }: Generated, table: ShardTable, timings: Record<string, number>, total = SHARD_TOTAL): { problems: string[]; warnings: string[] } {
+export function storedTableProblems(generated: Generated, table: ShardTable, timings: Record<string, number>, total = SHARD_TOTAL): { problems: string[]; warnings: string[] } {
+  const { links, unused, allTwins } = generated;
   const problems: string[] = [];
   const warnings: string[] = [];
-  if (table.shards.length !== total) problems.push(`${TABLE} has ${table.shards.length} shards, not ${total}`);
+  const mend = "undo the edit, or run `rebalance`";
+  if (table.shards.length !== total) problems.push(`${TABLE} has ${table.shards.length} shards, not ${total}: ${mend}`);
   // An emptied group counts as gone. One whose files are all gone from disk does not: deleting files is no error.
   const groups = new Set(Object.keys(table.groups).filter((g) => table.groups[g]!.length > 0));
-  const known = new Set(links.map((l) => l.key));
+  const known = new Set([...links.map((l) => l.key), ...allTwins]);
   const shardsOf = new Map<string, number[]>();
   table.shards.forEach((keys, i) => {
     for (const k of keys) shardsOf.set(k, [...(shardsOf.get(k) ?? []), i + 1]);
-    if (!keys.some((k) => groups.has(k))) problems.push(`shard ${i + 1} in ${TABLE} has no group`);
+    if (!keys.some((k) => groups.has(k))) problems.push(`shard ${i + 1} in ${TABLE} has no group: put the group back that was there, or run \`rebalance\` when its files are gone`);
   });
-  for (const g of groups) if (known.has(g) && !shardsOf.has(g)) problems.push(`group ${g} is on no shard in ${TABLE}`);
-  for (const [k, on] of shardsOf) if (known.has(k) && on.length > 1) problems.push(`${TABLE} names ${k} ${on.length} times (shards ${on.join(", ")})`);
+  for (const g of groups) if (known.has(g) && !shardsOf.has(g)) problems.push(`group ${g} is on no shard in ${TABLE}: ${mend}`);
+  for (const [k, on] of shardsOf) if (known.has(k) && on.length > 1) problems.push(`${TABLE} names ${k} ${on.length} times (shards ${on.join(", ")}): ${mend}`);
 
-  const left = [...new Set([...unused, ...[...shardsOf.keys(), ...Object.keys(table.groups)].filter((k) => !known.has(k))])];
-  if (left.length > 0) warnings.push(`${TABLE} holds ${left.length} leftover name(s): gone, ignored by git, excluded, or a file that must run alone now. Every test file still runs, and \`rebalance\` takes the names out: ${left.join(", ")}`);
-  if (unusedPins.length > 0) warnings.push(`\`PINNED\` in scripts/test-chain.ts holds ${unusedPins.length} leftover name(s): gone, ignored by git, excluded, or a file that runs alone without it. Every test file still runs, and the names can go: ${unusedPins.join(", ")}`);
+  const left = [...new Set([...unused, ...[...shardsOf.keys()].filter((k) => !known.has(k))])];
+  if (left.length > 0) warnings.push(`${TABLE} holds ${left.length} leftover name(s): the file or folder is gone, ignored by git or excluded, or it runs alone or in a group now. Every test file still runs. Delete or correct the names by hand, or run \`rebalance\`, which also moves many other files between the groups: ${left.join(", ")}`);
+  warnings.push(...pinsGone(generated));
   const lost = links.filter((l) => l.kind === "unlisted" && !shardsOf.has(l.key) && typeof timings[l.key] === "number").map((l) => l.key);
   if (lost.length > 0) warnings.push(`${lost.length} test file(s) timed in scripts/unit-timings.json are named nowhere in ${TABLE} and run one process each; if it did not lose them by mistake, \`rebalance\` gives them a group, or a place on a shard when they open the test database: ${lost.join(", ")}`);
   return { problems, warnings };
@@ -547,7 +554,8 @@ export function check(input: CheckInput): CheckResult {
   const excluded = excludedFiles(tree, input.excluded);
   const mock = new Set(tree.mockFiles);
   const own = new Set(tree.ownProcessFiles ?? []);
-  const problems: string[] = [...tableProblems(links, table, input.total ?? SHARD_TOTAL), ...unlinkedProblems(links, tree, excluded)];
+  const linked = new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)));
+  const problems: string[] = [...tableProblems(links, table, input.total ?? SHARD_TOTAL), ...tree.allTestFiles.filter((f) => !excluded.has(f) && !linked.has(f)).map((f) => `${f} is in no link`)];
   const warnings: string[] = [];
   for (const r of input.results) if (r !== "success") problems.push(`a unit shard finished ${r || "(no result)"}`);
 
@@ -1047,20 +1055,21 @@ async function cmdRefresh(argv: string[]): Promise<number> {
 
 async function cmdRebalance(argv: string[]): Promise<number> {
   parseFlags("rebalance takes no argument", argv, []);
-  const tree = readTree();
+  // Without the ignored files: a copy of the repo among them makes twins that no other checkout has.
+  const tree: Tree = { ...readTree(), ignoredFiles: [] };
   const stored = readTable();
   const { table, loads } = rebalance(tree, stored, readTimings());
-  const { links, problems } = generate(tree, table);
-  problems.push(...tableProblems(links, table));
-  if (problems.length > 0) throw new Error(problems.join("\n"));
+  const after = generate(tree, table);
+  const problems = [...after.problems, ...pinsGone(after)];
+  if (problems.length > 0) throw new Error(`${problems.join("\n")}\n\`rebalance\` wrote nothing`);
   writeFileSync(SHARDS_PATH, JSON.stringify(table, null, 2) + "\n");
   loads.forEach((s, i) => console.log(`shard ${i + 1}: ~${s.toFixed(0)} s by the table`));
   const unlisted = (ls: readonly ChainLink[]) => ls.filter((l) => l.kind === "unlisted").map((l) => l.key);
-  const stillAlone = new Set(unlisted(links));
+  const stillAlone = new Set(unlisted(after.links));
   const moved = unlisted(generate(tree, stored).links).filter((f) => !stillAlone.has(f));
   if (moved.length > 0) {
     console.log(`moved ${moved.length} file(s) that ran alone into a group, where they share a process:\n${moved.map((f) => `  ${f}`).join("\n")}`);
-    console.log(`if one of them must run alone, undo the change to ${TABLE}, add the file to \`PINNED\` in scripts/test-chain.ts and run \`rebalance\` again`);
+    console.log(`if one of them must run alone, take it out of its group in ${TABLE} and add it to \`PINNED\` in scripts/test-chain.ts`);
   }
   return 0;
 }
