@@ -168,9 +168,11 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
 
     // 5. Alerts that a watcher failed and that did not get out. They follow no slot. Before the
     //    watchers, so that one failing again now finds its alert sent.
+    let alertsTried: ReadonlySet<string> | undefined;
     if (failureAlerts) {
       t?.start("failure_alerts");
       const step = sendWaitingFailureAlerts(api, botName);
+      alertsTried = step.tried;
       // The span ends with the step, which can be after this tick: until then it reads as unfinished.
       void step.ended.then((result) => t?.end("failure_alerts", { ...result }, result.failed > 0 ? "error" : "ok"));
       if (!(await step.inTime)) t?.annotate("failure_alerts", { outlastedTick: true });
@@ -178,7 +180,7 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
 
     // 6. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after step 4
     //    or 5: step 4 can take minutes and step 5 seconds, and a later tick may have run those watchers meanwhile.
-    await runWatchers(api, botConfig, t?.context, digestWork || failureAlerts ? await getDueWatchers(botName) : dueWatchers);
+    await runWatchers(api, botConfig, t?.context, digestWork || failureAlerts ? await getDueWatchers(botName) : dueWatchers, alertsTried);
 
     // 7. Interest-profile refresh (fire-and-forget). Keeps the profile that
     //    personalizes the watcher gate prompts in sync with the user's goals +

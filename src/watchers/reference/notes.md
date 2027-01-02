@@ -1005,9 +1005,14 @@ type, off the runner's `catch`:
     answer can mean that Telegram did take it, so it can come twice. A watcher that fails again
     after its alert was given up starts a new one.
   - The late message ends with the time of the failure, and with the time the watcher last
-    worked when that is later. The activity row says «escalated late».
+    worked when that is later. The activity row says «escalated late». When that time cannot be
+    read, the alert waits for the next tick; the fifth failed read in a row sends it with
+    «Whether it has worked again since could not be read.»
   - When the watcher fails again meanwhile, the waiting alert takes the newest text and the next try
-    sends it. A new episode's alert replaces it and is tried at once, unless the chat must wait.
+    sends it. A run by hand sends it itself, at once and not as a late message, also in the quiet
+    hours. It leaves it waiting when this tick has tried it already, when a send of it is still out,
+    or when the chat must wait. An ordinary run never sends it: the tick's own step tries it just
+    before, without holding the tick. A new episode's alert replaces it and is tried at once, unless the chat must wait.
   - The failure path looks up the known ids right before its send (`withKnownIds`): a late send
     can have ended after the run read its row.
   - Dropped when the watcher is deleted or switched off, and by a restart.

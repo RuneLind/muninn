@@ -117,15 +117,20 @@ function isSourceHealth(v: unknown): v is SourceHealth {
   return !!v && typeof v === "object" && typeof (v as SourceHealth).outcome === "string";
 }
 
-/** Read one watcher's stored run-health record, or undefined. Never throws. */
+/** One watcher's stored run-health record, or undefined when it has none. Throws when it cannot be read. */
+async function readRunHealth(watcherId: string, deps: RunHealthDeps = DEFAULT_HEALTH_DEPS): Promise<SourceHealth | undefined> {
+  const snap = await deps.getSnapshot(watcherId, RUN_HEALTH_KEY);
+  const entry = (snap as Record<string, unknown> | null)?.[RUN_HEALTH_ENTRY];
+  return isSourceHealth(entry) ? entry : undefined;
+}
+
+/** The same, with undefined for a read that failed too. Never throws. */
 export async function loadRunHealth(
   watcherId: string,
   deps: RunHealthDeps = DEFAULT_HEALTH_DEPS,
 ): Promise<SourceHealth | undefined> {
   try {
-    const snap = await deps.getSnapshot(watcherId, RUN_HEALTH_KEY);
-    const entry = (snap as Record<string, unknown> | null)?.[RUN_HEALTH_ENTRY];
-    return isSourceHealth(entry) ? entry : undefined;
+    return await readRunHealth(watcherId, deps);
   } catch (err) {
     log.warn("Could not read run health for watcher {watcherId}: {error}", {
       watcherId,
@@ -324,6 +329,8 @@ export interface FailureNotifyDeps extends RunHealthDeps {
   pushActivity: (type: "error" | "system", text: string, extra: Record<string, unknown>) => void;
   /** The watcher with the ids known right now: a late send may have ended since the run read its row. */
   withKnownIds?: (watcher: Watcher) => Watcher;
+  /** This run also sends an alert that waits. Only for a run by hand, in a tick that has not tried the alert. */
+  sendsWaiting?: boolean;
 }
 
 export const DEFAULT_NOTIFY_DEPS: FailureNotifyDeps = {
@@ -444,6 +451,8 @@ interface WaitingAlert {
   tries: number;
   /** The tries that count towards {@link MAX_ATTEMPTS}. */
   refusals: number;
+  /** Reads of the watcher's health that failed in a row. */
+  unread: number;
   sending: boolean;
 }
 
@@ -548,6 +557,8 @@ export interface RetryStep {
   ended: Promise<RetryResult>;
   /** What the tick waits for, at most {@link LATE_SEND_WAIT_MS}: false when a send is still out. */
   inTime: Promise<boolean>;
+  /** The watchers whose alert this step has tried to send. It grows until the step is over. */
+  tried: ReadonlySet<string>;
 }
 
 /**
@@ -565,7 +576,8 @@ export function retryFailureAlerts(
   let waited = false;
   const step = { botName };
   stepsOut.add(step);
-  const ended = sendWaiting(api, botName, record, () => waited).finally(() => stepsOut.delete(step));
+  const tried = new Set<string>();
+  const ended = sendWaiting(api, botName, record, () => waited, tried).finally(() => stepsOut.delete(step));
   const inTime = new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => {
       waited = true;
@@ -577,11 +589,11 @@ export function retryFailureAlerts(
       resolve(true);
     });
   });
-  return { ended, inTime };
+  return { ended, inTime, tried };
 }
 
 async function sendWaiting(
-  api: Api, botName: string, record: (watcherId: string, ids: string[]) => Promise<void>, tickWentOn: () => boolean,
+  api: Api, botName: string, record: (watcherId: string, ids: string[]) => Promise<void>, tickWentOn: () => boolean, tried: Set<string>,
 ): Promise<RetryResult> {
   const result: RetryResult = { alertsSent: 0, failed: 0 };
   for (const waiting of [...waitingAlerts.values()]) {
@@ -596,9 +608,10 @@ async function sendWaiting(
         continue;
       }
       const { alert, failedAt } = waiting; // one failure's text and time, also when a newer one comes now
-      const note = await lateNote(waiting.watcherId, failedAt, timeZone);
+      const note = await lateNote(waiting, failedAt, timeZone);
       // An overlapping tick, a newer failure or a 429 may have come during the reads above.
       if (tickWentOn() || waiting.sending || mustWait(waiting) || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
+      tried.add(waiting.watcherId);
       let recorded: Promise<void> | undefined;
       const sent = await trySend(waiting, async () => {
         const out = await deliverFailureAlerts(api, watcher, botName, [{ ...alert, summary: `${alert.summary}\n${note}` }], false, DEFAULT_NOTIFY_DEPS, true);
@@ -622,11 +635,22 @@ async function sendWaiting(
   return result;
 }
 
-/** When the failure was, and whether the watcher has worked since. */
-async function lateNote(watcherId: string, failedAt: number, timeZone: string): Promise<string> {
+/** Failed reads of a watcher's health before its late alert goes out without it. One comes a minute. */
+const MAX_UNREAD = 5;
+
+/** When the failure was, and whether the watcher has worked since. Throws when that cannot be read, at
+ *  most {@link MAX_UNREAD} - 1 times in a row: the alert then waits for the next tick. */
+async function lateNote(waiting: WaitingAlert, failedAt: number, timeZone: string): Promise<string> {
   const when = shortDateTime(timeZone);
   const late = `This message is late: the failure was on ${when(failedAt)}.`;
-  const health = await loadRunHealth(watcherId);
+  let health: SourceHealth | undefined;
+  try {
+    health = await readRunHealth(waiting.watcherId);
+    waiting.unread = 0;
+  } catch (err) {
+    if (++waiting.unread < MAX_UNREAD) throw err;
+    return `${late} Whether it has worked again since could not be read.`;
+  }
   // A seeded time is that of any run, also a failed one.
   if (!health?.lastOkAt || health.seeded || health.lastOkAt <= failedAt) return late;
   const failing = health.outcome === "ok" ? "" : " Its latest run failed again.";
@@ -641,16 +665,18 @@ async function sendOrWait(
   if (deps.withKnownIds) watcher = deps.withKnownIds(watcher);
   if (watcher.lastNotifiedIds.includes(alert.id)) return { ids: [], outcome: "deduped" };
   const before = waitingAlerts.get(watcher.id);
+  let waiting: WaitingAlert;
   if (before?.alert.id === alert.id) {
     // The same episode: the next try sends the newest text.
-    Object.assign(before, { alert, failedAt: now });
-    return { ids: [], outcome: "held" };
+    waiting = Object.assign(before, { alert, failedAt: now });
+    if (waiting.sending || !deps.sendsWaiting) return { ids: [], outcome: "held" };
+  } else {
+    waiting = {
+      botName: tag, watcherId: watcher.id, userId: watcher.userId, name: watcher.name,
+      alert, failedAt: now, tries: 0, refusals: 0, unread: 0, sending: false,
+    };
+    waitingAlerts.set(watcher.id, waiting);
   }
-  const waiting: WaitingAlert = {
-    botName: tag, watcherId: watcher.id, userId: watcher.userId, name: watcher.name,
-    alert, failedAt: now, tries: 0, refusals: 0, sending: false,
-  };
-  waitingAlerts.set(watcher.id, waiting);
   if (mustWait(waiting)) return { ids: [], outcome: "held" };
   const result = await trySend(waiting, () => deliverFailureAlerts(api, watcher, tag, [alert], quietHours, deps));
   return result.outcome === "failed" ? { ids: [], outcome: "held" } : result;

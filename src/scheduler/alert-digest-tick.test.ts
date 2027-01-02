@@ -42,6 +42,13 @@ mock.module("../watchers/news.ts", () => ({
     return [{ id: "n1", source: "news", summary: "Invented news", urgency: "low" }];
   },
 }));
+const committer = await import("../watchers/wiki-committer.ts");
+mock.module("../watchers/wiki-committer.ts", () => ({
+  ...committer,
+  checkWikiCommitter: async () => {
+    throw new Error("invented: no commits");
+  },
+}));
 const email = await import("../watchers/email.ts");
 mock.module("../watchers/email.ts", () => ({
   ...email,
@@ -59,7 +66,7 @@ mock.module("../watchers/x.ts", () => ({
 }));
 
 const { runSchedulerTick, waitForPendingTicks } = await import("./runner.ts");
-const { LATE_SEND_WAIT_MS } = await import("../watchers/run-health.ts");
+const { LATE_SEND_WAIT_MS, botsSendingLateAlerts } = await import("../watchers/run-health.ts");
 const { closeDb, getDb, initDb } = await import("../db/client.ts");
 const heldAlerts = await import("../db/held-alerts.ts");
 const { saveGoal } = await import("../db/goals.ts");
@@ -152,7 +159,7 @@ test("a tick whose only work is a due digest gets a trace, and an idle one does 
 });
 
 test("a watcher's span counts held alerts with the switch on, and has no such field with it off", async () => {
-  const spans = () => getDb()`SELECT attributes FROM traces WHERE name = 'watcher:news' AND duration_ms IS NOT NULL ORDER BY started_at`;
+  const spans = () => getDb()`SELECT attributes FROM traces WHERE name = 'watcher:news' AND duration_ms IS NOT NULL ORDER BY created_at`;
   const counts = { type: "news", watcherName: expect.any(String), alertsFound: 1, alertsSilent: 0, modelCalls: 0 };
   for (const [i, [bot, expected]] of ([[OFF, { ...counts, alertsSent: 1 }], [ON, { ...counts, alertsSent: 0, alertsHeld: 1 }]] as const).entries()) {
     await saveWatcher(makeWatcher({ userId: USER, botName: "harbourbot", type: "news" }));
@@ -422,6 +429,13 @@ describe("an alert that a watcher failed and that did not get out", () => {
     await getDb()`UPDATE watchers SET last_run_at = now() - interval '2 days' WHERE id = ${id}`;
     await minutes(1, who);
   };
+  /** The same for the Run button. */
+  const byHand = async (id: string, fails = true) => {
+    await getDb()`UPDATE watchers SET force_next_run = true WHERE id = ${id}`;
+    await runs(id, fails);
+  };
+  const quietFrom22 = () => settingsDb.upsertUserSettings(USER, { quietStart: 22, quietEnd: 7, timezone: "Europe/Oslo" });
+  const at2158 = SLOT + 13 * HOUR + 58 * 60_000;
   const healthIds = async (id: string) => (await getWatcherById(id))!.lastNotifiedIds.filter((i) => i.startsWith("watcher-health:"));
   const texts = () => sent.map((s) => s.text).filter((t) => t.includes("Watcher failing"));
   const spans = async (name: string, count: number) => {
@@ -477,8 +491,8 @@ describe("an alert that a watcher failed and that did not get out", () => {
   test("waits out the owner's quiet hours, with no work at night", async () => {
     const id = await news();
     answers = [noNetwork()];
-    setSystemTime(new Date(SLOT + 13 * HOUR + 58 * 60_000)); // 21:58
-    await settingsDb.upsertUserSettings(USER, { quietStart: 22, quietEnd: 7, timezone: "Europe/Oslo" });
+    setSystemTime(new Date(at2158));
+    await quietFrom22();
     await runs(id, true);
     await minutes(5);
     setSystemTime(new Date(SLOT + 22 * HOUR + 58 * 60_000)); // 06:58
@@ -487,6 +501,141 @@ describe("an alert that a watcher failed and that did not get out", () => {
     expect((await spans("scheduler_tick", 1)).length).toBe(1);
     await minutes(1);
     expect([tries, texts().length, (await healthIds(id)).length]).toEqual([2, 1, 1]);
+  });
+
+  describe("and whose watcher is run by hand in the quiet hours", () => {
+    /** The alert is refused at 21:59, and the next tick is at 23:00. */
+    const waitsSinceTheEvening = async (refusal: Error) => {
+      const id = await news();
+      setSystemTime(new Date(at2158));
+      await quietFrom22();
+      answers = [refusal];
+      await runs(id, true);
+      setSystemTime(new Date(at2158 + HOUR + 60_000));
+      activity = [];
+      return id;
+    };
+    const untilMorning = async () => {
+      setSystemTime(new Date(SLOT + 23 * HOUR)); // 07:00
+      await minutes(1);
+    };
+
+    test("goes out at once with the newest text, and once", async () => {
+      const id = await waitsSinceTheEvening(noNetwork());
+      await byHand(id);
+      expect([tries, texts()]).toEqual([2, [expect.stringMatching(/has failed <b>2 runs in a row<\/b>(?![\s\S]*This message is late)/)]]);
+      expect((await healthIds(id)).length).toBe(1);
+      await byHand(id);
+      await byHand(id);
+      await untilMorning();
+      expect([tries, activity]).toEqual([2, ['Watcher "Harbour news" escalated: 1 failure alert(s) sent']]);
+    });
+
+    test("waits on when that send gets no answer", async () => {
+      const id = await waitsSinceTheEvening(noNetwork());
+      answers = [noNetwork()];
+      await byHand(id);
+      await minutes(3);
+      expect([tries, texts(), activity]).toEqual([2, [], [expect.stringContaining("escalation not delivered")]]);
+      await untilMorning();
+      expect(texts()).toEqual([expect.stringMatching(/2 runs in a row[\s\S]*the failure was on 10 Jun 23:00\.$/)]);
+    });
+
+    test("is given up when that send is the fifth refusal", async () => {
+      const id = await waitsSinceTheEvening(refusedBy(403));
+      answers = Array.from({ length: 4 }, () => refusedBy(403));
+      for (let i = 0; i < 4; i++) await byHand(id);
+      await untilMorning();
+      expect([tries, texts()]).toEqual([5, []]);
+    });
+
+    test("waits on while Telegram has asked for a wait", async () => {
+      const id = await waitsSinceTheEvening(refusedBy(429, 2 * 3600));
+      await byHand(id);
+      expect(tries).toBe(1);
+      await untilMorning();
+      expect(texts().length).toBe(1);
+    });
+
+    test("waits on for an ordinary run of a type that runs in them", async () => {
+      const id = await saveWatcher({ ...makeWatcher({ userId: USER, botName: bot.name, name: "Commits", intervalMs: DAILY }), type: "wiki-committer" });
+      setSystemTime(new Date(at2158));
+      await quietFrom22();
+      answers = [noNetwork()];
+      await runs(id, true);
+      await minutes(1);
+      await runs(id, true);
+      expect(activity).toEqual([expect.stringContaining("1 in a row, escalation not delivered"), expect.stringContaining("2 in a row, escalation not delivered")]);
+      expect(tries).toBe(1);
+    });
+  });
+
+  test("is tried once in a tick, also when its watcher is run by hand by day", async () => {
+    const id = await news();
+    answers = Array.from({ length: 3 }, noNetwork);
+    await runs(id, true);
+    await byHand(id);
+    expect(tries).toBe(2);
+    await runs(id, true);
+    expect(tries).toBe(3);
+    await minutes(1);
+    expect([tries, texts().length]).toEqual([4, 1]);
+  });
+
+  describe("and whose watcher's state cannot be read", () => {
+    let away = false;
+    const unreadable = async () => {
+      await getDb()`ALTER TABLE watcher_snapshots RENAME TO watcher_snapshots_away`;
+      away = true;
+    };
+    const readable = async () => {
+      if (away) await getDb()`ALTER TABLE watcher_snapshots_away RENAME TO watcher_snapshots`;
+      away = false;
+    };
+    afterEach(readable);
+    const workedAgain = async () => {
+      const id = await news();
+      answers = [noNetwork(), noNetwork()];
+      await runs(id, true);
+      await runs(id, false);
+      return id;
+    };
+
+    test("waits for the next tick, and then says that it works again", async () => {
+      await workedAgain();
+      await unreadable();
+      await minutes(1);
+      expect([tries, texts()]).toEqual([3, []]); // the third is the news of the run that worked
+      expect((await spans("failure_alerts", 2))[1]).toEqual({ status: "error", alertsSent: 0, failed: 1, error: expect.stringContaining("watcher_snapshots") });
+      await readable();
+      await minutes(1);
+      expect(texts()).toEqual([expect.stringMatching(/It has worked again since, on 10 Jun 08:02\.$/)]);
+    });
+
+    test("goes out at the fifth read that fails, and says so", async () => {
+      const id = await workedAgain();
+      await unreadable();
+      await minutes(4);
+      expect(texts()).toEqual([]);
+      await minutes(1);
+      expect(texts()).toEqual([expect.stringMatching(/the failure was on 10 Jun 08:01\. Whether it has worked again since could not be read\.$/)]);
+      expect((await healthIds(id)).length).toBe(1);
+    });
+
+    test("counts only reads that fail in a row", async () => {
+      await workedAgain();
+      await unreadable();
+      await minutes(4);
+      await readable();
+      answers = [noNetwork()];
+      await minutes(1);
+      await unreadable();
+      await minutes(4);
+      expect([tries, texts()]).toEqual([4, []]);
+      await readable();
+      await minutes(1);
+      expect(texts().length).toBe(1);
+    });
   });
 
   test("waits the 90 seconds that a 429 asks for", async () => {
@@ -595,21 +744,28 @@ describe("an alert that a watcher failed and that did not get out", () => {
   describe("and whose late send gets no answer", () => {
     let answer: (refusal: Error | null) => void = () => {};
     afterEach(() => answer(null)); // a test that failed must not leave its send out
-    /** One tick whose first send has no answer; it must end all the same. Its wait is cut to a second. */
+    /** One tick whose first send has no answer; it must end all the same. The tick's wait is over as soon as that send is out. */
     const hangs = async (tick: () => Promise<void>) => {
       answers.unshift(new Promise((resolve) => (answer = resolve)));
       const before = tries;
       const real = globalThis.setTimeout;
-      const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => real(run, ms === LATE_SEND_WAIT_MS ? 1_000 : ms)) as typeof setTimeout);
+      let timeIsUp = () => {};
+      const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== LATE_SEND_WAIT_MS) return real(run, ms);
+        timeIsUp = run;
+        return real(() => {}, 0);
+      }) as typeof setTimeout);
       const ended = tick();
-      const inTime = await Promise.race([ended.then(() => true), Bun.sleep(4_000).then(() => false)]);
+      for (let i = 0; i < 1_000 && tries === before; i++) await Bun.sleep(5);
+      timeIsUp();
+      const inTime = await Promise.race([ended.then(() => true), Bun.sleep(10_000).then(() => false)]);
       timers.mockRestore();
       expect({ inTime, asked: tries > before }).toEqual({ inTime: true, asked: true });
       /** Answer, and let the step that waited for it end. */
       const answerWith = async (refusal: Error | null) => {
         answer(refusal);
         await ended;
-        await waitForPendingTicks(5_000);
+        for (let i = 0; i < 1_000 && botsSendingLateAlerts().length > 0; i++) await Bun.sleep(5);
       };
       return answerWith;
     };
@@ -634,6 +790,20 @@ describe("an alert that a watcher failed and that did not get out", () => {
       expect(await step()).toEqual([expect.objectContaining({ open: false, status: "ok", outlastedTick: true, alertsSent: 1, failed: 0 })]);
       await runs(id, true); // the same episode
       expect(texts().length).toBe(1);
+    });
+
+    test("a run by hand in the quiet hours does not send a second one beside it", async () => {
+      const id = await news();
+      setSystemTime(new Date(at2158 - 60_000));
+      await quietFrom22();
+      answers = [noNetwork()];
+      await runs(id, true);
+      const answerWith = await hangs(() => minutes(1)); // 21:59
+      await minutes(1);
+      await byHand(id);
+      expect(tries).toBe(2);
+      await answerWith(null);
+      expect([texts().length, (await healthIds(id)).length]).toEqual([1, 1]);
     });
 
     test("a shutdown waits for it as for a tick", async () => {

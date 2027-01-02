@@ -543,7 +543,10 @@ export function watcherConnectorInfo(
  */
 export const sendAlertToTelegram = sendTelegramMarkdown;
 
-export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?: TraceContext, prefetchedDue?: Watcher[]): Promise<void> {
+/** `alertsTried`: the watchers whose waiting failure alert this tick has tried already. */
+export async function runWatchers(
+  api: Api, botConfig: BotConfig, traceContext?: TraceContext, prefetchedDue?: Watcher[], alertsTried?: ReadonlySet<string>,
+): Promise<void> {
   const tag = botConfig.name;
   // Fallback model for the wiki-gardener's bot-connector draft (mirrors every
   // other setConnectorInfo caller passing config.claudeModel). Resolved once per
@@ -921,7 +924,12 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // DELIVERED — folded into the rolling window with the same slice the success
       // path uses, so an escalation the user has been sent is not re-sent hourly
       // for the rest of the episode.
-      const deliveredIds = await handleWatcherFailure(api, watcher, tag, errText, quietHours, { ...DEFAULT_NOTIFY_DEPS, withKnownIds: withUnwrittenIds });
+      const deliveredIds = await handleWatcherFailure(api, watcher, tag, errText, quietHours, {
+        ...DEFAULT_NOTIFY_DEPS,
+        withKnownIds: withUnwrittenIds,
+        // Any other run leaves it to the tick's own step, which does not hold the tick.
+        sendsWaiting: forced && !alertsTried?.has(watcher.id),
+      });
 
       // Still advance lastRunAt on failure to prevent retry storms
       try {
