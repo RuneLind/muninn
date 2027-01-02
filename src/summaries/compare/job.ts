@@ -40,11 +40,17 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
       const full = start - lastFullRun >= FULL_RUN_EVERY_MS;
       if (!full && waiting.size === 0) return null;
       if (full) lastFullRun = start;
-      const run = await readSummaries(deps, memory, { limit: DOCUMENTS_PER_RUN, signal, ...(full ? {} : { only: [...waiting.values()] }) });
-      // One stored again while the run was on may have been read before that.
-      for (const key of run.read) if ((waiting.get(key)?.since ?? start) < start) waiting.delete(key);
-      // Not each minute then: the next hourly run tries again.
-      if (run.noVectors) waiting.clear();
+      let run: ReadRun;
+      try {
+        run = await readSummaries(deps, memory, { limit: DOCUMENTS_PER_RUN, signal, ...(full ? {} : { only: [...waiting.values()] }) });
+      } catch (err) {
+        if (signal?.aborted) return null; // stopped, not failed
+        throw err;
+      }
+      // What was stored while the run was on waits for the next look: it may have been read before that.
+      // Without vectors the others do not wait either: the next hourly run tries them again.
+      const read = new Set(run.read);
+      for (const [key, w] of waiting) if (w.since < start && (run.noVectors || read.has(key))) waiting.delete(key);
       return run;
     },
     stored(key) {
@@ -85,7 +91,7 @@ export function startSummaryPointsJob(
     ...(opts.timers ? { timers: opts.timers } : {}),
     run: async (signal) => {
       const read = await job.tick(signal);
-      await opts.judge?.(read?.left ?? null, signal);
+      if (!signal.aborted) await opts.judge?.(read?.left ?? null, signal);
     },
   });
   loop.start();

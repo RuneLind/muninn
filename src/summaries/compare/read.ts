@@ -42,17 +42,18 @@ export interface ListedSummary extends SummaryDocKey {
 }
 
 export interface ReadDeps {
-  list(collections: string[]): Promise<CollectionListings>;
+  /** Rejects once `signal` is aborted. */
+  list(collections: string[], signal?: AbortSignal): Promise<CollectionListings>;
   /** The source file, or null when huginn cannot serve it. */
-  readFile(key: SummaryDocKey): Promise<string | null>;
+  readFile(key: SummaryDocKey, signal?: AbortSignal): Promise<string | null>;
   embed: Embed;
   now(): number;
 }
 
 export function huginnReadDeps(knowledgeApiUrl: string, embedUrl = knowledgeApiUrl): ReadDeps {
   return {
-    list: (collections) => listCollections(knowledgeApiUrl, collections, { includeDates: true }),
-    readFile: ({ collection, docId }) => readSummarySourceFile(knowledgeApiUrl, collection, encodeDocIdPath(docId)),
+    list: (collections, signal) => listCollections(knowledgeApiUrl, collections, { includeDates: true, signal }),
+    readFile: ({ collection, docId }, signal) => readSummarySourceFile(knowledgeApiUrl, collection, encodeDocIdPath(docId), undefined, signal),
     embed: huginnEmbedder(embedUrl),
     now: Date.now,
   };
@@ -97,8 +98,12 @@ export function summariesToRead(listed: readonly ListedSummary[], read: readonly
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
 }
 
-export async function readPoints(doc: SummaryDocKey, deps: Pick<ReadDeps, "readFile">): Promise<{ points: SummaryPoint[]; author: string | null }> {
-  const raw = await deps.readFile(doc);
+export async function readPoints(
+  doc: SummaryDocKey,
+  deps: Pick<ReadDeps, "readFile">,
+  signal?: AbortSignal,
+): Promise<{ points: SummaryPoint[]; author: string | null }> {
+  const raw = await deps.readFile(doc, signal);
   if (raw === null) throw new Error("huginn did not serve the source file");
   const author = parseCaptureFrontmatter(raw).byKey.author;
   return { points: pointsOf(sourceTextOfRaw(raw)), author: author === undefined ? null : textOrNull(String(decodeFrontmatterScalar(author))) };
@@ -120,35 +125,37 @@ export function capturePromptTimes(): () => Promise<Map<string, number[]>> {
   return () => (times ??= load());
 }
 
-/** Read one document. `same`: its points had not changed, so the stored ones stay. */
+/** Read one document. `same`: its points had not changed, so the stored ones stay. Writes nothing once `signal` is aborted. */
 export async function readSummary(
   doc: ListedSummary,
   deps: Omit<ReadDeps, "list">,
   promptTimes: () => Promise<Map<string, number[]>>,
   signal?: AbortSignal,
 ): Promise<"stored" | "same"> {
-  const { points, author } = await readPoints(doc, deps);
+  const { points, author } = await readPoints(doc, deps, signal);
   const facts = { ...doc, author, copyKey: copyKeyOf(doc.url) };
   const pointsHash = sha256(JSON.stringify(points.map((p) => [p.heading, p.text])));
   const before = await getSummaryPointsHash(doc);
   if (before?.pointsHash === pointsHash && before.model === EMBED_MODEL) {
+    signal?.throwIfAborted();
     await touchSummary(facts);
     return "same";
   }
   const vectors = points.length ? await deps.embed(points.map((p) => p.text), signal) : [];
+  const savedAt = doc.savedAt ?? savedAtOf({
+    date: doc.date,
+    dateIsSources: doc.collection === POST_DATED,
+    modifiedTime: doc.modifiedTime,
+    promptsAt: (facts.copyKey && (await promptTimes()).get(facts.copyKey)) || [],
+    candidateAt: doc.collection === POST_DATED ? await candidateSummarizedAt(doc.docId) : null,
+    now: deps.now(),
+  });
   signal?.throwIfAborted();
   await storeSummaryPoints({
     ...facts,
     model: EMBED_MODEL,
     pointsHash,
-    savedAt: doc.savedAt ?? savedAtOf({
-      date: doc.date,
-      dateIsSources: doc.collection === POST_DATED,
-      modifiedTime: doc.modifiedTime,
-      promptsAt: (facts.copyKey && (await promptTimes()).get(facts.copyKey)) || [],
-      candidateAt: doc.collection === POST_DATED ? await candidateSummarizedAt(doc.docId) : null,
-      now: deps.now(),
-    }),
+    savedAt,
     points: points.map((p, i) => ({ heading: p.heading, text: p.text, embedding: vectors[i]! })),
   });
   return "stored";
@@ -186,14 +193,19 @@ function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[
       : docs.length === 0
         ? "its listing is empty"
         : gone.length > LOST_MAX && gone.length > known.length * LOST_MAX_SHARE
-          ? `${gone.length} of ${known.length} are gone at once`
+          ? "too many at once to be believed"
           : null;
     if (doubt === null || gone.length === 0) {
-      memory.told.delete(`gone:${collection}`);
+      for (const what of memory.told) if (what.startsWith(`gone:${collection}:`)) memory.told.delete(what);
       return gone;
     }
-    tellOnce(memory, `gone:${collection}`, () =>
-      log.warn("Summary points: nothing is removed from {collection}: {doubt}", { collection, doubt }),
+    tellOnce(memory, `gone:${collection}:${doubt}`, () =>
+      log.warn("Summary points: nothing is removed from {collection}, where {gone} of {known} are not listed: {doubt}", {
+        collection,
+        gone: gone.length,
+        known: known.length,
+        doubt,
+      }),
     );
     return [];
   });
@@ -214,7 +226,7 @@ export interface ReadRun {
   left: number | null;
 }
 
-/** One run over all six collections, or over the documents in `only` and with nothing removed. */
+/** One run over all six collections, or over the documents in `only` and with nothing removed. Rejects when stopped before the first document. */
 export async function readSummaries(
   deps: ReadDeps,
   memory: ReadMemory,
@@ -224,8 +236,10 @@ export async function readSummaries(
   const only = opts.only && new Set(opts.only.map(keyOf));
   const listings = await deps.list(
     SUMMARY_SOURCES.map((s) => s.collection).filter((c) => !opts.only || opts.only.some((d) => d.collection === c)),
+    opts.signal,
   );
   const known = await listReadSummaries();
+  opts.signal?.throwIfAborted();
   const toRead = summariesToRead(listedSummaries(listings.byCollection), known);
   if (!only) {
     // A row stays until the document that takes over its `savedAt` is read.
@@ -237,6 +251,7 @@ export async function readSummaries(
     .filter((d) => !only || only.has(keyOf(d)))
     .sort((a, b) => times(a) - times(b));
   const promptTimes = capturePromptTimes();
+  const unread: string[] = [];
   let firstError = "";
   for (const doc of todo.slice(0, opts.limit)) {
     if (opts.signal?.aborted) break;
@@ -253,13 +268,15 @@ export async function readSummaries(
         break;
       }
       run.failed++;
-      firstError ||= err instanceof Error ? err.message : String(err);
       memory.failures.set(key, times(doc) + 1);
       // Another call now would only queue behind the one that still runs.
       if (isLate(err)) {
         run.noVectors = true;
+        log.warn("Summary points: huginn was too slow with the vectors of {document}, so this run ended there", { document: key });
         break;
       }
+      unread.push(key);
+      firstError ||= err instanceof Error ? err.message : String(err);
     }
   }
   if (!only && listings.errors.length === 0) run.left = todo.length - run.read.length;
@@ -271,6 +288,12 @@ export async function readSummaries(
       left: todo.length - run.read.length,
     });
   }
-  if (run.failed) log.warn("Summary points: {failed} documents could not be read, first: {error}", { failed: run.failed, error: firstError });
+  if (unread.length) {
+    log.warn("Summary points: {failed} documents could not be read ({documents}), first: {error}", {
+      failed: unread.length,
+      documents: unread.slice(0, 3).join(", ") + (unread.length > 3 ? ", …" : ""),
+      error: firstError,
+    });
+  }
   return run;
 }

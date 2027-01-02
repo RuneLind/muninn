@@ -20,7 +20,7 @@ const SOURCE_READ_TIMEOUT_MS = 5_000;
 /**
  * The source file, frontmatter included, or `null` when huginn cannot serve it
  * as text within the budget (an older huginn answers JSON, a missing file, a
- * stalled body, huginn down). Never throws.
+ * stalled body, huginn down, `signal` aborted). Never throws.
  *
  * Its own fetch rather than the knowledge-API helper, because that helper's
  * timer stops at the headers: one AbortController here covers the body too, so
@@ -34,12 +34,13 @@ export async function readSummarySourceFile(
   collection: string,
   docIdPath: string,
   timeoutMs: number = SOURCE_READ_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${knowledgeApiUrl}/api/document/${encodeURIComponent(collection)}/${docIdPath}?raw=1`, {
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     });
     if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("text/")) {
       controller.abort();

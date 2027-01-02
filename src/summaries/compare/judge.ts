@@ -221,6 +221,11 @@ export function createSummaryJudge(deps: JudgeDeps): (unread: number | null, sig
       return null;
     }
     await noteComparisonTry(key, now, now - DAY_MS);
-    return await judgeSummary(key, deps, signal);
+    try {
+      return await judgeSummary(key, deps, signal);
+    } catch (err) {
+      if (signal?.aborted) return null; // stopped, not failed
+      throw err;
+    }
   };
 }

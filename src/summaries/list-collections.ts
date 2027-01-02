@@ -39,14 +39,15 @@ export type SummaryCollectionListings = CollectionListings;
  * Generic sequential collection listing — the shared fetch + degrade layer. Lists
  * each named collection from huginn SEQUENTIALLY (never fan unbounded concurrency
  * at huginn's Python server); a collection that fails contributes an empty list
- * and a `StatsError` (`source` = collection name) — never a throw. Both the
+ * and a `StatsError` (`source` = collection name) — never a throw, except that an
+ * aborted `signal` ends the whole listing with one. Both the
  * summaries listing (`listSummaryCollections`) and the wiki index-coverage route
  * delegate here.
  */
 export async function listCollections(
   knowledgeApiUrl: string,
   names: string[],
-  opts?: { includeDates?: boolean },
+  opts?: { includeDates?: boolean; signal?: AbortSignal },
 ): Promise<CollectionListings> {
   const byCollection: Record<string, ListedCollectionDoc[]> = {};
   const errors: StatsError[] = [];
@@ -57,10 +58,12 @@ export async function listCollections(
       const data = await fetchKnowledgeApi(
         knowledgeApiUrl,
         `/api/collection/${name}/documents${suffix}`,
-        { timeoutMs: 10_000 },
+        { timeoutMs: 10_000, signal: opts?.signal },
       );
       byCollection[name] = (data?.documents ?? []) as ListedCollectionDoc[];
     } catch (err) {
+      // Also how the listings after a stop end: their fetch rejects unsent.
+      opts?.signal?.throwIfAborted();
       const message = err instanceof Error ? err.message : String(err);
       log.warn("Collection listing failed for {collection}: {error}", {
         collection: name,

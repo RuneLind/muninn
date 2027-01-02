@@ -174,13 +174,13 @@ describe("what happens under way", () => {
     expect(await points("new")).toMatchObject([{ verdict: null, older_text: null, older_doc_id: null }]);
   });
 
-  test("a stop stores nothing, not even a failure, and throws", async () => {
+  test("a stop stores nothing, not even a failure", async () => {
     await save("old", "2026-12-01", ["ferns"]);
     await save("new", "2026-12-20", ["ferns"]);
     const { w, judge } = world();
     const stop = new AbortController();
     w.before = async () => { stop.abort(new Error("stopped")); throw new Error("killed"); };
-    await expect(judge(0, stop.signal)).rejects.toThrow("killed");
+    expect(await judge(0, stop.signal)).toBeNull();
     expect(w.asked).toHaveLength(1);
     expect(await row("new")).toMatchObject({ state: "waiting", attempts: 0, code: null });
   });
