@@ -1141,7 +1141,7 @@ of the suite imports transitively, so it needs its OWN `bun test` process, and a
 download half is driven through `fetchImpl`, no network — and `whisper`, whose
 download is `fetchImpl` and whose two spawns are the `run` seam); `captions` mocks
 nothing either but has its own pinned link (its entry in `scripts/test-chain.ts` says why); `summarizer` gets
-its own link, which `bun scripts/test-chain.ts write` keeps for every `mock.module` file. The route's
+its own link, which `scripts/test-chain.ts` gives every `mock.module` file. The route's
 own cases live in `src/dashboard/routes/capture-route-job-ordering.test.ts`,
 which already runs in a process of its own for the same reason.
 

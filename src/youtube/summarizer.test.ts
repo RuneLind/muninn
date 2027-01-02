@@ -1,7 +1,7 @@
 /**
  * The YouTube capture job itself — the frames path and the transcript-only one.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test`/`test:unit`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test`/`test:handlers`
  * chains) and MUST stay that way: `mock.module` here replaces `../ai/one-shot.ts`
  * and `../gardener/source-drafter-run.ts`, which a large share of the suite
  * imports transitively — mocking them inside a shared chunk breaks export

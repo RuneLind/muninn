@@ -10,7 +10,7 @@
  * the filtering itself is already covered by the real-Postgres tests in
  * `src/db/{goals,scheduled-tasks}.test.ts`, and the defect was purely the wiring.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test:unit` chain,
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test:handlers` chain,
  * like `src/profile/` and `task-executor.test.ts`) — and it MUST stay that way.
  * `mock.module` invalidates the target module for the whole process graph, so
  * sharing a process with anything that transitively imports `db/goals.ts` breaks

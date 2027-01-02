@@ -14,8 +14,8 @@
  * It also holds the two POSTs' url host gates (TikTok and X video), for the same
  * reason: a refused url must be refused above the listing read and `createJob`.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test` and
- * `test:unit` chains) and MUST stay that way: `mock.module` here replaces
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test` and
+ * `test:handlers` chains) and MUST stay that way: `mock.module` here replaces
  * `bots/config.ts`, which a large share of the suite imports transitively.
  */
 

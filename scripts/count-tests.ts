@@ -2,7 +2,7 @@
 /**
  * Count this repo's tests, grouped unit / integration / e2e. `--help` lists the modes.
  *
- * Grouping follows the `test*` chains in package.json, parsed with the same
+ * Grouping follows the `test*` chains (`expandedScripts`), parsed with the same
  * `bunTestLinks`/`expandLink` the mock-isolation guard uses, because a chain is
  * where the repo decides what a test needs in order to run. The directory tree
  * cannot say it: `db/postgres-connection.test.ts` runs in `test:unit` and opens no
@@ -21,6 +21,7 @@ import {
   expandLink,
   isPlaywrightSpec,
 } from "../src/test/mock-isolation.ts";
+import { expandedScripts } from "./test-chain.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -44,7 +45,7 @@ const GROUP_OF_SCRIPT: Record<string, Group> = {
   "test:integration": "integration",
 };
 
-/** The chain CI runs. It is not the union of the grouped chains, so it grades membership rather than defining it. */
+/** The chain CI runs. Not every grouped chain is part of it, so it grades membership rather than defining it. */
 const CI_SCRIPT = "test";
 
 /**
@@ -265,9 +266,8 @@ const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((s, x) => s 
 const n = (v: number) => v.toLocaleString("en-US");
 
 function staticReport() {
-  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
   const discovered = discoverTestFiles(ROOT);
-  const c = classify(pkg.scripts, discovered.filter((f) => !isPlaywrightSpec(f)), discovered.filter(isPlaywrightSpec));
+  const c = classify(expandedScripts(), discovered.filter((f) => !isPlaywrightSpec(f)), discovered.filter(isPlaywrightSpec));
   const counts = new Map<string, FileCount>();
   const count = (path: string) => {
     let hit = counts.get(path);

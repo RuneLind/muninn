@@ -20,7 +20,7 @@
  *
  * No model call and no huginn: both side-effecting seams are injected.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test`/`test:unit`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test`/`test:handlers`
  * chains, like `share-routes.test.ts`) — and it MUST stay that way. `mock.module`
  * invalidates the target module for the whole process graph, and `db/traces.ts`
  * is transitively imported by a large share of the suite.

@@ -23,7 +23,7 @@
  * summarizer was never called (the harvester launches a Chromium, so "no job"
  * alone would not say the expensive half was skipped).
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test`/`test:unit`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test`/`test:handlers`
  * chains) and MUST stay that way: `mock.module` here replaces `bots/config.ts`,
  * which a large share of the suite imports transitively — mocking it inside a
  * shared chunk breaks export resolution in unrelated files.

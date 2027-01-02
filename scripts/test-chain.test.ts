@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -8,21 +8,27 @@ import {
   PINNED,
   SHARD_TOTAL,
   aloneArgv,
+  chainGroup,
   chainScript,
   changedTestFiles,
   check,
+  dbTestFiles,
+  expandedScripts,
   generate,
   junitName,
   killGroup,
   linkKey,
   needsRetime,
-  normalizeTable,
   parseAllowlist,
+  parseGroup,
   parseJunit,
+  placeLinks,
   readTable,
   readTree,
   rebalance,
   refreshTimings,
+  runSerial,
+  scriptProblems,
   tableProblems,
   timeAlone,
   timeChangedFiles,
@@ -33,7 +39,7 @@ import {
   type ShardTable,
   type Tree,
 } from "./test-chain.ts";
-import { bunTestLinks, expandLink } from "../src/test/mock-isolation.ts";
+import { expandLink } from "../src/test/mock-isolation.ts";
 import { testTempDirSync } from "../src/test/temp-dir.ts";
 
 const ROOT = path.join(import.meta.dir, "..");
@@ -52,17 +58,33 @@ function junit(files: string[], seconds = 0.01): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test" tests="${files.length}">\n${suites}\n</testsuites>\n`;
 }
 
+const live = readTree();
+
 describe("the live chain", () => {
-  test("package.json's `test` is exactly the generated chain, and every test file is in a link", () => {
-    const { links, problems } = generate(readTree(), readTable());
+  test("every test file is in a link, and package.json's four scripts are the constants that run the links", () => {
+    const { problems } = generate(live, readTable());
     expect(problems).toEqual([]);
-    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts.test, "run `bun scripts/test-chain.ts write`").toBe(chainScript(links));
+    const { scripts } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(scriptProblems(scripts)).toEqual([]);
+    for (const name of ["test", "test:unit", "test:db", "test:handlers"]) {
+      expect(scriptProblems({ ...scripts, [name]: `${scripts[name]} && bun test src/a.test.ts` })).toHaveLength(1);
+    }
   });
 
-  test(`every link is on exactly one of the ${SHARD_TOTAL} shards, and the table names no other key`, () => {
-    const { links } = generate(readTree(), readTable());
-    expect(tableProblems(links, readTable())).toEqual([]);
+  test("`test:unit`, `test:db` and `test:handlers` share no link and together are `test`", () => {
+    const scripts = expandedScripts();
+    const links = (name: string) => scripts[name]!.split(" && ");
+    const [unit, db, handlers] = ["test:unit", "test:db", "test:handlers"].map(links) as [string[], string[], string[]];
+    for (const g of [unit, db, handlers]) expect(g.length).toBeGreaterThan(0);
+    expect([...unit, ...db, ...handlers].sort()).toEqual(links("test").sort());
+    expect(new Set(links("test")).size).toBe(links("test").length);
+    for (const l of ["src/db/", "db/provision.test.ts", "src/dashboard/routes/usage-routes-db.test.ts", "src/chat/page-live-db.test.ts"]) expect(db).toContain(`bun test ${l}`);
+    expect(handlers).toContain("bun test src/bot/handler.test.ts");
+  });
+
+  test(`once placed, every link is on exactly one of the ${SHARD_TOTAL} shards`, () => {
+    const { links } = generate(live, readTable());
+    expect(tableProblems(links, placeLinks(links, readTable(), live, {}))).toEqual([]);
   });
 
   test("the groups keep today's directory arguments as directories", () => {
@@ -119,67 +141,24 @@ describe("the live chain", () => {
     for (const p of PINNED) expect(p.reason.trim(), linkKey(p)).not.toBe("");
   });
 
-  // Through `readTree`, the scan `write` and `check` themselves run: a copy of it
+  // Through `readTree`, the scan `run` and `check` themselves use: a copy of it
   // here would leave its `ownProcessFiles` wiring unexercised.
   test("the wiki boot tests are own-process links: each alone, and in no other link", () => {
-    const boots = [
-      "src/dashboard/views/discover-boot/discover-page-summarize.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-areas-controller.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-article-series-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-ask-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-cases.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-light-full.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-parity.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-thread-actions.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-thread-race.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-effort-late-paint.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-gardener-browser.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-inbox-note-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-key-trace-poll.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-lost-reply-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-page-marks.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-question-picture.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-quiz-controller.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-sources-boot-line-read.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-sources-refresh-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-start-box.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-start-side.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-theme-live.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-theme-pictures.test.ts",
-    ];
-    const t = readTree();
-    expect(t.ownProcessFiles).toBeDefined();
-    expect([...(t.ownProcessFiles ?? [])].sort()).toEqual(boots);
-    const { links } = generate(t, readTable());
+    const boots = live.ownProcessFiles ?? [];
+    for (const known of ["src/dashboard/views/discover-boot/discover-page-summarize.test.ts", "src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts"]) expect(boots).toContain(known);
+    expect(live.allTestFiles.filter((f) => f.startsWith("src/dashboard/views/wiki-boot/") && !boots.includes(f))).toEqual([]);
+    const { links } = generate(live, readTable());
     for (const boot of boots) {
-      const running = links.filter((l) => expandLink(l.args, t.allTestFiles).includes(boot));
+      const running = links.filter((l) => expandLink(l.args, live.allTestFiles).includes(boot));
       // A boot that also calls mock.module is alone as a mock link.
-      const kind = t.mockFiles.includes(boot) ? "mock" : "own";
+      const kind = live.mockFiles.includes(boot) ? "mock" : "own";
       expect(running.map((l) => `${l.kind}:${l.args.join(",")}`)).toEqual([`${kind}:${boot}`]);
-    }
-  });
-
-  // `test:unit` is hand-kept, not generated: an own-process file only `test` runs
-  // falls out of the unit group (`count-tests --files` reports it "ungrouped").
-  test("every own-process file runs alone in a test:unit link", () => {
-    const t = readTree();
-    const scripts = (JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
-    const unitLinks = bunTestLinks({ "test:unit": scripts["test:unit"]! });
-    for (const file of t.ownProcessFiles ?? []) {
-      const alone = unitLinks.filter((l) => l.args.length === 1 && l.args[0] === file);
-      expect(alone.length, file).toBe(1);
     }
   });
 
   test("the exclude list starts with the live-bot integration test", () => {
     expect(EXCLUDED.map((e) => e.file)).toEqual(["src/chat/integration.test.ts", "scripts/wiki-export-html.browser.test.ts"]);
-    const { links } = generate(readTree(), readTable());
+    const { links } = generate(live, readTable());
     expect(chainScript(links)).not.toContain("src/chat/integration.test.ts");
     expect(chainScript(links)).not.toContain("scripts/wiki-export-html.browser.test.ts");
   });
@@ -192,7 +171,7 @@ describe("the live chain", () => {
     const { files, problems } = parseAllowlist(readFileSync(path.join(ROOT, "scripts/unit-slow-allowlist.txt"), "utf8"));
     expect(problems).toEqual([]);
     expect(files.size).toBeGreaterThan(0);
-    const onDisk = new Set(readTree().allTestFiles);
+    const onDisk = new Set(live.allTestFiles);
     for (const f of files) expect(onDisk.has(f), f).toBe(true);
   });
 });
@@ -248,14 +227,15 @@ describe("generate", () => {
     expect(problems).toContain("group g1 names src/b/m.test.ts, which calls mock.module and must run alone");
   });
 
-  test("a test file in no link is a problem, not a silent skip", () => {
-    const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/"] } }, opts);
-    expect(problems).toEqual(["src/b/three.test.ts is in no link: add it to a group in scripts/unit-shards.json, or pin it"]);
-  });
-
-  test("dropping the exclude entry puts the excluded file in no link", () => {
-    const { problems } = generate(tree, table, { pinned });
-    expect(problems).toEqual(["src/x.test.ts is in no link: add it to a group in scripts/unit-shards.json, or pin it"]);
+  test("a file that no group, pin or scan names runs as a link of its own; an excluded one does not", () => {
+    const { links, problems } = generate(tree, { ...table, groups: { g1: ["src/a/"] } }, opts);
+    expect(problems).toEqual([]);
+    expect(links.map((l) => `${l.kind}:${l.key}:${l.args.join(",")}`)).toEqual([
+      "group:g1:src/a/",
+      "mock:src/b/m.test.ts:src/b/m.test.ts",
+      "unlisted:src/b/three.test.ts:src/b/three.test.ts",
+      "pinned:src/p.test.ts:src/p.test.ts",
+    ]);
   });
 
   test("an excluded file under a group directory writes that directory out file by file, so bun never runs it", () => {
@@ -291,15 +271,67 @@ describe("generate", () => {
     expect(problems).toEqual(["link g2 also runs sub/src/b/three.test.ts (in EXCLUDED): bun reads a path argument as a substring of the file path"]);
   });
 
-  test("dropping a pinned entry leaves its file in no link", () => {
-    const { problems } = generate(tree, table, { pinned: [], excluded });
-    expect(problems).toEqual(["src/p.test.ts is in no link: add it to a group in scripts/unit-shards.json, or pin it"]);
-  });
-
   test("a pinned link that runs a mock file, or a file twice, is a problem", () => {
     const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/", "src/p.test.ts"], g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/b/"], reason: "x" }], excluded });
     expect(problems).toContain("pinned link src/b/ runs src/b/m.test.ts, which calls mock.module and runs alone");
     expect(problems).toContain("src/p.test.ts is in two links: src/p.test.ts and g1");
+  });
+});
+
+describe("chainGroup", () => {
+  const t: Tree = { ...tree, ownProcessFiles: ["src/a/two.test.ts"], dbFiles: ["src/a/one.test.ts", "src/b/m.test.ts"] };
+  const groupsOf = (t: Tree, over: Partial<ShardTable>) => Object.fromEntries(generate(t, { ...table, ...over }, opts).links.map((l) => [l.key, chainGroup(l, t)]));
+
+  test("a link that opens the test database is db, one that needs its own process is handlers, the rest is unit", () => {
+    expect(groupsOf(t, { groups: { g2: ["src/b/"] } })).toEqual({
+      g2: "unit",
+      "src/a/one.test.ts": "db",
+      "src/a/two.test.ts": "handlers",
+      "src/b/m.test.ts": "db",
+      "src/p.test.ts": "handlers",
+    });
+    expect(groupsOf({ ...t, dbFiles: [] }, { groups: { g2: ["src/b/"] } })["src/a/one.test.ts"]).toBe("unit");
+  });
+
+  test("a shard group is unit, also with a file that opens the database", () => {
+    expect(groupsOf(t, {}).g1).toBe("unit");
+  });
+});
+
+describe("dbTestFiles", () => {
+  test("selects a file that reaches the test database's modules, through a helper and a cycle too, and not one that only names them", () => {
+    const src: Record<string, string> = {
+      "src/a/direct.test.ts": 'import { setupTestDb } from "../test/setup-db.ts";',
+      "src/a/url.test.ts": 'import {\n  TEST_DATABASE_URL,\n} from "../test/test-db-url.ts";',
+      "src/a/helper.test.ts": 'import { page } from "./harness.ts";',
+      "src/a/harness.ts": 'import "./cycle.ts";',
+      "src/a/cycle.ts": 'import "./harness.ts";\nimport { setupTestDb } from "../test/setup-db.ts";',
+      "src/a/dynamic.test.ts": 'const m = await import("../test/setup-db.ts");',
+      "src/a/prose.test.ts": "// setupTestDb in ../test/setup-db.ts",
+      "src/a/other.test.ts": 'import { x } from "./setup-db.ts";',
+    };
+    const files = Object.keys(src).filter((f) => f.endsWith(".test.ts"));
+    expect(dbTestFiles(files, (f) => src[f] ?? "")).toEqual(["src/a/direct.test.ts", "src/a/url.test.ts", "src/a/helper.test.ts", "src/a/dynamic.test.ts"]);
+  });
+});
+
+describe("run without --shard", () => {
+  test("links run one after another and stop at the first that fails, with its exit code", async () => {
+    const dir = testTempDirSync(path.join(tmpdir(), "chain-run-"));
+    const body = (name: string, end: string) => `import { test } from "bun:test";\ntest("t", async () => { await Bun.write(${JSON.stringify(path.join(dir, name))}, "ran"); ${end} });\n`;
+    writeFileSync(path.join(dir, "a.test.ts"), body("a.ran", ""));
+    writeFileSync(path.join(dir, "b.test.ts"), body("b.ran", "process.exit(7);"));
+    writeFileSync(path.join(dir, "c.test.ts"), body("c.ran", ""));
+    const links = ["a", "b", "c"].map((n): ChainLink => ({ key: n, args: [`./${n}.test.ts`], kind: "unlisted" }));
+    expect(await runSerial(links, dir)).toBe(7);
+    expect(["a.ran", "b.ran", "c.ran"].map((f) => existsSync(path.join(dir, f)))).toEqual([true, true, false]);
+    expect(await runSerial([links[0]!, links[2]!], dir)).toBe(0);
+  }, 20_000);
+
+  test("takes no argument or one group, and refuses the rest instead of ignoring it", () => {
+    expect(parseGroup([])).toBeUndefined();
+    expect(parseGroup(["--group", "db"])).toBe("db");
+    for (const argv of [["src/a.test.ts"], ["--group"], ["--group", "fast"], ["--group", "db", "src/a.test.ts"]]) expect(() => parseGroup(argv)).toThrow("run takes --group unit|db|handlers");
   });
 });
 
@@ -357,6 +389,11 @@ describe("check (the fan-in)", () => {
     const r = check(input({ table: { ...table, shards: [["g1", "src/p.test.ts"], ["g2", "src/b/m.test.ts"], ["src/p.test.ts"]] } }));
     expect(r.problems).toContain("link src/p.test.ts is assigned 2 times (shards 1, 3)");
     expect(r.problems).toContain("ran 2 times: src/p.test.ts (links src/p.test.ts, src/p.test.ts)");
+  });
+
+  test("red on a test file on disk that no link runs", () => {
+    const r = check(input({ tree: { ...tree, allTestFiles: [...tree.allTestFiles, "src/lost.test.ts"] } }));
+    expect(r.problems).toEqual(["src/lost.test.ts is in no link"]);
   });
 
   test("red on a mock.module file put into a group", () => {
@@ -458,14 +495,24 @@ describe("rebalance", () => {
     expect(problems).toEqual([]);
     expect(tableProblems(links, t)).toEqual([]);
   });
+
+  test("an unlisted file moves into a group, and one that opens the test database keeps a link of its own", () => {
+    const more: Tree = { ...big, allTestFiles: [...big.allTestFiles, "src/new/a.test.ts", "src/new/b.test.ts"], dbFiles: ["src/new/b.test.ts"] };
+    const { table: t } = rebalance(more, start, timings, { pinned: [], excluded: [] });
+    expect(Object.values(t.groups).flat()).toContain("src/new/a.test.ts");
+    const { links, problems } = generate(more, t, { pinned: [], excluded: [] });
+    expect(problems).toEqual([]);
+    expect(tableProblems(links, t)).toEqual([]);
+    expect(links.filter((l) => l.kind === "unlisted").map((l) => l.key)).toEqual(["src/new/b.test.ts"]);
+  });
 });
 
-describe("normalizeTable (run by write)", () => {
+describe("placeLinks", () => {
   test("a new link goes to the least-loaded shard and a vanished key is dropped", () => {
     const { links } = generate(tree, table, opts);
     const stale: ShardTable = { ...table, shards: [["g1", "gone"], ["g2"], ["src/p.test.ts"]] };
     const timings = { "src/a/one.test.ts": 50, "src/a/two.test.ts": 50, "src/b/three.test.ts": 20, "src/p.test.ts": 5, "src/b/m.test.ts": 3 };
-    expect(normalizeTable(links, stale, tree, timings).shards).toEqual([["g1"], ["g2"], ["src/p.test.ts", "src/b/m.test.ts"]]);
+    expect(placeLinks(links, stale, tree, timings).shards).toEqual([["g1"], ["g2"], ["src/p.test.ts", "src/b/m.test.ts"]]);
   });
 });
 

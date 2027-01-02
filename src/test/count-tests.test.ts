@@ -10,10 +10,6 @@ import { classify, countDeclarations, repeatAdjustment } from "../../scripts/cou
  * "reason")` skips a file while `test.skip("name", fn)` is a skipped test, bun's
  * `test.skipIf(cond)("name", fn)` carries its name in a second call, and a
  * `test.each` table is one declaration that bun expands at run time.
- *
- * This file is listed by name in the `test` and `test:unit` chains, like
- * `mock-isolation.test.ts` beside it, because `src/test/` is not a directory
- * argument in any chain: a file dropped here without a chain entry runs nowhere.
  */
 describe("what counts as a test", () => {
   test("a plain it() or test() counts once", () => {

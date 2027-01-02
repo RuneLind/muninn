@@ -7,7 +7,7 @@ import { testTempDirSync } from "../test/temp-dir.ts";
 /**
  * The claude-cli half of the thread-citation capture seam.
  *
- * **This file gets its OWN `bun test` link in package.json.** `mock.module`
+ * **This file gets its OWN `bun test` link in the test chain.** `mock.module`
  * invalidates the target for the whole test process graph, so mocking
  * `research/thread-citations.ts` inside the big `test:unit` chunk would break
  * export resolution for every already-loaded file that imports it (see the

@@ -22,7 +22,7 @@ import { testTempDir } from "../../test/temp-dir.ts";
  *    observable is the FILE.
  *
  * `mock.module` invalidates its target for the whole `bun test` process graph, so
- * this file gets its OWN `bun test` link in package.json's chain (the
+ * this file gets its OWN `bun test` link in the test chain (the
  * `data-routes-bot-scope.test.ts` rule). The model one-shot is the only thing mocked
  * — the wiki, the write queue, the CAS and the disk are real.
  *

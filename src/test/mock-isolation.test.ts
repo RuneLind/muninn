@@ -16,6 +16,7 @@ import {
   unrunMockFiles,
 } from "./mock-isolation.ts";
 import { recordedTestTempDirs, testTempDirSync } from "./temp-dir.ts";
+import { expandedScripts } from "../../scripts/test-chain.ts";
 
 /**
  * Every test file that calls `mock.module()` runs in a `bun test` process of its
@@ -59,17 +60,15 @@ function mockFiles(files: readonly string[]): string[] {
  * `singleProcessLinks` is what the exemption itself is checked against.
  */
 function liveInput() {
-  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-    scripts: Record<string, string>;
-  };
+  const scripts = expandedScripts();
   const all = allTestFiles();
-  const every = bunTestLinks(pkg.scripts);
+  const every = bunTestLinks(scripts);
   return {
     links: every.filter((l) => !SINGLE_PROCESS_SCRIPTS.has(l.script)),
     singleProcessLinks: every.filter((l) => SINGLE_PROCESS_SCRIPTS.has(l.script)),
     mockFiles: mockFiles(all),
     allTestFiles: all,
-    scripts: pkg.scripts,
+    scripts,
   };
 }
 
@@ -366,28 +365,14 @@ describe("the live chains", () => {
     expect(unrunMockFiles({ ...input, mockFiles: own })).toEqual([]);
   });
 
-  /**
-   * The directory arguments this rule replaced with hand lists, per chain — read off
-   * main's package.json at the time (`git show ce5dfb4:package.json`). Listing files
-   * by hand is what isolates the mock files; this keeps a new test file in either
-   * directory from being silently skipped by a chain that used to run all of it.
-   * `test:unit` is NOT listed for `src/watchers/`: it always ran a hand-picked
-   * unit-only subset of that directory, and that is unchanged.
-   */
-  const DE_GLOBBED: Record<string, string[]> = {
-    "src/watchers/": ["test", "test:handlers"],
-    "src/profile/": ["test", "test:unit"],
-  };
-
-  test("a de-globbed directory is still run WHOLE by every chain that used to glob it", () => {
+  // Directories whose mock files split them over several links; `test` once ran each as one argument.
+  test("a de-globbed directory is still run WHOLE by `test`", () => {
     const { links, allTestFiles: all } = liveInput();
-    for (const [dir, scripts] of Object.entries(DE_GLOBBED)) {
+    const run = new Set(links.filter((l) => l.script === "test").flatMap((l) => expandLink(l.args, all)));
+    for (const dir of ["src/watchers/", "src/profile/"]) {
       const under = all.filter((f) => f.startsWith(dir));
       expect(under.length).toBeGreaterThan(0);
-      for (const script of scripts) {
-        const run = new Set(links.filter((l) => l.script === script).flatMap((l) => expandLink(l.args, all)));
-        expect(under.filter((f) => !run.has(f)), `${script} used to run all of ${dir} and now skips these`).toEqual([]);
-      }
+      expect(under.filter((f) => !run.has(f)), `\`test\` skips these files of ${dir}`).toEqual([]);
     }
   });
 });

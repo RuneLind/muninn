@@ -7,8 +7,8 @@
  * answer, and the committed stream's three outcomes — a `done` carrying only
  * quote-checked items, a parse failure and an all-dropped reply as `app_error`.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test` and
- * `test:unit` chains): it `mock.module`s `db/traces.ts`, which a large share of
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test` and
+ * `test:handlers` chains): it `mock.module`s `db/traces.ts`, which a large share of
  * the suite imports — `share-routes.test.ts`'s reason.
  */
 

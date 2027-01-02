@@ -3,8 +3,8 @@ import { resolveAgentCwd } from "./agent-cwd.ts";
 
 // Mock DB so trackUsage doesn't try to talk to Postgres.
 //
-// RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test` and
-// `test:unit` chains, like `src/scheduler/executor.test.ts`) — and it MUST stay
+// RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test` and
+// `test:handlers` chains, like `src/scheduler/executor.test.ts`) — and it MUST stay
 // that way; `src/test/mock-isolation.test.ts` pins every `mock.module` file to
 // a process of its own. `mock.module` applies to every file loaded after this
 // one in the same process, and `bun test` runs files in an order of its own

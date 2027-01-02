@@ -20,7 +20,7 @@
  *      mailHtml}`. Telegram is out of v1; a fourth key would be a contract nothing
  *      renders.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test`/`test:unit`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test`/`test:handlers`
  * chains, like `factcheck-retry-sse.test.ts`) — and it MUST stay that way.
  * `mock.module` invalidates the target module for the whole process graph, and
  * `db/traces.ts` is transitively imported by a large share of the suite.

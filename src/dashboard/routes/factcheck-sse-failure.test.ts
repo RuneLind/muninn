@@ -24,7 +24,7 @@
  * `span-label.ts` renders no `unterminated` chip, so a UI-shaped assertion would
  * test nothing that exists.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test`/`test:unit`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test`/`test:handlers`
  * chains, like `data-routes-bot-scope.test.ts` and `src/profile/`) — and it MUST
  * stay that way. `mock.module` invalidates the target module for the whole process
  * graph, and `db/traces.ts` + `ai/haiku-direct.ts` are transitively imported by a
