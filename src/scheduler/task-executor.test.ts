@@ -111,7 +111,7 @@ mock.module("../ai/haiku-direct.ts", () => ({
 
 // DB / telegram / observability — inert stubs.
 let lastRunUpdates = 0;
-mock.module("../db/scheduled-tasks.ts", () => ({ updateTaskLastRun: mock(async () => { lastRunUpdates++; }) }));
+mock.module("../db/scheduled-tasks.ts", () => ({ computeNextRun: () => new Date(Date.now() + 3_600_000), updateTaskLastRun: mock(async () => { lastRunUpdates++; }) }));
 const savedMessages: Array<{ content: string; source: string }> = [];
 mock.module("../db/messages.ts", () => ({ saveMessage: mock(async (m: { content: string; source: string }) => { savedMessages.push(m); return "msg-1"; }) }));
 mock.module("../db/threads.ts", () => ({ getActiveThreadId: mock(async () => "thread-1") }));
@@ -257,15 +257,15 @@ describe("runScheduledTasksFromList — the Telegram send", () => {
     expect(lastRunUpdates).toBe(1);
   });
 
-  // Fix round 1 of #949: a result that renders to nothing made no API call and read as
-  // sent: saved as "" and settled ok. On main Telegram 400'd the empty text.
-  test.each(["   ", "---"])("a result that renders empty (%p) settles error and saves nothing", async (text) => {
+  test.each(["", "   ", "\u200b", "```\n```", "---", "** **"])("a blank briefing (%j) sends the ready text, and its trace keeps the tokens and the fault", async (text) => {
     connectorResult = { ...connectorResult, result: text };
     const { api: a, calls } = fakeApi();
     await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
-    expect(calls).toHaveLength(0);
-    expect(savedMessages).toHaveLength(0);
-    expect(FakeTracer.instances[0]!.finished?.status).toBe("error");
-    expect(FakeTracer.instances[0]!.finished?.attrs?.error).toContain("nothing to send");
+    expect(calls.map((c) => c.text)).toEqual([expect.stringContaining("I wasn't able to generate your full briefing")]);
+    expect(savedMessages).toHaveLength(1);
+    const tt = FakeTracer.instances[0]!;
+    expect(tt.span("claude")).toMatchObject({ endStatus: "error", endAttrs: { inputTokens: 100, outputTokens: 20, costUsd: 0.01, error: "the model gave a blank answer" } });
+    expect(tt.finished).toMatchObject({ status: "ok", attrs: { inputTokens: 100, outputTokens: 20, costUsd: 0.01 } });
+    expect(attachToolSpansCalls).toHaveLength(1);
   });
 });

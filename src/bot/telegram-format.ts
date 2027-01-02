@@ -587,6 +587,15 @@ export function stripHtml(text: string): string {
     .trim();
 }
 
+/** What a reader sees as text. Not among it: characters without a picture (U+2800 is an empty braille
+ *  cell), and the marks of markdown and of our own lists and quotes, which say nothing alone. */
+const VISIBLE = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800`~#>*_-]/u;
+
+/** Whether `markdown` gives a Telegram message in which the reader sees nothing, or no message at all. */
+export function showsNothing(markdown: string): boolean {
+  return !formatTelegramHtmlChunks(markdown).some((html) => VISIBLE.test(stripHtml(html)));
+}
+
 const ESCAPES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
 
 /** {@link escapeHtml} reversed exactly once: `&amp;lt;` is the text `&lt;`, not `<`. */

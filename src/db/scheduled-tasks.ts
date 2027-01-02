@@ -87,12 +87,13 @@ export async function getTasksDueNow(botName?: string): Promise<ScheduledTask[]>
   return rows.map(mapRow);
 }
 
-export async function updateTaskLastRun(task: ScheduledTask): Promise<void> {
+/** `sent` is for a write that can come later than the run: when that was, and the next time worked out then. */
+export async function updateTaskLastRun(task: ScheduledTask, sent?: { at: number; nextAt: number }): Promise<void> {
   const sql = getDb();
-  const nextRunAt = computeNextRun(task);
+  const nextRunAt = sent ? new Date(sent.nextAt) : computeNextRun(task);
   await sql`
     UPDATE scheduled_tasks
-    SET last_run_at = now(), next_run_at = ${nextRunAt}
+    SET last_run_at = ${sent ? new Date(sent.at) : sql`now()`}, next_run_at = ${nextRunAt}
     WHERE id = ${task.id}
   `;
 }
