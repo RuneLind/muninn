@@ -38,6 +38,7 @@ import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confir
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
 import { startStatusSweepLoop, stopStatusSweepLoop } from "./wiki/status-sweep/loop.ts";
 import { startSummaryPointsJob, stopSummaryPointsJob } from "./summaries/compare/job.ts";
+import { askRefusal, createSummaryJudge, routerAsk } from "./summaries/compare/judge.ts";
 import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
@@ -411,9 +412,11 @@ if (statusSweepWikis.length) {
   });
 }
 
-// The points of every saved summary (`src/summaries/compare/`): off unless the
-// summarizer bot has `"summaryCompare": true`.
-if (startSummaryPointsJob(config, resolveSummarizerBot(allBotConfigs))) {
+// The points of every saved summary, and which of them the reader had before
+// (`src/summaries/compare/`): off unless the summarizer bot has `"summaryCompare": true`.
+const summarizerBot = resolveSummarizerBot(allBotConfigs);
+const judge = createSummaryJudge({ ask: routerAsk(summarizerBot), refusal: () => askRefusal(summarizerBot), now: Date.now, botName: summarizerBot?.name });
+if (startSummaryPointsJob(config, summarizerBot, { judge })) {
   log.info("Summary points job on (hourly, and within minutes of a save)");
 }
 

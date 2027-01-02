@@ -1,3 +1,4 @@
+import { answerStop } from "./answer-stop.ts";
 import { test, expect, describe, mock } from "bun:test";
 import { classifyFailure } from "./failure.ts";
 import { StreamParser, formatToolDisplayName, isReportIntentTool, isToolNamed, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
@@ -753,4 +754,10 @@ describe("truncateOutput", () => {
     circular.self = circular;
     expect(truncateOutput(circular)).toBeUndefined();
   });
+});
+
+test("answerStop reads both vocabularies, and calls a refusal unknown", () => {
+  expect(["end_turn", "stop_sequence", "stop"].map(answerStop)).toEqual(["end", "end", "end"]);
+  expect(["max_tokens", "length", "model_context_window_exceeded"].map(answerStop)).toEqual(["cut", "cut", "cut"]);
+  expect(["refusal", "content_filter", "tool_use", "", "toString", null, undefined, 3].map(answerStop)).toEqual(Array(8).fill("unknown"));
 });

@@ -73,6 +73,7 @@ function kindShort(kind: string | undefined): string {
     case "profile": return "Profile";
     case "work_map": return "Work map";
     case "decision_triage": return "Decision triage";
+    case "summary_compare": return "Summary compare";
     default: return "Chat";
   }
 }

@@ -9,23 +9,28 @@ import { getLog } from "../../logging.ts";
 import { createLoop, settleWithin, type LoopHandle, type LoopTimers } from "../../utils/loop.ts";
 import { onSummaryDocumentDeleted } from "../document-deleted.ts";
 import { onSummaryDocumentStored } from "../document-stored.ts";
-import { huginnReadDeps, keyOf, newReadMemory, readSummaries, type ReadDeps, type ReadRun } from "./read.ts";
+import type { createSummaryJudge } from "./judge.ts";
+import { huginnReadDeps, keyOf, newReadMemory, readSummaries, waitOf, type ReadDeps, type ReadRun } from "./read.ts";
 
 const log = getLog("summaries", "compare");
 
 const MINUTE_MS = 60_000;
 const FULL_RUN_EVERY_MS = 60 * MINUTE_MS;
+/** Until one listing has answered: muninn may start before huginn does. */
+const FIRST_RUN_EVERY_MS = 5 * MINUTE_MS;
 /** huginn lists a stored document only once it has indexed it. */
 const LOOK_FOR_MS = 15 * MINUTE_MS;
 const DOCUMENTS_PER_RUN = 25;
 const STOP_WAIT_MS = 10_000;
 
 export interface SummaryPointsJob {
-  /** What the loop does each minute: a full run once an hour, else a look for what was just stored, else nothing. */
-  tick(signal?: AbortSignal): Promise<void>;
+  /** What the loop does each minute: a full run once an hour (every five minutes until huginn has answered), else a look for what was just stored, else nothing. */
+  tick(signal?: AbortSignal): Promise<ReadRun | null>;
   /** huginn confirmed a write of this document. */
   stored(key: SummaryDocKey): void;
   deleted(key: SummaryDocKey): Promise<void>;
+  /** {@link waitOf} what it has read so far. */
+  wait(): ReturnType<typeof waitOf>;
 }
 
 export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
@@ -36,28 +41,31 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
     async tick(signal) {
       const start = deps.now();
       for (const [key, w] of waiting) if (start - w.since > LOOK_FOR_MS) waiting.delete(key);
-      const full = start - lastFullRun >= FULL_RUN_EVERY_MS;
-      if (!full && waiting.size === 0) return;
+      const full = start - lastFullRun >= (memory.unread.size > 0 ? FULL_RUN_EVERY_MS : FIRST_RUN_EVERY_MS);
+      if (!full && waiting.size === 0) return null;
       if (full) lastFullRun = start;
       let run: ReadRun;
       try {
         run = await readSummaries(deps, memory, { limit: DOCUMENTS_PER_RUN, signal, ...(full ? {} : { only: [...waiting.values()] }) });
       } catch (err) {
-        if (signal?.aborted) return; // stopped, not failed
+        if (signal?.aborted) return null; // stopped, not failed
         throw err;
       }
       // What was stored while the run was on waits for the next look: it may have been read before that.
       // Without vectors the others do not wait either: the next hourly run tries them again.
       const read = new Set(run.read);
       for (const [key, w] of waiting) if (w.since < start && (run.noVectors || read.has(key))) waiting.delete(key);
+      return run;
     },
     stored(key) {
       waiting.set(keyOf(key), { ...key, since: deps.now() });
     },
     async deleted(key) {
       waiting.delete(keyOf(key));
+      memory.unread.get(key.collection)?.delete(key.docId);
       await forgetSummary(key);
     },
+    wait: () => waitOf(memory),
   };
 }
 
@@ -68,7 +76,7 @@ let unsubscribe: (() => void)[] = [];
 export function startSummaryPointsJob(
   config: Pick<Config, "knowledgeApiUrl" | "schedulerEnabled">,
   summarizer: Pick<BotConfig, "summaryCompare"> | undefined,
-  opts: { deps?: ReadDeps; timers?: LoopTimers } = {},
+  opts: { deps?: ReadDeps; timers?: LoopTimers; judge?: ReturnType<typeof createSummaryJudge> } = {},
 ): boolean {
   if (loop && !loop.state().stopped) return true;
   if (!config.schedulerEnabled || summarizer?.summaryCompare !== true) return false;
@@ -77,7 +85,7 @@ export function startSummaryPointsJob(
     onSummaryDocumentStored(({ collection, id }) => job.stored({ collection, docId: id })),
     onSummaryDocumentDeleted(({ collection, id }) => {
       job.deleted({ collection, docId: id }).catch((err) =>
-        log.warn("The points of a deleted summary stay until the next full run: {error}", { error: err instanceof Error ? err.message : String(err) }),
+        log.warn("A deleted summary could not be forgotten: its points stay until the next full run, and the verdicts that rest on it stay: {error}", { error: err instanceof Error ? err.message : String(err) }),
       );
     }),
   ];
@@ -87,7 +95,10 @@ export function startSummaryPointsJob(
     log,
     after: loop,
     ...(opts.timers ? { timers: opts.timers } : {}),
-    run: (signal) => job.tick(signal),
+    run: async (signal) => {
+      await job.tick(signal);
+      if (!signal.aborted) await opts.judge?.(job.wait(), signal);
+    },
   });
   loop.start();
   return true;

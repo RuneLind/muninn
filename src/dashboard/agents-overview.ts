@@ -53,6 +53,7 @@ const RING_RECENT_KINDS: ReadonlySet<AgentKind> = new Set<AgentKind>([
   "scheduled_task",
   "work_map",
   "decision_triage",
+  "summary_compare",
 ]);
 
 export interface UpNextEntry {
@@ -269,6 +270,7 @@ function kindLabel(kind?: AgentKind): string {
     case "profile": return "Profile";
     case "work_map": return "Work map";
     case "decision_triage": return "Decision triage";
+    case "summary_compare": return "Summary compare";
     default: return "Chat turn";
   }
 }

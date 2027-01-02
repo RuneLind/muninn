@@ -1225,6 +1225,18 @@ CREATE TABLE summary_compares (
   -- The embedding model the points' vectors came from.
   model         TEXT NOT NULL,
   read_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- The comparison with what was saved before (migration 105). `failed` with no next
+  -- try is given up.
+  compare_state    TEXT NOT NULL DEFAULT 'waiting' CHECK (compare_state IN ('waiting', 'done', 'failed')),
+  compare_attempts INTEGER NOT NULL DEFAULT 0,
+  compare_next_at  TIMESTAMPTZ,
+  compare_error    TEXT,
+  compare_error_text TEXT,
+  compared_at      TIMESTAMPTZ,
+  compare_models   TEXT[],
+  points_counted   INTEGER,
+  points_had       INTEGER,
+  points_part      INTEGER,
   PRIMARY KEY (collection, doc_id)
 );
 
@@ -1235,6 +1247,17 @@ CREATE TABLE summary_points (
   heading    TEXT NOT NULL,
   text       TEXT NOT NULL,
   embedding  halfvec(768) NOT NULL,
+  -- What the reader had of it before, its new words, and a copy of the older point it
+  -- rests on. NULL: not compared, or the older summary was deleted in muninn since (migration 105).
+  verdict        TEXT CHECK (verdict IN ('had', 'part', 'new', 'opens')),
+  news           TEXT[],
+  older_collection TEXT,
+  older_doc_id   TEXT,
+  older_url      TEXT,
+  older_heading  TEXT,
+  older_text     TEXT,
+  older_author   TEXT,
+  older_day      DATE,
   PRIMARY KEY (collection, doc_id, n),
   FOREIGN KEY (collection, doc_id) REFERENCES summary_compares (collection, doc_id) ON DELETE CASCADE
 );
@@ -1250,6 +1273,10 @@ CREATE TABLE summary_saved_times (
 );
 -- Hashed: a url can be longer than an index row may be (2,704 bytes).
 CREATE UNIQUE INDEX summary_saved_times_page ON summary_saved_times (collection, md5(url), day);
+
+-- The last day's comparisons, for the daily limit (migration 105). On its own: a
+-- summary's row goes and comes back.
+CREATE TABLE summary_compare_tries (at TIMESTAMPTZ NOT NULL);
 
 -- ============================================================================
 -- Schema migrations: tracks which migrations have been applied

@@ -1,6 +1,7 @@
 import { getLog } from "../logging.ts";
 import { HAIKU_DEFAULT_MAX_TOKENS, HAIKU_TIMEOUT_MS, trackUsage, type HaikuResult, type SpawnHaikuOptions } from "../scheduler/executor.ts";
 import { createAuthorizer, requestWithRefresh, withTimeLimit } from "./connectors/openai-compat-auth.ts";
+import { answerStop } from "./answer-stop.ts";
 import { ModelCallError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { VERTEX_GLOBAL_HOST } from "../config.ts";
 import type { GcpTokenProvider } from "../gcp/access-token.ts";
@@ -295,5 +296,5 @@ export async function callHaikuViaVertex(
   // row back to the request trace (NULL without one).
   trackUsage(source, reportedModel, inputTokens, outputTokens, botName, opts.tracer?.traceId);
 
-  return { result: resultText, inputTokens, outputTokens, model: reportedModel, backend: "vertex" };
+  return { result: resultText, inputTokens, outputTokens, model: reportedModel, backend: "vertex", stop: answerStop(choice?.finish_reason) };
 }

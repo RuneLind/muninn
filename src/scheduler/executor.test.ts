@@ -35,6 +35,7 @@ mock.module("../config.ts", () => ({
 const { spawnHaiku, trackUsage, HAIKU_TIMEOUT_MS, parseHaikuJson, parseLegacyHaikuOutput, readAndParseHaikuStream, buildHaikuArgs, claudeResultToHaiku, _resetSpawnWarningsForTests } =
   await import("./executor.ts");
 const { attachToolSpans } = await import("../core/tool-spans.ts");
+const { endedCut } = await import("../ai/answer-stop.ts");
 const { resolveAgentCwd } = await import("../ai/agent-cwd.ts");
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 const { Tracer } = await import("../tracing/index.ts");
@@ -559,6 +560,65 @@ describe("toolCalls: 'saw zero tools' vs 'could not see the run'", () => {
     const { result: streamed } = await readAndParseHaikuStream(stream, performance.now(), undefined, "jarvis");
     const haiku = claudeResultToHaiku(streamed!, "claude-haiku-4-5-20251001");
     expect(haiku.toolCalls?.map((t) => t.name)).toEqual(["mcp__gmail__search_emails"]);
+  });
+
+  test("the result event's stop_reason says whether the answer was cut, on the stream and on the legacy parse", async () => {
+    const stops = async (stop_reason?: string) => {
+      const line = JSON.stringify({ type: "result", subtype: "success", result: "[]", stop_reason });
+      const { result } = await readAndParseHaikuStream(ndjsonStream([line]), performance.now(), undefined, "jarvis");
+      return [claudeResultToHaiku(result!, "m").stop, parseLegacyHaikuOutput(line, "m").stop];
+    };
+    expect([await stops("end_turn"), await stops("max_tokens"), await stops()]).toEqual([["end", "end"], ["cut", "cut"], ["unknown", "unknown"]]);
+  });
+
+  // The events of CLI 2.1.358 against a made-up service whose answers stop at max_tokens.
+  const said = (text: string, more = {}) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] }, ...more });
+  const note = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] } });
+  const resumed = note("Output token limit hit. Resume directly");
+
+  test("an answer the CLI went on with by itself was cut: it ends well and holds only the last piece", async () => {
+    const result = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "piece 3", stop_reason: "end_turn", num_turns: 3 });
+    const { result: streamed } = await readAndParseHaikuStream(ndjsonStream([said("piece 1"), resumed, said("piece 2"), resumed, said("piece 3"), result]), performance.now(), undefined, "jarvis");
+    expect(claudeResultToHaiku(streamed!, "m")).toMatchObject({ result: "piece 3", stop: "cut", numTurns: 3 });
+    expect(parseLegacyHaikuOutput(result, "m").stop).toBe("unknown");
+  });
+
+  // What 2.1.358 writes before a second turn that no cut answer led to. The last one is read from its program, not seen.
+  for (const [what, line] of [
+    ["a turn that said nothing", "[Your previous response had no visible output. Please continue and produce a user-visible response.]"],
+    ["a Stop hook", "Stop hook feedback:\nOutput token limit hit."],
+    ["a refusal", "Your response above was stopped by a safety classifier"],
+    ["a limit hit before any text", "Output token limit hit while you were still reasoning, before this response produced any text or tool call."],
+  ] as const) {
+    test(`a second turn after ${what} holds the whole answer, and is no cut`, async () => {
+      const { result: streamed } = await readAndParseHaikuStream(ndjsonStream([
+        note(line), said("[]"),
+        JSON.stringify({ type: "result", subtype: "success", result: "[]", stop_reason: "end_turn", num_turns: 2 }),
+      ]), performance.now(), undefined, "jarvis");
+      expect(claudeResultToHaiku(streamed!, "m")).toMatchObject({ result: "[]", stop: "end", numTurns: 2 });
+    });
+  }
+
+  test("several turns with tools are no cut", async () => {
+    const { result: streamed } = await readAndParseHaikuStream(ndjsonStream([
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "mcp__gmail__search_emails", input: {} }] } }),
+      JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }),
+      said("[]"),
+      JSON.stringify({ type: "result", subtype: "success", result: "[]", stop_reason: "end_turn", num_turns: 2 }),
+    ]), performance.now(), undefined, "jarvis");
+    expect(claudeResultToHaiku(streamed!, "m").stop).toBe("end");
+  });
+
+  test("an answer the CLI gave up still fails the call, with an error that says it was cut", async () => {
+    const text = "API Error: Claude's response exceeded the 128000 output token maximum.";
+    const failed = (error: string) => readAndParseHaikuStream(ndjsonStream([
+      said("piece 1"), resumed, said(text, { error }),
+      JSON.stringify({ type: "result", subtype: "success", is_error: true, result: text, stop_reason: "stop_sequence", num_turns: 4 }),
+    ]), performance.now(), undefined, "jarvis").catch((err: unknown) => err);
+    const err = await failed("max_output_tokens");
+    expect((err as Error).message).toBe(`Claude error: ${text}`);
+    expect(endedCut(err)).toBe(true);
+    expect([endedCut(await failed("overloaded")), endedCut(Object.assign(new Error(text), { reason: "max_output_tokens" }))]).toEqual([false, false]);
   });
 });
 

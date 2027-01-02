@@ -29,6 +29,7 @@ export const JOB_KINDS: Record<AgentKind, { name: string; job?: string; cls: str
   profile: { name: "Profile", cls: "kind-profile" },
   work_map: { name: "Work map", cls: "kind-digest" },
   decision_triage: { name: "Triage", job: "Decision triage", cls: "kind-digest" },
+  summary_compare: { name: "Compare", job: "Summary compare", cls: "kind-digest" },
 };
 
 /** Where someone writes from, as muninn stores it → the word on its mark. */
