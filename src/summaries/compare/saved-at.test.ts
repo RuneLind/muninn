@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyKeyOf, savedAtOf, type SavedAtFacts } from "./saved-at.ts";
+import { copyKeyOf, dayOf, savedAtOf, type SavedAtFacts } from "./saved-at.ts";
 
 const at = (text: string) => new Date(text).getTime();
 
@@ -14,6 +14,10 @@ describe("copyKeyOf", () => {
     expect(copyKeyOf("")).toBeNull();
     expect(copyKeyOf(null)).toBeNull();
   });
+});
+
+test("the day of a date, with or without a time after it", () => {
+  expect(["2026-10-10", "2026-10-10T09:00:00Z", "October", null].map(dayOf)).toEqual(["2026-10-10", "2026-10-10", null, null]);
 });
 
 /** Runs the tests of `body` with the machine's clock in `zone`; `bun test` itself runs in UTC. */

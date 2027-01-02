@@ -1208,7 +1208,7 @@ CREATE TABLE done_alerts (
 );
 
 -- ============================================================================
--- The points of every saved summary, and their vectors (migration 104).
+-- The points of every saved summary, their vectors, and when it was saved (migration 104).
 -- ============================================================================
 CREATE TABLE summary_compares (
   collection    TEXT NOT NULL,
@@ -1238,6 +1238,18 @@ CREATE TABLE summary_points (
   PRIMARY KEY (collection, doc_id, n),
   FOREIGN KEY (collection, doc_id) REFERENCES summary_compares (collection, doc_id) ON DELETE CASCADE
 );
+
+-- When each saved page was saved: written at its first read and never changed. No
+-- foreign key: it outlives the rows above, and only a delete in muninn removes it.
+CREATE TABLE summary_saved_times (
+  collection TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  -- The document's own day, yyyy-mm-dd.
+  day        TEXT NOT NULL,
+  saved_at   TIMESTAMPTZ NOT NULL
+);
+-- Hashed: a url can be longer than an index row may be (2,704 bytes).
+CREATE UNIQUE INDEX summary_saved_times_page ON summary_saved_times (collection, md5(url), day);
 
 -- ============================================================================
 -- Schema migrations: tracks which migrations have been applied

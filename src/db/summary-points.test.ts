@@ -5,9 +5,11 @@ import {
   candidateSummarizedAt,
   capturePrompts,
   deleteSummaries,
-  getSummaryPointsHash,
+  forgetSummary,
+  getReadSummary,
   listReadSummaries,
   nearestOlderPoints,
+  recordedSavedAt,
   storeSummaryPoints,
   touchSummary,
   type SummaryToStore,
@@ -32,6 +34,7 @@ function summary(docId: string, similarities: number[], over: Partial<SummaryToS
     url: `https://example.com/${docId}`,
     copyKey: `https://example.com/${docId}`,
     author: "An author",
+    day: "2026-10-10",
     savedAt: DAY,
     modifiedTime: "2026-10-10T10:00:00",
     pointsHash: `hash of ${docId}`,
@@ -106,13 +109,13 @@ describe("nearestOlderPoints", () => {
 });
 
 describe("what is stored", () => {
-  test("a second store replaces the points and keeps when it was saved", async () => {
+  test("a second store replaces the row and its points", async () => {
     await storeSummaryPoints(summary("a", [0.5, 0.6, 0.7]));
     await storeSummaryPoints(summary("a", [0.9], { savedAt: DAY + 5, pointsHash: "new", modifiedTime: "later" }));
     const [row] = await getDb()`SELECT saved_at, point_count, modified_time FROM summary_compares`;
-    expect(row).toEqual({ saved_at: new Date(DAY), point_count: 1, modified_time: "later" });
+    expect(row).toEqual({ saved_at: new Date(DAY + 5), point_count: 1, modified_time: "later" });
     expect((await getDb()`SELECT count(*)::int AS n FROM summary_points`)[0]!.n).toBe(1);
-    expect(await getSummaryPointsHash({ collection: "youtube-summaries", docId: "a" })).toEqual({ pointsHash: "new", model: "a model" });
+    expect(await getReadSummary({ collection: "youtube-summaries", docId: "a" })).toEqual({ url: "https://example.com/a", savedAt: DAY + 5, pointsHash: "new", model: "a model" });
   });
 
   test("a touch moves what huginn says and no point", async () => {
@@ -121,7 +124,7 @@ describe("what is stored", () => {
     await touchSummary({ ...summary("a", []), modifiedTime: "later", author: "Another" });
     expect([...(await getDb()`SELECT xmin::text, n FROM summary_points`)]).toEqual([...before]);
     expect(await listReadSummaries()).toEqual([
-      { collection: "youtube-summaries", docId: "a", url: "https://example.com/a", savedAt: DAY, modifiedTime: "later", model: "a model" },
+      { collection: "youtube-summaries", docId: "a", modifiedTime: "later", model: "a model" },
     ]);
   });
 
@@ -137,6 +140,24 @@ describe("what is stored", () => {
 });
 
 describe("when something was saved", () => {
+  test("written down with the row: kept by a second store and a removal, gone with a delete, and not there when the store fails", async () => {
+    const a = summary("a", [0.5]), b = summary("b", [0.5]);
+    const others = [b, { ...a, docId: "article", collection: "x-articles" }, { ...a, docId: "later", day: "2026-10-20", savedAt: DAY + 9 }];
+    await expect(storeSummaryPoints({ ...a, points: [{ heading: "", text: "", embedding: new Float32Array(3) }] })).rejects.toThrow();
+    expect(await recordedSavedAt(a)).toBeNull();
+    for (const s of [a, ...others, { ...a, savedAt: DAY + 5 }]) await storeSummaryPoints(s);
+    await touchSummary({ ...a, savedAt: DAY + 5 });
+    expect(await recordedSavedAt(a)).toBe(DAY);
+    await storeSummaryPoints(a);
+    await deleteSummaries([a]);
+    expect(await recordedSavedAt(a)).toBe(DAY);
+    await storeSummaryPoints(a);
+    await forgetSummary(a);
+    expect(await recordedSavedAt(a)).toBeNull();
+    for (const s of others) expect(await recordedSavedAt(s)).toBe(s.savedAt);
+    expect((await listReadSummaries()).map((r) => r.docId).sort()).toEqual(["article", "b", "later"]);
+  });
+
   test("every capture prompt with a url, the earliest first, and no chat's", async () => {
     const add = (kind: string, url: string | null, at: number) =>
       getDb()`INSERT INTO prompt_snapshots (trace_id, system_prompt, user_prompt, kind, source_url, created_at)

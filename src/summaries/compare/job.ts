@@ -4,7 +4,7 @@
  */
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config } from "../../config.ts";
-import { deleteSummaries, type SummaryDocKey } from "../../db/summary-points.ts";
+import { forgetSummary, type SummaryDocKey } from "../../db/summary-points.ts";
 import { getLog } from "../../logging.ts";
 import { createLoop, settleWithin, type LoopHandle, type LoopTimers } from "../../utils/loop.ts";
 import { onSummaryDocumentDeleted } from "../document-deleted.ts";
@@ -56,7 +56,7 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
     },
     async deleted(key) {
       waiting.delete(keyOf(key));
-      await deleteSummaries([key]);
+      await forgetSummary(key);
     },
   };
 }
@@ -77,7 +77,7 @@ export function startSummaryPointsJob(
     onSummaryDocumentStored(({ collection, id }) => job.stored({ collection, docId: id })),
     onSummaryDocumentDeleted(({ collection, id }) => {
       job.deleted({ collection, docId: id }).catch((err) =>
-        log.warn("The points of a deleted summary stay until two full runs have missed it: {error}", { error: err instanceof Error ? err.message : String(err) }),
+        log.warn("The points of a deleted summary stay until the next full run: {error}", { error: err instanceof Error ? err.message : String(err) }),
       );
     }),
   ];
