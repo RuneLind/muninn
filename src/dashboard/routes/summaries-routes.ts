@@ -24,6 +24,7 @@ import { registerSummariesContextRoutes } from "./summaries-context.ts";
 import { registerSummariesFactcheckRoutes } from "./summaries-factcheck.ts";
 import { registerSummariesFactcheckWritebackRoutes } from "./summaries-factcheck-writeback.ts";
 import { registerSummariesLinksRoutes } from "./summaries-links.ts";
+import { registerSummariesNewRoutes } from "./summaries-new.ts";
 import { registerSummariesDiscoverRoutes } from "./summaries-discover.ts";
 
 const log = getLog("dashboard");
@@ -227,6 +228,8 @@ export function registerSummariesRoutes(
   registerSummariesLinksRoutes(app, config);
   // ▶ Find on YouTube: queries → yt-dlp search → known-video dedup → ranked list. Captures nothing.
   registerSummariesDiscoverRoutes(app, config);
+  // What is new in each summary, for the lists and the open summary.
+  registerSummariesNewRoutes(app);
 
   app.get("/api/summaries/stats", async (c) => {
     const botName = c.req.query("bot") || "jarvis";

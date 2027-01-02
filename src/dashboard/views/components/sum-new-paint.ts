@@ -1,0 +1,207 @@
+/// <reference lib="dom" />
+/**
+ * Draws the verdicts over the text of an open summary, and takes them off again. Nothing but
+ * the page is changed. Everything added has a class that starts with `sum-new`, and none of
+ * it is copied with a selection or printed (`sum-new.ts`).
+ */
+import { escHtml } from "./escape.ts";
+import { findPoints, textBlocks, wordPlaces, type FoundPoint, type TextBlock } from "./sum-new-find.ts";
+import { foldText, olderWhen, type NewPoint, type OlderPointShown } from "./sum-new-words.ts";
+
+type State = "had" | "part" | "new";
+const SAID: Record<State, string> = { had: "You had this: ", part: "New in part: ", new: "New: " };
+
+interface Marked {
+  block: TextBlock;
+  found: FoundPoint<NewPoint>[];
+  state: State;
+  /** All its lines are points the reader had, and it holds nothing else. */
+  folds: boolean;
+}
+
+export interface Painted {
+  /** How many of the points stand in the text. */
+  found: number;
+  folded: number;
+  undo: () => void;
+}
+
+const isList = (el: Element) => el.localName === "ul" || el.localName === "ol";
+
+export function summaryHref(o: OlderPointShown): string | null {
+  return o.source && o.docId ? `/summaries?doc=${encodeURIComponent(o.docId)}&source=${encodeURIComponent(o.source)}` : null;
+}
+
+/** The older summary's title, as a link when it is still there. */
+export function olderTitleHtml(o: OlderPointShown): string {
+  const href = summaryHref(o);
+  if (!href) return escHtml(o.title);
+  return `<a class="sum-new-link" href="${escHtml(href)}" data-source="${escHtml(o.source!)}" data-doc-id="${escHtml(o.docId!)}">${escHtml(o.title)}</a>`;
+}
+
+const olderHtml = (o: OlderPointShown, state: State, open: boolean) =>
+  `<details class="sum-new-was"${open ? " open" : ""}><summary>${state === "had" ? "You had this" : "You had the rest"}: ${escHtml(olderWhen(o))}</summary>` +
+  `<div class="sum-new-old">${escHtml(o.text)}<div class="sum-new-src">${olderTitleHtml(o)} · ${escHtml(o.sourceName)}</div></div></details>`;
+
+export function paint(roots: readonly Element[], points: readonly NewPoint[], fold: boolean): Painted {
+  const undo: (() => void)[] = [];
+  const found = findPoints(textBlocks(roots), points);
+  const marked = new Map<Element, Marked>();
+  for (const block of new Set(found.map((f) => f.block))) {
+    const own = found.filter((f) => f.block === block && f.point.verdict !== "opens");
+    if (!own.length) continue;
+    const states = new Set(own.map((f) => f.point.verdict ?? "new"));
+    const state = states.size === 1 ? ([...states][0] as State) : "part";
+    const folds = state === "had" && own.length === block.lines.length && !block.el.querySelector("img, table, pre, blockquote");
+    marked.set(block.el, { block, found: own, state, folds });
+  }
+
+  // The folds are found before anything is added to the text. The lede stays: it is what the page is about.
+  const runs: HTMLElement[][] = [];
+  if (fold) for (const root of roots) if (!root.matches(".sum-tldr")) collectRuns(root, marked, runs);
+
+  for (const m of marked.values()) undo.push(...mark(m, runs.some((run) => run.some((el) => el.contains(m.block.el)))));
+  for (const run of runs) undo.push(...foldRun(run, marked));
+  undo.push(...sayOnHeadings([...marked.values()], runs));
+  return {
+    found: found.length,
+    folded: runs.length,
+    undo: () => {
+      for (const u of undo.reverse()) u();
+      for (const root of roots) root.normalize();
+    },
+  };
+}
+
+/** Can the whole of it go into a fold: a point the reader had, or a list of only such points? */
+function folds(el: Element, marked: Map<Element, Marked>): boolean {
+  const inside = [...el.children].filter((c) => isList(c) || c.localName === "li" || c.localName === "p");
+  if (isList(el)) return inside.length > 0 && inside.every((c) => folds(c, marked));
+  if (el.localName !== "li" && el.localName !== "p") return false;
+  // The paragraph that is a bullet's own text is marked on the bullet.
+  return !!marked.get(el)?.folds && inside.every((c, i) => (i === 0 && c.localName === "p" && !marked.has(c)) || folds(c, marked));
+}
+
+/** Neighbours that fold go into one run. A list that folds whole is a run inside itself when it stands alone. */
+function collectRuns(parent: Element, marked: Map<Element, Marked>, runs: HTMLElement[][]): void {
+  let run: HTMLElement[] = [];
+  const end = () => {
+    if (run.length === 1 && isList(run[0]!)) runs.push([...run[0]!.children] as HTMLElement[]);
+    else if (run.length) runs.push(run);
+    run = [];
+  };
+  for (const child of parent.childNodes) {
+    if (child.nodeType !== 1) {
+      if (child.textContent!.trim()) end();
+      continue;
+    }
+    const el = child as HTMLElement;
+    if (folds(el, marked)) {
+      run.push(el);
+      continue;
+    }
+    end();
+    if (isList(el) || el.matches("li, section, div")) collectRuns(el, marked, runs);
+  }
+  end();
+}
+
+function add(html: string, put: (el: HTMLElement) => void, doc: Document): { el: HTMLElement; undo: () => void } {
+  const box = doc.createElement("template");
+  box.innerHTML = html;
+  const el = box.content.firstElementChild as HTMLElement;
+  put(el);
+  return { el, undo: () => el.remove() };
+}
+
+function mark({ block, found, state }: Marked, inFold: boolean): (() => void)[] {
+  const { el } = block;
+  const doc = el.ownerDocument;
+  const undo: (() => void)[] = [];
+  el.classList.add("sum-new-pt", `sum-new-${state}`);
+  undo.push(() => {
+    el.classList.remove("sum-new-pt", `sum-new-${state}`);
+    if (!el.className) el.removeAttribute("class");
+  });
+
+  if (state === "part") {
+    const places = found.flatMap(({ point, line }) => (point.verdict === "part" ? point.news.flatMap((w) => wordPlaces(line, w)) : []));
+    // From the last to the first: cutting a text node leaves what stands before the cut in place.
+    places.sort((a, b) => (a.node === b.node ? b.from - a.from : a.node.compareDocumentPosition(b.node) & 4 ? 1 : -1));
+    const cut = new Map<Text, number>();
+    for (const { node, from, to } of places) {
+      if (to > (cut.get(node) ?? Infinity)) continue;
+      cut.set(node, from);
+      node.splitText(to);
+      const words = doc.createElement("mark");
+      words.className = "sum-new-words";
+      words.innerHTML = '<span class="sum-new-sr">new: </span>';
+      const piece = node.splitText(from);
+      piece.replaceWith(words);
+      words.append(piece);
+      undo.push(() => words.replaceWith(piece));
+    }
+  }
+
+  const first = el.firstElementChild;
+  const text = first?.localName === "p" && first.contains(found[0]!.line.places[0]!.node) ? first : el;
+  undo.push(add(`<span class="sum-new-sr">${SAID[state]}</span>`, (s) => text.prepend(s), doc).undo);
+
+  const older = found.flatMap(({ point }) =>
+    point.older && (point.verdict === "had" || point.verdict === "part") ? [olderHtml(point.older, point.verdict, inFold)] : [],
+  );
+  if (older.length) {
+    const list = [...el.children].find(isList) ?? null;
+    undo.push(add(`<div class="sum-new-under">${older.join("")}</div>`, (u) => (el.localName === "p" ? el.after(u) : el.insertBefore(u, list)), doc).undo);
+  }
+  return undo;
+}
+
+/** What is drawn under a paragraph folds with it. */
+const withAdded = (el: HTMLElement) => (el.nextElementSibling?.matches(".sum-new-under") ? [el, el.nextElementSibling as HTMLElement] : [el]);
+
+function foldRun(run: readonly HTMLElement[], marked: Map<Element, Marked>): (() => void)[] {
+  const [first] = run as [HTMLElement];
+  const doc = first.ownerDocument;
+  const texts = [...marked.values()].filter((m) => run.some((el) => el.contains(m.block.el))).flatMap((m) => m.found.map((f) => f.point.text));
+  const folded = run.flatMap(withAdded);
+  const undo: (() => void)[] = [];
+  const list = first.parentElement!;
+  // A hidden bullet does not count in a numbered list: each keeps the number it had.
+  if (list.localName === "ol") {
+    let n = (list as HTMLOListElement).start;
+    for (const li of list.querySelectorAll<HTMLLIElement>(":scope > li:not(.sum-new-fold)")) {
+      if (li.hasAttribute("value")) n = li.value;
+      else {
+        li.value = n;
+        undo.push(() => li.removeAttribute("value"));
+      }
+      n++;
+    }
+  }
+  const tag = first.localName === "li" ? "li" : "div";
+  const line = add(`<${tag} class="sum-new-fold"><button type="button" aria-expanded="false">${escHtml(foldText(texts))}</button></${tag}>`, (el) => first.before(el), doc);
+  const button = line.el.querySelector("button")!;
+  const show = (open: boolean) => {
+    button.setAttribute("aria-expanded", String(open));
+    for (const el of folded) el.classList.toggle("sum-new-folded", !open);
+  };
+  show(false);
+  button.addEventListener("click", () => show(button.getAttribute("aria-expanded") === "false"));
+  undo.push(line.undo, () => {
+    show(true);
+    for (const el of folded) if (!el.className) el.removeAttribute("class");
+  });
+  return undo;
+}
+
+/** A heading all of whose points are folded away says so. */
+function sayOnHeadings(marked: readonly Marked[], runs: readonly HTMLElement[][]): (() => void)[] {
+  const all = new Map<HTMLElement, boolean>();
+  for (const { block } of marked) {
+    if (!block.heading) continue;
+    const inFold = runs.some((run) => run.some((el) => el.contains(block.el)));
+    all.set(block.heading, inFold && all.get(block.heading) !== false);
+  }
+  return [...all].flatMap(([h, folded]) => (folded ? [add('<span class="sum-new-all"> · you had all of it</span>', (s) => h.append(s), h.ownerDocument).undo] : []));
+}

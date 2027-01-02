@@ -334,3 +334,13 @@ From 320 to 700 px the pages of the dashboard fit the screen. `e2e/pages-fit-a-p
 - **Graph's controls are a `<details>`**, folded when the page opens on a screen of up to 700 px: open they lie over the middle of an upright phone's graph. Folded they name the collection, and say «filtered» while a search, a category or a kind of line leaves something out (`sayControls`; what changes one of these calls it, most of it through `updateStats`).
 - **A press that marks text also ends in a click.** The steps of an opened run compare what is marked before and after the press, and open nothing when the press marked something.
 - Text that muninn did not write (a found document, an answer, a summary) has `markdownContentStyles`: there a long address breaks and a wide table scrolls in its own box. The chat has the rule for its tables in `chat-styles.ts`.
+
+## What is new in a summary (`summaries-new.ts`, `sum-new-*.ts`) [trap]
+
+`/summaries` draws what `src/summaries/compare/` stored: the share in both lists, and marks, folds, a line and a panel over an open summary. Nothing is written to the summary. Both routes are empty while the summarizer bot has no `summaryCompare: true`.
+
+- **A point is found by its words** (`sum-new-find.ts`): the letters and digits of the stored point against those of each `li` and `p`. A point whose words are gone has no mark. When fewer than half are found, the comparison is of an earlier text: nothing is drawn, and the page asks again every 30 s (also while one is on its way).
+- **`paint` gives back an `undo`** that leaves the markup as it was. Draw again only after it: a second paint over the first finds its own words in the text.
+- **Trap: nothing with an import of `points.ts` goes into the bundle** (it reaches a Bun builtin). `CUT_AT` is therefore a copy of `MAX_POINT_CHARS`, held by a test.
+- **Trap: what is added to the text needs three things:** a rule in the print block, `user-select: none`, and its look under `@media screen`. Else it is on paper or in what the reader copies.
+- The share is the points that are all new. A point without a verdict counts as new, as in the stored counts. «Most new first» sorts within a day; those not compared come last in theirs.

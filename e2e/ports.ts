@@ -566,6 +566,9 @@ export const E2E_PORTS = {
   // The plans that stand still on the plan board, and a made-up ledger that answers in each of its states.
   "plans-still": 3530,
   "plans-still/ledger": 8815,
+  // What is new in each summary on `/summaries`, with a bot of its own, and its huginn.
+  "summaries-new": 3535,
+  "summaries-new/huginn": 8816,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

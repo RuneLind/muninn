@@ -46,6 +46,7 @@
     "summaries-factcheck-writeback.spec.ts": 8.1,
     "summaries-factcheck.spec.ts": 7.8,
     "summaries-find-links.spec.ts": 5.6,
+    "summaries-new.spec.ts": 8,
     "summaries-paste-links.spec.ts": 0.3,
     "summaries-prompts.spec.ts": 1.4,
     "summaries-reader.spec.ts": 1.9,
