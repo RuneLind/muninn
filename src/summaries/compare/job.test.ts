@@ -140,6 +140,16 @@ describe("reading", () => {
     expect(row!.saved_at).toEqual(new Date("2026-10-10T11:00:00"));
   });
 
+  test("a NUL in the file or the listing does not stop it from being stored", async () => {
+    const { w, job } = world();
+    w.files.set(`${YT}/a.md`, `---\nauthor: "Some\0one"\n---\n\n## He\0ading\n\n${point("o\0ne")}`);
+    w.list("a.md", undefined, YT, "https://example.com/\0a");
+    await job.tick();
+    const [row] = await getDb()`SELECT author, url, heading, text FROM summary_points JOIN summary_compares USING (doc_id)`;
+    expect(row).toMatchObject({ author: "Someone", url: "https://example.com/a", heading: "Heading" });
+    expect(row!.text).toStartWith("one is said");
+  });
+
   test("another model's vectors are made again", async () => {
     const { w, job } = world();
     w.add("a.md", point("one"));
