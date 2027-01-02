@@ -322,9 +322,11 @@ export interface FailureNotifyDeps extends RunHealthDeps {
   saveMessage: typeof saveMessage;
   getActiveThreadId: typeof getActiveThreadId;
   pushActivity: (type: "error" | "system", text: string, extra: Record<string, unknown>) => void;
+  /** The watcher with the ids known right now: a late send may have ended since the run read its row. */
+  withKnownIds?: (watcher: Watcher) => Watcher;
 }
 
-const DEFAULT_NOTIFY_DEPS: FailureNotifyDeps = {
+export const DEFAULT_NOTIFY_DEPS: FailureNotifyDeps = {
   ...DEFAULT_HEALTH_DEPS,
   saveMessage,
   getActiveThreadId,
@@ -442,7 +444,6 @@ interface WaitingAlert {
   tries: number;
   /** The tries that count towards {@link MAX_ATTEMPTS}. */
   refusals: number;
-  retryAt: number | null;
   sending: boolean;
 }
 
@@ -454,7 +455,24 @@ function forget(waiting: WaitingAlert): void {
   if (waitingAlerts.get(waiting.watcherId) === waiting) waitingAlerts.delete(waiting.watcherId);
 }
 
-const mustWait = (waiting: WaitingAlert) => waiting.retryAt !== null && Date.now() < waiting.retryAt;
+/** By bot and owner: a wait that Telegram asked for is for the chat, not for the alert it refused. */
+const chatWaits = new Map<string, { until: number; awakeUntil: number }>();
+const chatKey = (w: { botName: string; userId: string }) => `${w.botName} ${w.userId}`;
+
+/** Over when either clock says so: one set back must not make the wait longer, nor must a sleep. */
+function mustWait(chat: { botName: string; userId: string }): boolean {
+  const wait = chatWaits.get(chatKey(chat));
+  if (!wait) return false;
+  if (Date.now() < wait.until && performance.now() < wait.awakeUntil) return true;
+  chatWaits.delete(chatKey(chat));
+  return false;
+}
+
+function keepWait(chat: { botName: string; userId: string }, ms: number): void {
+  const awakeUntil = performance.now() + ms;
+  // A send that was out meanwhile may bring a shorter one.
+  if ((chatWaits.get(chatKey(chat))?.awakeUntil ?? 0) < awakeUntil) chatWaits.set(chatKey(chat), { until: Date.now() + ms, awakeUntil });
+}
 
 type SendResult = DeliveryResult | { ids: string[]; outcome: "failed"; error: string };
 
@@ -468,10 +486,11 @@ async function trySend(waiting: WaitingAlert, send: () => Promise<DeliveryResult
     return result;
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    const { counts, retryAt } = readSendError(err, Date.now());
+    const answeredAt = Date.now();
+    const { counts, retryAt } = readSendError(err, answeredAt);
     waiting.tries++;
     if (counts) waiting.refusals++;
-    waiting.retryAt = retryAt;
+    if (retryAt !== null) keepWait(waiting, retryAt - answeredAt);
     if (waiting.refusals >= MAX_ATTEMPTS) {
       forget(waiting);
       log.error("Watcher \"{name}\": failure escalation given up after {count} refusals: {error}", { botName, name, count: waiting.refusals, error });
@@ -506,6 +525,17 @@ export async function hasFailureAlertsDue(botName: string): Promise<boolean> {
   return false;
 }
 
+/** How long a tick waits for its late alerts. An answer normally takes under a second, and grammY waits 500 s for one. */
+export const LATE_SEND_WAIT_MS = 5_000;
+
+/** The steps that are not over, each with its bot. */
+const stepsOut = new Set<{ botName: string }>();
+
+/** Bots with a late alert still out, for the shutdown: an answer that comes in time is still recorded. */
+export function botsSendingLateAlerts(): string[] {
+  return [...new Set([...stepsOut].map((s) => s.botName))];
+}
+
 /** What one step did, for its span. */
 export interface RetryResult {
   alertsSent: number;
@@ -513,19 +543,51 @@ export interface RetryResult {
   error?: string;
 }
 
+export interface RetryStep {
+  /** When the step is over, its last answer included. Never rejects. */
+  ended: Promise<RetryResult>;
+  /** What the tick waits for, at most {@link LATE_SEND_WAIT_MS}: false when a send is still out. */
+  inTime: Promise<boolean>;
+}
+
 /**
- * Send the bot's waiting failure alerts. `record` gets what went out and must not throw.
- * One whose watcher is deleted or switched off is dropped: the owner has dealt with it.
+ * Send the bot's waiting failure alerts. A send that outlasts the tick's wait goes on behind it: its
+ * alert stays marked as being sent, so no tick tries it again before it has ended, and no other send
+ * starts in this step. `record` gets what went out; it makes the ids known before its first await and
+ * must not throw.
+ * An alert whose watcher is deleted or switched off is dropped: the owner has dealt with it.
  */
-export async function retryFailureAlerts(
+export function retryFailureAlerts(
   api: Api,
   botName: string,
   record: (watcherId: string, ids: string[]) => Promise<void>,
+): RetryStep {
+  let waited = false;
+  const step = { botName };
+  stepsOut.add(step);
+  const ended = sendWaiting(api, botName, record, () => waited).finally(() => stepsOut.delete(step));
+  const inTime = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      waited = true;
+      log.warn("A late failure escalation is not over after {seconds} s, the tick goes on without it", { botName, seconds: LATE_SEND_WAIT_MS / 1000 });
+      resolve(false);
+    }, LATE_SEND_WAIT_MS);
+    void ended.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  return { ended, inTime };
+}
+
+async function sendWaiting(
+  api: Api, botName: string, record: (watcherId: string, ids: string[]) => Promise<void>, tickWentOn: () => boolean,
 ): Promise<RetryResult> {
   const result: RetryResult = { alertsSent: 0, failed: 0 };
   for (const waiting of [...waitingAlerts.values()]) {
+    if (tickWentOn()) break; // the next tick takes the rest
     try {
-      const timeZone = await dueInZone(waiting, botName); // again: the sends before it can take minutes
+      const timeZone = await dueInZone(waiting, botName); // again: the sends before it take time
       if (timeZone === null) continue;
       const watcher = await getWatcherById(waiting.watcherId);
       if (!watcher?.enabled) {
@@ -533,18 +595,24 @@ export async function retryFailureAlerts(
         log.info("Watcher \"{name}\" is {state}: its waiting failure escalation is dropped", { botName, name: waiting.name, state: watcher ? "switched off" : "deleted" });
         continue;
       }
-      const note = await lateNote(waiting, timeZone);
-      // An overlapping tick or a newer failure may have taken it during the reads above.
-      if (waiting.sending || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
-      const alert = { ...waiting.alert, summary: `${waiting.alert.summary}\n${note}` };
-      const sent = await trySend(waiting, () => deliverFailureAlerts(api, watcher, botName, [alert], false, DEFAULT_NOTIFY_DEPS, true));
+      const { alert, failedAt } = waiting; // one failure's text and time, also when a newer one comes now
+      const note = await lateNote(waiting.watcherId, failedAt, timeZone);
+      // An overlapping tick, a newer failure or a 429 may have come during the reads above.
+      if (tickWentOn() || waiting.sending || mustWait(waiting) || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
+      let recorded: Promise<void> | undefined;
+      const sent = await trySend(waiting, async () => {
+        const out = await deliverFailureAlerts(api, watcher, botName, [{ ...alert, summary: `${alert.summary}\n${note}` }], false, DEFAULT_NOTIFY_DEPS, true);
+        // Here, so that its id is known before the alert stops waiting.
+        if (out.ids.length > 0) recorded = record(waiting.watcherId, out.ids);
+        return out;
+      });
       if (sent.outcome === "failed") {
         result.failed++;
         result.error = sent.error;
       }
       if (sent.ids.length === 0) continue;
       result.alertsSent++;
-      await record(waiting.watcherId, sent.ids);
+      await recorded;
     } catch (err) {
       result.failed++;
       result.error = err instanceof Error ? err.message : String(err);
@@ -555,29 +623,32 @@ export async function retryFailureAlerts(
 }
 
 /** When the failure was, and whether the watcher has worked since. */
-async function lateNote(waiting: WaitingAlert, timeZone: string): Promise<string> {
+async function lateNote(watcherId: string, failedAt: number, timeZone: string): Promise<string> {
   const when = shortDateTime(timeZone);
-  const late = `This message is late: the failure was on ${when(waiting.failedAt)}.`;
-  const health = await loadRunHealth(waiting.watcherId);
+  const late = `This message is late: the failure was on ${when(failedAt)}.`;
+  const health = await loadRunHealth(watcherId);
   // A seeded time is that of any run, also a failed one.
-  if (!health?.lastOkAt || health.seeded || health.lastOkAt <= waiting.failedAt) return late;
+  if (!health?.lastOkAt || health.seeded || health.lastOkAt <= failedAt) return late;
   const failing = health.outcome === "ok" ? "" : " Its latest run failed again.";
   return `${late} It has worked again since, on ${when(health.lastOkAt)}.${failing}`;
 }
 
-/** Send the alert of a failed run, or leave it waiting. */
+/** Send the alert of a failed run, or leave it waiting. Nothing is awaited between the look at the known
+ *  ids and the send, or a late send that ends there would be told twice. */
 async function sendOrWait(
   api: Api, watcher: Watcher, tag: string, alert: WatcherAlert, quietHours: boolean, deps: FailureNotifyDeps, now: number,
 ): Promise<DeliveryResult> {
+  if (deps.withKnownIds) watcher = deps.withKnownIds(watcher);
+  if (watcher.lastNotifiedIds.includes(alert.id)) return { ids: [], outcome: "deduped" };
   const before = waitingAlerts.get(watcher.id);
   if (before?.alert.id === alert.id) {
-    // The same episode: the next tick sends the newest text.
-    if (!before.sending) Object.assign(before, { alert, failedAt: now });
+    // The same episode: the next try sends the newest text.
+    Object.assign(before, { alert, failedAt: now });
     return { ids: [], outcome: "held" };
   }
   const waiting: WaitingAlert = {
     botName: tag, watcherId: watcher.id, userId: watcher.userId, name: watcher.name,
-    alert, failedAt: now, tries: 0, refusals: 0, retryAt: before?.retryAt ?? null, sending: false,
+    alert, failedAt: now, tries: 0, refusals: 0, sending: false,
   };
   waitingAlerts.set(watcher.id, waiting);
   if (mustWait(waiting)) return { ids: [], outcome: "held" };

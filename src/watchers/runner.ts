@@ -15,7 +15,7 @@ import { checkWikiCommitter } from "./wiki-committer.ts";
 import { checkConsolidationGardener } from "./consolidation-gardener.ts";
 import { checkYouTubeDiscovery } from "./youtube-discovery.ts";
 import { shouldSkipWikiDraftingRun } from "./wiki-drafting.ts";
-import { markRunHealth, handleWatcherFailure, retryFailureAlerts, type RetryResult } from "./run-health.ts";
+import { markRunHealth, handleWatcherFailure, retryFailureAlerts, DEFAULT_NOTIFY_DEPS, type RetryStep } from "./run-health.ts";
 import { HEALTH_ALERT_SOURCE } from "./source-health.ts";
 import { alertRoute, digestSlots, itemMode } from "./alert-route.ts";
 import { X_ITEM_ID_PREFIX } from "./digest-items.ts";
@@ -441,7 +441,7 @@ async function writeIds(watcherId: string, ids: string[], write: (ids: string[])
 }
 
 /** Send the bot's failure alerts that wait, and record them as a run does. */
-export function sendWaitingFailureAlerts(api: Api, botName: string): Promise<RetryResult> {
+export function sendWaitingFailureAlerts(api: Api, botName: string): RetryStep {
   return retryFailureAlerts(api, botName, async (watcherId, ids) => {
     // Known until a later run has written them: one under way read the row without them, and
     // its own write takes them off again.
@@ -921,7 +921,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // DELIVERED — folded into the rolling window with the same slice the success
       // path uses, so an escalation the user has been sent is not re-sent hourly
       // for the rest of the episode.
-      const deliveredIds = await handleWatcherFailure(api, withUnwrittenIds(watcher), tag, errText, quietHours);
+      const deliveredIds = await handleWatcherFailure(api, watcher, tag, errText, quietHours, { ...DEFAULT_NOTIFY_DEPS, withKnownIds: withUnwrittenIds });
 
       // Still advance lastRunAt on failure to prevent retry storms
       try {

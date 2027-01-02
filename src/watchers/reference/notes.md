@@ -992,15 +992,24 @@ type, off the runner's `catch`:
   Telegram error or a quiet-hours hold it is kept in memory, one per watcher, and every
   scheduler tick tries it, in a step `failure_alerts` before the watchers. It follows no
   digest slot. Before, a daily row waited a day and an hourly row that worked again never told.
-  - It is sent outside the owner's quiet hours, and after the time a 429 asks for. No answer,
+  - The tick waits five seconds for the whole step (`LATE_SEND_WAIT_MS`), since grammY can wait
+    500 s for an answer. A send that is still out goes on behind the tick and ends as it would have in
+    time; until then no tick tries its alert again, and the step starts no other send. Its span stays
+    open and reads as unfinished, then gets the result, with `outlastedTick`. A shutdown waits
+    for it as for a tick.
+  - It is sent outside the owner's quiet hours, and after the time a 429 asks for. That wait
+    (`chatWaits`) is the chat's: it holds every failure alert of the bot to that owner, also a new
+    one, and it is over when the wall clock or the process's own clock says so. No answer,
     429 and 5xx are tried without a limit; any other error counts, and the fifth gives the alert
     up with one error line (`readSendError` in `send-error.ts`, the digests' rule too). No
     answer can mean that Telegram did take it, so it can come twice. A watcher that fails again
     after its alert was given up starts a new one.
   - The late message ends with the time of the failure, and with the time the watcher last
     worked when that is later. The activity row says «escalated late».
-  - When the watcher fails again meanwhile, the waiting alert takes the newest text and the tick
-    sends it. A new episode's alert replaces it, is tried at once, and keeps the 429's wait.
+  - When the watcher fails again meanwhile, the waiting alert takes the newest text and the next try
+    sends it. A new episode's alert replaces it and is tried at once, unless the chat must wait.
+  - The failure path looks up the known ids right before its send (`withKnownIds`): a late send
+    can have ended after the run read its row.
   - Dropped when the watcher is deleted or switched off, and by a restart.
   - The id goes on the row with `addNotifiedIds`, which appends in one statement, and stays in
     `unwrittenIds` until a run has written it: a run under way read the row without it.

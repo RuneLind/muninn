@@ -8,7 +8,7 @@ import {
 import { getTasksDueNow } from "../db/scheduled-tasks.ts";
 import { runWatchers, getDueWatchers, sendWaitingFailureAlerts } from "../watchers/runner.ts";
 import { hasDigestWork, sendDueDigests } from "../watchers/digest-sender.ts";
-import { hasFailureAlertsDue } from "../watchers/run-health.ts";
+import { botsSendingLateAlerts, hasFailureAlertsDue } from "../watchers/run-health.ts";
 import { TICK_TIMEOUT_MS } from "../watchers/timeout.ts";
 import { Tracer } from "../tracing/index.ts";
 import { runScheduledTasksFromList } from "./task-executor.ts";
@@ -85,14 +85,19 @@ export function stopScheduler(): void {
   intervals.clear();
 }
 
+/** A late failure alert can outlive its tick. */
+function pendingBots(): string[] {
+  const ticking = [...tickRunning.entries()].filter(([, v]) => v).map(([k]) => k);
+  return [...new Set([...ticking, ...botsSendingLateAlerts()])];
+}
+
 export async function waitForPendingTicks(timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const anyRunning = [...tickRunning.values()].some(Boolean);
-    if (!anyRunning) return;
+    if (pendingBots().length === 0) return;
     await Bun.sleep(200);
   }
-  const running = [...tickRunning.entries()].filter(([, v]) => v).map(([k]) => k);
+  const running = pendingBots();
   if (running.length > 0) {
     log.warn("Shutdown: timed out waiting for scheduler ticks: {bots}", { bots: running.join(", ") });
   }
@@ -165,12 +170,14 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
     //    watchers, so that one failing again now finds its alert sent.
     if (failureAlerts) {
       t?.start("failure_alerts");
-      const result = await sendWaitingFailureAlerts(api, botName);
-      t?.end("failure_alerts", { ...result }, result.failed > 0 ? "error" : "ok");
+      const step = sendWaitingFailureAlerts(api, botName);
+      // The span ends with the step, which can be after this tick: until then it reads as unfinished.
+      void step.ended.then((result) => t?.end("failure_alerts", { ...result }, result.failed > 0 ? "error" : "ok"));
+      if (!(await step.inTime)) t?.annotate("failure_alerts", { outlastedTick: true });
     }
 
     // 6. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after step 4
-    //    or 5: it can take minutes, and a later tick may have run those watchers meanwhile.
+    //    or 5: step 4 can take minutes and step 5 seconds, and a later tick may have run those watchers meanwhile.
     await runWatchers(api, botConfig, t?.context, digestWork || failureAlerts ? await getDueWatchers(botName) : dueWatchers);
 
     // 7. Interest-profile refresh (fire-and-forget). Keeps the profile that
