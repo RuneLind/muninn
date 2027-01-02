@@ -409,15 +409,34 @@ describe("a thread delete and the sweep at the same time", () => {
     expect(await links()).toEqual([[null, null], [null, null], [null, null]]);
   });
 
-  for (const table of ["messages", "activity_log", "jira_drafts"] as const) {
+  for (const table of ["messages", "activity_log"] as const) {
     test(`two sweeps of ${table} at once (an old and a new pod): both finish`, async () => {
       for (const [text, age] of [["a", 93], ["gate", 92], ["b", 91]] as const) {
-        await (table === "messages" ? message(text, age) : table === "jira_drafts" ? draft(text, age) : activity("message_in", text, age));
+        await (table === "messages" ? message(text, age) : activity("message_in", text, age));
       }
       const [gate] = await getDb()`SELECT id FROM ${getDb()(table)} ORDER BY created_at OFFSET 1 LIMIT 1`;
       const sweep = () => SWEEPS[table](WINDOW);
       expect(await behindGate(table, gate!.id as string, [sweep, sweep])).toEqual(["done", "done"]);
       expect(await texts(table)).toEqual([]);
+    });
+  }
+
+  // Two sweeps with one window normally run the same plan, so they lock in the same order
+  // with or without the rule. A new pod with a shorter window gets another plan:
+  // its many rows join by a scan of the table, the old pod's few by the index.
+  // Written newest first fails without the sweep's lock, oldest first without its order.
+  for (const written of ["newest", "oldest"] as const) {
+    test(`two sweeps of jira_drafts at once, an old pod and a new one with a shorter window, written ${written} first: both finish`, async () => {
+      const rows = [["b", 91], ["gate", 92], ["a", 93]] as const;
+      for (const [text, age] of written === "newest" ? rows : rows.toReversed()) await draft(text, age);
+      await getDb()`
+        INSERT INTO jira_drafts (bot_name, template, depth, notes, created_at)
+        SELECT 'bot1', 'task', 'full', CASE WHEN g % 4 = 0 THEN 'old' ELSE 'new' END, NOW() - make_interval(days => CASE WHEN g % 4 = 0 THEN 40 ELSE 1 END)
+        FROM generate_series(1, 4000) g`;
+      await getDb()`ANALYZE jira_drafts`;
+      const [gate] = await getDb()`SELECT id FROM jira_drafts WHERE notes = 'gate'`;
+      expect(await behindGate("jira_drafts", gate!.id as string, [() => cleanupOldJiraDrafts(WINDOW), () => cleanupOldJiraDrafts(30)])).toEqual(["done", "done"]);
+      expect([...new Set(await texts("jira_drafts"))]).toEqual(["new"]);
     });
   }
 

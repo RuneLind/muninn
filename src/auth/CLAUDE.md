@@ -556,7 +556,8 @@ PR D time, as §4 itself instructs: the Jira composer's PR 4 deleted every
 `threadId`, and `getJiraDraft` already joins `threads.user_id`. A column whose
 only justification has been deleted is one more thing to keep in step with the
 join. Residual, stated rather than hidden: deleting a thread takes its unsaved
-drafts with it, but a SAVED one stays, in the NULL-owner class.
+drafts with it, but a SAVED one stays, in the NULL-owner class, and so does an
+unsaved one whose thread was deleted before that rule.
 
 **A route that already read the row uses the verdict, not the guard.**
 `decideResourceAccess` over an owner in hand (`ownsJiraDraft`, `ownsResourceRow`)

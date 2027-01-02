@@ -75,7 +75,7 @@ export async function createJiraDraft(input: CreateJiraDraftInput): Promise<stri
   const { threadId } = input;
   const columns = sql`bot_name, template, depth, notes, extra, status, source, thread_id`;
   const values = sql`${input.botName}, ${input.template}, ${input.depth}, ${input.notes}, ${input.extra}, 'generating', ${input.source}`;
-  const [row] = threadId
+  const [row] = threadId !== undefined
     ? await sql`
         WITH thread AS (SELECT id FROM threads WHERE id = ${threadId} FOR KEY SHARE)
         INSERT INTO jira_drafts (${columns}) SELECT ${values}, id FROM thread
@@ -299,8 +299,8 @@ function toView(row: JiraDraftRow): JiraDraftView {
  * copy on this row would then label the «Juster i samtalen» link with a title
  * that no longer exists. A LEFT join is also what keeps a SAVED draft readable
  * after its thread is deleted (there is deliberately no FK; the delete takes the
- * unsaved ones) — `thread_name` comes back
- * null and the view reports the draft without a name, rather than not at all.
+ * unsaved ones) — `thread_name` comes back null and the view reports the draft
+ * without a name, rather than not at all.
  *
  * The thread's OWNER rides the same join, for the same reason it is not stored:
  * one row, one source of truth. It is what puts `user=` on the deep link — see
@@ -426,9 +426,10 @@ export interface ListJiraDraftsOptions {
  * index cannot serve.
  *
  * **`savedOnly` is the whole reason `saved_at` exists.** Every 🧾 click mints a
- * row, which goes only with its thread or by `CHAT_TEXT_RETENTION_DAYS`, so the
- * unfiltered list is mostly attempts nobody kept; the page defaults to the kept
- * ones and the all-attempts toggle asks for the rest.
+ * row, and an unsaved one stays until its thread is deleted or
+ * `CHAT_TEXT_RETENTION_DAYS` takes it, so the unfiltered list is mostly attempts
+ * nobody kept; the page defaults to the kept ones and the all-attempts toggle
+ * asks for the rest.
  *
  * Three things are computed in SQL rather than in TypeScript, all for the same
  * reason — the alternative is shipping the wide payload to throw it away:

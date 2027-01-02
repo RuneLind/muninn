@@ -411,14 +411,14 @@ function forgetDeletedThread(threadId: string): void {
   forgetThreadText(threadId);
 }
 
-/** Cascade-delete a thread's memories → messages → activity copies → unsaved Jira drafts → thread row within a tx, then
- *  re-activate the "main" thread if the deleted one was active. The FK from
- *  memories → messages is ON DELETE SET NULL, so the memories go first or stay
- *  unlinked. Lock order (`src/db/CLAUDE.md`, "Lock order"): the thread row, which
- *  the caller holds `FOR UPDATE`, its wiki turns, its messages. A wiki turn storing a message
- *  on it waits, so no message lands after the message delete and loses its
- *  thread to the row's `ON DELETE SET NULL`. `threadId` is the id the row
- *  returned, never the caller's: `activity_log` holds it as text. */
+/** Cascade-delete a thread's memories → messages → activity copies → unsaved
+ *  Jira drafts → thread row within a tx, then re-activate the "main" thread if
+ *  the deleted one was active. The FK from memories → messages is ON DELETE SET
+ *  NULL, so the memories go first or stay unlinked. Lock order: `src/db/CLAUDE.md`, "Lock order". The caller holds the
+ *  thread row `FOR UPDATE`, so a wiki turn storing a message on it waits, and no
+ *  message lands after the message delete and loses its thread to the row's
+ *  `ON DELETE SET NULL`. `threadId` is the id the row returned, never the
+ *  caller's: `activity_log` holds it as text. */
 async function cascadeDeleteThread(
   tx: Sql,
   threadId: string,

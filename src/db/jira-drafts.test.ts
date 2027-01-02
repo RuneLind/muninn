@@ -96,6 +96,30 @@ describe("a draft whose thread is deleted", () => {
     expect([await late, await createJiraDraft(input(thread.id))]).toEqual([null, null]);
     expect(await count()).toBe(0);
   });
+
+  test("an empty thread id is refused like any other that is no id, never stored as a draft without a thread", async () => {
+    for (const id of ["", "not-an-id"]) {
+      expect(await createJiraDraft(input(id)).catch((e: unknown) => String(e))).toContain("invalid input syntax for type uuid");
+    }
+    expect(await count()).toBe(0);
+  });
+
+  test("a draft and a message in the same thread do not wait for each other", async () => {
+    const thread = await createThread("u1", "bot1", "work");
+    let outcome = "";
+    let made!: Promise<unknown>;
+    await getDb().begin(async (tx) => {
+      // The message's foreign key holds its thread until this commits.
+      await tx`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES ('u1', 'bot1', 'user', 'm', ${thread.id})`;
+      made = createJiraDraft(input(thread.id)).then((id) => { outcome ||= id ? "made" : "refused"; });
+      for (let i = 0; i < 2000 && !outcome; i++) {
+        const [row] = await getDb()`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (row!.n > 0) outcome ||= "waits for the message";
+      }
+    });
+    await made;
+    expect(outcome).toBe("made");
+  });
 });
 
 /**
