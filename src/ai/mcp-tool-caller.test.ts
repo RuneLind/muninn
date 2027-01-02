@@ -31,6 +31,15 @@ test("a timed-out connect closes the child it spawned", async () => {
   expect(alive(pid)).toBe(false);
 }, 10_000);
 
+test.each(["http", "sse"])("an %s address that is not valid is refused without the address", async (type) => {
+  for (const url of ["http://mcp.test:nokkelen/a", "mcp.test/a?key=nokkelen"]) {
+    const err = await connectToServer(`caller-test-${crypto.randomUUID()}`, "t", { type, url }).catch((e) => e);
+    expect(err.message).toBe(`invalid url for ${type}`);
+    expect(err.cause).toBeUndefined();
+    expect(Bun.inspect(err) + err.stack).not.toMatch(/nokkelen|mcp\.test/);
+  }
+});
+
 test("a connection whose child dies, or that is disconnected, is no longer reported connected", async () => {
   const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
   const pidFile = join(dir, "pid");

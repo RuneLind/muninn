@@ -15,7 +15,7 @@ import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import type { ConnectorType } from "../bots/config.ts";
 import { runsOn } from "../utils/abort.ts";
 import { trackProcessGroup } from "../utils/run-proc.ts";
-import { resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
+import { mcpUrl, resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
 
 /** How long each step of a close waits: the end of stdin, SIGTERM, a late session id, the DELETE. */
 const CLOSE_STEP_MS = 2_000;
@@ -32,13 +32,29 @@ const fillIn = (text: string) =>
 const fillInAll = (map: Record<string, string> | undefined) =>
   Object.fromEntries(Object.entries(map ?? {}).map(([k, v]) => [k, fillIn(v)]));
 
+const validHeader = (name: string, value: string): boolean => {
+  try {
+    return !!new Headers([[name, value]]);
+  } catch {
+    return false;
+  }
+};
+
+/** `fetch` would quote the whole value, which can hold a key, and so can a name that is not valid: `x-key: <key>`. */
+function checkHeaders(headers: Record<string, string>, type: string | undefined): void {
+  for (const [name, value] of Object.entries(headers)) {
+    if (!validHeader(name, "")) throw new Error(`invalid header name for ${type}`);
+    if (!validHeader(name, value)) throw new Error(`invalid header ${name} for ${type}`);
+  }
+}
+
 /**
  * How a bot's connector reaches a `.mcp.json` entry. The Claude ones (measured
  * with CLI 2.1.353 and the Agent SDK) fill in variables and start every stdio
  * server in the bot folder, and go from HTTP to SSE ({@link refusesHttp}, 2.1.358 and the SDK's 2.1.352);
  * the CLI alone knows `streamable-http`, which the other connectors' own code
  * drops. `openai-compat` sends no headers and speaks Streamable HTTP to `sse`
- * entries too. Throws on an entry with no url or command.
+ * entries too. Throws on an entry with no url or command, or a url or header that is not valid.
  */
 export function mcpTarget(raw: RawMcpServerEntry, botDir: string, connector: ConnectorType = "claude-cli"): McpTarget {
   const claude = connector === "claude-cli" || connector === "claude-sdk";
@@ -47,9 +63,11 @@ export function mcpTarget(raw: RawMcpServerEntry, botDir: string, connector: Con
     : raw;
   const http = entry.type === "http" || (connector === "claude-cli" && entry.type === "streamable-http");
   if (http || entry.type === "sse") {
-    if (!entry.url) throw new Error(`missing url for ${entry.type}`);
     const bare = connector === "openai-compat";
-    return { url: new URL(entry.url), sse: !http && !bare, orSse: http && claude, headers: bare ? {} : entry.headers ?? {} };
+    const headers = bare ? {} : entry.headers ?? {};
+    const url = mcpUrl(entry);
+    checkHeaders(headers, entry.type);
+    return { url, sse: !http && !bare, orSse: http && claude, headers };
   }
   if (!entry.command) throw new Error("missing command");
   return {

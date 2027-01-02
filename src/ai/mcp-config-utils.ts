@@ -24,6 +24,14 @@ export interface RawMcpServerEntry {
   headers?: Record<string, string>;
 }
 
+/** A remote entry's address. `new URL` would quote it in its error, and it can hold a key. */
+export function mcpUrl({ type, url }: RawMcpServerEntry): URL {
+  if (!url) throw new Error(`missing url for ${type}`);
+  const parsed = URL.parse(url);
+  if (!parsed) throw new Error(`invalid url for ${type}`);
+  return parsed;
+}
+
 export interface RawMcpJsonFile {
   mcpServers?: Record<string, RawMcpServerEntry>;
 }

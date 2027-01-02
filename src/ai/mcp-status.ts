@@ -5,7 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { BotConfig, ConnectorType } from "../bots/config.ts";
-import { resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
+import { mcpUrl, resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
 import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { getLog } from "../logging.ts";
 import { loggedError } from "../observability/logged-error.ts";
@@ -150,12 +150,9 @@ interface ProbeOk {
   collectionsError?: string;
 }
 
-/** The transport a probe opens; throws on an entry with no url or command. */
+/** The transport a probe opens; throws on an entry with no url or command, or a url that is not valid. */
 function probeTransport(entry: RawMcpEntry, botDir: string): Transport {
-  if (entry.type === "http" || entry.type === "sse") {
-    if (!entry.url) throw new Error(`missing url for ${entry.type}`);
-    return new StreamableHTTPClientTransport(new URL(entry.url));
-  }
+  if (entry.type === "http" || entry.type === "sse") return new StreamableHTTPClientTransport(mcpUrl(entry));
   if (!entry.command) throw new Error("missing command");
   return new StdioClientTransport({
     command: entry.command,
