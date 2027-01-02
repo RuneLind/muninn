@@ -34,15 +34,20 @@
  *   send; a thread that is gone clears the card back to «Summarize» with a
  *   note, and a permanent refusal (or reads failing past the bound) ends its
  *   running turns as errors with that message, or says it in the note when
- *   none runs, so the follow-up box or «Summarize» is there. Known gap
- *   (deferred): a held card whose due read or stream finds it not live (an
- *   Ask or start view took the pane) stops for good, and stays «Still
- *   running» when Back puts it on the page again.
+ *   none runs, so the follow-up box or «Summarize» is there. A held card
+ *   whose thread read or stream finds it not live (an Ask or start view took
+ *   the pane) stops, and reads again when Back puts it on the page
+ *   (`resumeReads`). Known gaps (deferred), while it is not live: mentions
+ *   that land are never drawn (it stays on «Searching the wiki…»), and a send
+ *   that ends, or starts or stops waiting, is not painted (a refused one
+ *   still reads as running).
  * - **Ordering (class check C):** one read at a time and one timer. A send,
  *   a newer read and the card's drop each stop the reads before them
  *   (`stopReads`: the timer cleared, the read in flight aborted), and a read
  *   applies nothing once aborted, so no answer older than a send lands
- *   after it.
+ *   after it. «Summarize» is off until the first read has come back, so a
+ *   click does not pay for a summary the key already has; a failed read
+ *   turns it on.
  */
 
 import { copyText } from "./copy-path.ts";
@@ -82,8 +87,9 @@ export interface KeyTraceDeps {
   /** The mentions route answers this viewer (the reader payload's `mentions`). */
   mentionsOn(): boolean;
   /** Puts an inline card at `range` (the selection menu's `placeInlineCard`);
-   *  `onDrop` runs once when the card leaves for good. */
-  place(range: Range | null, html: string, onDrop?: () => void): HTMLElement | null;
+   *  `onDrop` runs once when the card leaves for good, `onBack` each time a
+   *  render has put it back. */
+  place(range: Range | null, html: string, onDrop?: () => void, onBack?: () => void): HTMLElement | null;
   /** The card is on the page, or out for a render of its page (`inlineCardLive`). */
   live(card: Element): boolean;
 }
@@ -122,6 +128,9 @@ interface TraceState {
   pollCtl: AbortController | null;
   /** Failed reads in a row since the last read that worked or the last send (`tracePollStep`). */
   pollFailures: number;
+  /** A read has come back, with any answer, since the card opened, its user
+   *  changed or a send was refused busy: «Summarize» is off until then. */
+  looked: boolean;
   dropped: boolean;
 }
 
@@ -180,7 +189,7 @@ function paintTurns(st: TraceState): void {
   if (sum) sum.hidden = started;
   const follow = st.card.querySelector<HTMLFormElement>(".wiki-trace-follow");
   if (follow) follow.hidden = !started || running;
-  for (const b of Array.from(st.card.querySelectorAll<HTMLButtonElement>("[data-trace-summarize], .wiki-trace-follow button"))) b.disabled = st.busy;
+  for (const b of Array.from(st.card.querySelectorAll<HTMLButtonElement>("[data-trace-summarize], .wiki-trace-follow button"))) b.disabled = st.busy || (b === sum && !st.looked);
   syncTraceSend(st.card, st.busy);
 }
 
@@ -238,8 +247,13 @@ async function loadThread(st: TraceState): Promise<void> {
     read = { kind: "unreachable" };
   }
   if (st.pollCtl === ctl) st.pollCtl = null;
-  // Superseded (a send, a newer read) or dropped: the answer is older than the card's state.
+  // Superseded (a send, a newer read) or dropped: the answer is older than the
+  // card's state. Not live (an Ask view has the pane): `resumeReads` asks again.
   if (ctl.signal.aborted || !live(st)) return;
+  if (!st.looked) {
+    st.looked = true;
+    if (!thread) paintTurns(st);
+  }
   if (readUser) {
     st.userId = readUser; // R1
     st.userListed = readListed;
@@ -272,6 +286,15 @@ async function loadThread(st: TraceState): Promise<void> {
       paintTurns(st);
     } else traceNote(st, step.message, true);
   }
+}
+
+/** The card is back on its page. A thread read or a stream that found it not
+ *  live has stopped for good: a turn still running, or a thread not read yet,
+ *  is read again. */
+function resumeReads(st: TraceState): void {
+  // No «Summarize» in the card: the mentions are not drawn, or there is no agent.
+  if (st.busy || st.poll || st.pollCtl || !st.card.querySelector("[data-trace-summarize]")) return;
+  if (!st.looked || st.turns.some((t) => t.state === "running")) void loadThread(st);
 }
 
 /** `onStart` runs once the send passes its checks, before anything else: the
@@ -357,6 +380,7 @@ async function send(st: TraceState, question: string, onStart?: () => void): Pro
   if (ctl.signal.aborted || !live(st)) return;
   if (busyRead) {
     st.turns = st.turns.filter((t) => t !== turn);
+    st.looked = false; // the key has a thread this card has not read
     paintTurns(st);
     await loadThread(st);
     return;
@@ -385,10 +409,12 @@ export function openTrace(key: string, range: Range | null): HTMLElement | null 
   let st: TraceState | null = null;
   const card = d.place(range, inlineCardHtml("trace", key, `<div class="wiki-discuss-status"><span class="spinner"></span><span>Searching the wiki…</span></div>`, null), () => {
     if (st) dropTrace(st);
+  }, () => {
+    if (st) resumeReads(st);
   });
   if (!card) return null;
   card.setAttribute("data-trace-key", key);
-  const state: TraceState = (st = { key, wiki: d.wiki(), card, turns: [], discussionId: null, userId: null, userListed: false, busy: false, ctl: null, poll: null, pollCtl: null, pollFailures: 0, dropped: false });
+  const state: TraceState = (st = { key, wiki: d.wiki(), card, turns: [], discussionId: null, userId: null, userListed: false, busy: false, ctl: null, poll: null, pollCtl: null, pollFailures: 0, looked: false, dropped: false });
   openTraces.add(state);
   traces.set(card, state);
   void (async () => {
@@ -505,7 +531,7 @@ export function initKeyTrace(d: KeyTraceDeps): void {
     live: (bot) => ofBot(bot).some((st) => st.busy || st.turns.some((t) => t.state === "running")),
     reset: (bot) => {
       for (const st of ofBot(bot)) {
-        Object.assign(st, { discussionId: null, userId: null, userListed: false, turns: [] });
+        Object.assign(st, { discussionId: null, userId: null, userListed: false, turns: [], looked: false });
         paintTurns(st);
         void loadThread(st);
       }
