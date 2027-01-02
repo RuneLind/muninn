@@ -65,8 +65,8 @@ describe("buildGardenerSeams — room for the two list answers", () => {
     await seams.callCluster("p");
     await seams.callDocPageMap("p");
     expect(asked).toEqual([
-      { source: "wiki_gardener_cluster", maxTokens: 16_000, timeoutMs: 180_000 },
-      { source: "wiki_gardener_map", maxTokens: 16_000, timeoutMs: 180_000 },
+      { source: "wiki_gardener_cluster", maxTokens: 32_000, timeoutMs: 180_000 },
+      { source: "wiki_gardener_map", maxTokens: 32_000, timeoutMs: 180_000 },
     ]);
   });
 });

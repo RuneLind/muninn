@@ -1132,10 +1132,10 @@ target-resolve → **map (pass-1)** → draft → shape-gate → persist → not
 - **Cluster** (`cluster.ts`): one Haiku call (`callHaikuWithFallback`, `source:
   "wiki_gardener_cluster"`) with the interest profile injected augment-only.
   Output JSON clusters `{topicKey, kind, domain, label, docIds[], rationale}`.
-  This call and the map call below ask for 16,000 tokens and 180 s
+  This call and the map call below ask for 32,000 tokens and 180 s
   (`GARDENER_ANSWER_ROOM`): thinking counts inside the limit, and at the router's
   4,096 all 21 cluster answers from 2026-09-06 to 2026-12-28 were cut, which read as
-  21 weeks with nothing to propose.
+  runs with nothing to propose. Measured 2027-01-02: 84 documents took 14,839 tokens.
   **An answer that could not be read is not an empty list.** `parseClusters` and
   `parseDocPageMap` return null for no JSON, no list, or a list with no usable entry.
   A run that then ends with no draft throws ("the model gave no readable answer about

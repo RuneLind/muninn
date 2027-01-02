@@ -200,10 +200,11 @@ export interface GardenerSeamContext {
 
 /**
  * Room for the cluster and map answers. Thinking counts inside `maxTokens`, and at the default 4,096
- * all 21 cluster answers from 2026-09-06 to 2026-12-28 were cut before the list was done. The two go
- * together: at the measured 250 tokens a second, 16,000 take longer than the default 60 seconds.
+ * all 21 cluster answers from 2026-09-06 to 2026-12-28 were cut before the list was done. Measured
+ * 2027-01-02: 84 documents took 14,839 tokens and 55 seconds, so a full answer needs more than the
+ * default 60 seconds too.
  */
-const GARDENER_ANSWER_ROOM = { maxTokens: 16_000, timeoutMs: 180_000 } as const;
+const GARDENER_ANSWER_ROOM = { maxTokens: 32_000, timeoutMs: 180_000 } as const;
 
 export function buildGardenerSeams(ctx: GardenerSeamContext): SharedGardenerSeams {
   const { botConfig, config, apiUrl, wikiDir, profileUserId, tracer } = ctx;
