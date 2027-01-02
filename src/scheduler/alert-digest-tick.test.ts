@@ -12,6 +12,7 @@ import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { AlertToHold } from "../db/held-alerts.ts";
 import { makeGoal, makeScheduledTask, makeWatcher } from "../test/fixtures.ts";
+import { readAlerts } from "../watchers/format-alerts.ts";
 import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
 import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
 
@@ -452,7 +453,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     expect([tries, texts(), await healthIds(id)]).toEqual([3, [], []]);
     await minutes(1);
     expect([texts().length, (await healthIds(id)).length]).toEqual([1, 1]);
-    expect(texts()[0]).toMatch(/has failed <b>1 run<\/b>[\s\S]*This message is late: the failure was on 10 Jun 08:01\.$/);
+    expect(texts()[0]).toMatch(/This message is late: it was written on 10 Jun 08:01, when the watcher failed\.\n[\s\S]*has failed <b>1 run<\/b>/);
     expect(activity).toEqual([expect.stringContaining("escalation not delivered"), 'Watcher "Harbour news" escalated late: 1 failure alert(s) sent']);
     expect(await spans("failure_alerts", 3)).toEqual([
       { status: "error", alertsSent: 0, failed: 1, error: expect.stringContaining("Network request") },
@@ -472,7 +473,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     for (let i = 0; i < 3; i++) await runs(id, true);
     await runs(id, false); // the retry before this run is refused
     await minutes(1);
-    expect(texts()).toEqual([expect.stringMatching(/3 runs in a row[\s\S]*the failure was on 10 Jun 08:03\. It has worked again since, on 10 Jun 08:04\.$/)]);
+    expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:03,[\s\S]*3 runs in a row[\s\S]*\nThe watcher has worked again since, on 10 Jun 08:04\.$/)]);
     await minutes(3);
     expect(texts().length).toBe(1);
   });
@@ -485,7 +486,88 @@ describe("an alert that a watcher failed and that did not get out", () => {
     answers = [noNetwork()];
     await runs(id, true);
     await minutes(1);
-    expect(texts()).toEqual([expect.stringMatching(/It has worked again since, on 10 Jun 08:04\. Its latest run failed again\.$/)]);
+    expect(texts()).toEqual([expect.stringMatching(/The watcher has worked again since, on 10 Jun 08:04\. Its latest run failed again\.$/)]);
+  });
+
+  describe("is read from top to bottom:", () => {
+    const LATE = "This message is late: it was written on 10 Jun 08:01, when the watcher failed.";
+    const FAILED = "⚠️ **Watcher failing** — `Harbour news` has failed **1 run** and last completed a run 1h ago.\ninvented: no news";
+    const STILL = "It is still scheduled and still retrying — but assume anything it watches has gone unreported since then.";
+    /** The alert waits since 08:01, after a run that worked an hour before. */
+    const waits = async () => {
+      const id = await news();
+      setSystemTime(new Date(SLOT - HOUR));
+      await runs(id, false);
+      setSystemTime(new Date(SLOT + 30_000));
+      answers = [noNetwork()];
+      await runs(id, true);
+      return id;
+    };
+    /** The stored message: as it was sent, before Telegram's own marks. */
+    const message = async () => {
+      const rows = await getDb()`SELECT content FROM messages WHERE bot_name = ${bot.name} AND source = 'watcher:health'`;
+      expect([rows.length, texts().length]).toEqual([1, 1]);
+      return rows[0]!.content as string;
+    };
+    const reads = async (...lines: string[]) => {
+      const text = await message();
+      expect(text).toBe(`\u{1F4F0} **Harbour news**\n \u{1F534} ${lines.join("\n")}`);
+      expect(readAlerts(text)).toEqual([{ urgency: "high", text: lines.join("\n") }]);
+    };
+
+    test("sent at once", async () => {
+      const id = await news();
+      setSystemTime(new Date(SLOT - HOUR));
+      await runs(id, false);
+      setSystemTime(new Date(SLOT + 30_000));
+      await runs(id, true);
+      await reads(FAILED, STILL);
+    });
+
+    test("late", async () => {
+      await waits();
+      await minutes(1);
+      await reads(LATE, FAILED, STILL);
+    });
+
+    test("late, and the watcher has a new name", async () => {
+      const id = await waits();
+      await getDb()`UPDATE watchers SET name = 'Pier news' WHERE id = ${id}`;
+      await minutes(1);
+      await reads(LATE, FAILED, STILL);
+      expect((await healthIds(id))[0]).toStartWith("watcher-health:Harbour news:");
+      expect(activity.at(-1)).toBe('Watcher "Harbour news" escalated late: 1 failure alert(s) sent');
+    });
+
+    test("late, and the watcher has worked again", async () => {
+      const id = await waits();
+      answers = [noNetwork()];
+      await runs(id, false);
+      await minutes(1);
+      await reads(LATE, FAILED, "The watcher has worked again since, on 10 Jun 08:02.");
+    });
+
+    test("late, and the watcher has worked again and then failed", async () => {
+      const id = await waits();
+      await getDb()`UPDATE watchers SET interval_ms = ${HOUR} WHERE id = ${id}`; // one failure is no new alert
+      answers = [noNetwork()];
+      await runs(id, false);
+      answers = [noNetwork()];
+      await runs(id, true);
+      await minutes(1);
+      await reads(LATE, FAILED, "The watcher has worked again since, on 10 Jun 08:02. Its latest run failed again.");
+    });
+
+    test("late, and the watcher's state cannot be read", async () => {
+      await waits();
+      await getDb()`ALTER TABLE watcher_snapshots RENAME TO watcher_snapshots_away`;
+      try {
+        await minutes(5);
+      } finally {
+        await getDb()`ALTER TABLE watcher_snapshots_away RENAME TO watcher_snapshots`;
+      }
+      await reads(LATE, FAILED, STILL, "Whether it has worked again since could not be read.");
+    });
   });
 
   test("waits out the owner's quiet hours, with no work at night", async () => {
@@ -501,6 +583,58 @@ describe("an alert that a watcher failed and that did not get out", () => {
     expect((await spans("scheduler_tick", 1)).length).toBe(1);
     await minutes(1);
     expect([tries, texts().length, (await healthIds(id)).length]).toEqual([2, 1, 1]);
+  });
+
+  test("waits for the morning when the first failure is in the quiet hours", async () => {
+    const id = await saveWatcher({ ...makeWatcher({ userId: USER, botName: bot.name, name: "Commits", intervalMs: DAILY }), type: "wiki-committer" });
+    await quietFrom22();
+    setSystemTime(new Date(at2158 + HOUR));
+    await runs(id, true);
+    expect([tries, activity]).toEqual([0, [expect.stringContaining("escalation not delivered")]]);
+    setSystemTime(new Date(SLOT + 23 * HOUR)); // 07:00
+    await minutes(1);
+    expect([tries, texts().length, (await healthIds(id)).length]).toEqual([1, 1, 1]);
+  });
+
+  test("is sent by its own bot only", async () => {
+    const id = await news();
+    answers = [noNetwork()];
+    await runs(id, true);
+    await minutes(3, { ...bot, name: `${bot.name}-other` } as BotConfig);
+    expect(tries).toBe(1);
+    await minutes(1);
+    expect([tries, texts().length]).toEqual([2, 1]);
+  });
+
+  test("goes out by Oslo's clock when the owner's time zone does not exist", async () => {
+    await settingsDb.upsertUserSettings(USER, { quietStart: 22, quietEnd: 7, timezone: "Harbour/Nowhere" });
+    const id = await news();
+    answers = [noNetwork()];
+    setSystemTime(new Date(at2158));
+    await runs(id, true);
+    setSystemTime(new Date(at2158 + HOUR));
+    await minutes(1);
+    expect([tries, texts()]).toEqual([1, []]);
+    setSystemTime(new Date(SLOT + 23 * HOUR)); // 07:00
+    await minutes(1);
+    expect(texts()).toEqual([expect.stringContaining("written on 10 Jun 21:59,")]);
+  });
+
+  test.each(["switched off", "told of its news by another tick"])("a due watcher that is %s during the late send does not tell it", async (what) => {
+    const late = await news();
+    answers = [noNetwork()];
+    await runs(late, true);
+    newsFails = false;
+    const due = await pier(USER, "Pier news");
+    let answer!: (refusal: null) => void;
+    answers = [new Promise((resolve) => (answer = resolve))];
+    const ended = minutes(1);
+    for (let i = 0; i < 400 && tries < 2; i++) await Bun.sleep(5);
+    if (what === "switched off") await watchersDb.toggleWatcher(due, false);
+    else await watchersDb.addNotifiedIds(due, ["n1"]);
+    answer(null);
+    await ended;
+    expect([tries, texts().length, sent.length]).toEqual([2, 1, 1]);
   });
 
   describe("and whose watcher is run by hand in the quiet hours", () => {
@@ -523,7 +657,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     test("goes out at once with the newest text, and once", async () => {
       const id = await waitsSinceTheEvening(noNetwork());
       await byHand(id);
-      expect([tries, texts()]).toEqual([2, [expect.stringMatching(/has failed <b>2 runs in a row<\/b>(?![\s\S]*This message is late)/)]]);
+      expect([tries, texts()]).toEqual([2, [expect.stringMatching(/^(?![\s\S]*This message is late)[\s\S]*has failed <b>2 runs in a row<\/b>/)]]);
       expect((await healthIds(id)).length).toBe(1);
       await byHand(id);
       await byHand(id);
@@ -538,7 +672,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await minutes(3);
       expect([tries, texts(), activity]).toEqual([2, [], [expect.stringContaining("escalation not delivered")]]);
       await untilMorning();
-      expect(texts()).toEqual([expect.stringMatching(/2 runs in a row[\s\S]*the failure was on 10 Jun 23:00\.$/)]);
+      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 23:00,[\s\S]*2 runs in a row/)]);
     });
 
     test("is given up when that send is the fifth refusal", async () => {
@@ -609,7 +743,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       expect((await spans("failure_alerts", 2))[1]).toEqual({ status: "error", alertsSent: 0, failed: 1, error: expect.stringContaining("watcher_snapshots") });
       await readable();
       await minutes(1);
-      expect(texts()).toEqual([expect.stringMatching(/It has worked again since, on 10 Jun 08:02\.$/)]);
+      expect(texts()).toEqual([expect.stringMatching(/The watcher has worked again since, on 10 Jun 08:02\.$/)]);
     });
 
     test("goes out at the fifth read that fails, and says so", async () => {
@@ -618,7 +752,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await minutes(4);
       expect(texts()).toEqual([]);
       await minutes(1);
-      expect(texts()).toEqual([expect.stringMatching(/the failure was on 10 Jun 08:01\. Whether it has worked again since could not be read\.$/)]);
+      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:01,[\s\S]*\nWhether it has worked again since could not be read\.$/)]);
       expect((await healthIds(id)).length).toBe(1);
     });
 
@@ -684,7 +818,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     await runs(id, true);
     await runs(id, true); // the same episode
     await minutes(2);
-    expect(texts()).toEqual([expect.stringMatching(/2 runs in a row[\s\S]*the failure was on 10 Jun 08:02\.$/)]);
+    expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:02,[\s\S]*2 runs in a row/)]);
   });
 
   test("gives way to the alert of a new episode, and a wait Telegram asked for still holds", async () => {
@@ -695,7 +829,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
     await runs(id, true);
     expect([tries, texts()]).toEqual([2, []]); // the alert, and the news of the run that worked
     await minutes(3);
-    expect(texts()).toEqual([expect.stringMatching(/the failure was on 10 Jun 08:03\.$/)]);
+    expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:03,/)]);
   });
 
   test("is not told twice when its id could not be written", async () => {
@@ -904,7 +1038,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await minutes(1);
       expect(tries).toBe(before);
       await minutes(1);
-      expect(texts()).toEqual([expect.stringMatching(/the failure was on 10 Jun 08:04\.$/)]);
+      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:04,/)]);
     });
 
     test("a failure meanwhile gives the next try its text", async () => {
@@ -915,7 +1049,7 @@ describe("an alert that a watcher failed and that did not get out", () => {
       await runs(id, true);
       await answerWith(noNetwork());
       await minutes(1);
-      expect(texts()).toEqual([expect.stringMatching(/2 runs in a row[\s\S]*the failure was on 10 Jun 08:03\.$/)]);
+      expect(texts()).toEqual([expect.stringMatching(/written on 10 Jun 08:03,[\s\S]*2 runs in a row/)]);
     });
   });
 

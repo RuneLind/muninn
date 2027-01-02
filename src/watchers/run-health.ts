@@ -188,6 +188,9 @@ export function runHealthAlertId(
   return `watcher-health:${watcherName}:${RUN_HEALTH_ENTRY}:${episode}:${bucket}`;
 }
 
+/** The end of every alert's text. {@link lateSummary} takes it off when it is no longer so. */
+const STILL_FAILING = "\nIt is still scheduled and still retrying — but assume anything it watches has gone unreported since then.";
+
 export function buildRunHealthAlert(
   watcherName: string,
   h: SourceHealth,
@@ -213,7 +216,7 @@ export function buildRunHealthAlert(
         `⚠️ **Watcher failing** — \`${watcherName}\` has failed **${runs}** ` +
         `and ${since}.` +
         (h.detail ? `\n${h.detail}` : "") +
-        `\nIt is still scheduled and still retrying — but assume anything it watches has gone unreported since then.`,
+        STILL_FAILING,
       urgency: "high",
     },
   ];
@@ -608,13 +611,14 @@ async function sendWaiting(
         continue;
       }
       const { alert, failedAt } = waiting; // one failure's text and time, also when a newer one comes now
-      const note = await lateNote(waiting, failedAt, timeZone);
+      const late = { ...alert, summary: await lateSummary(waiting, alert.summary, failedAt, timeZone) };
+      const asNamed = { ...watcher, name: waiting.name }; // the text has that name, also after a rename
       // An overlapping tick, a newer failure or a 429 may have come during the reads above.
       if (tickWentOn() || waiting.sending || mustWait(waiting) || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
       tried.add(waiting.watcherId);
       let recorded: Promise<void> | undefined;
       const sent = await trySend(waiting, async () => {
-        const out = await deliverFailureAlerts(api, watcher, botName, [{ ...alert, summary: `${alert.summary}\n${note}` }], false, DEFAULT_NOTIFY_DEPS, true);
+        const out = await deliverFailureAlerts(api, asNamed, botName, [late], false, DEFAULT_NOTIFY_DEPS, true);
         // Here, so that its id is known before the alert stops waiting.
         if (out.ids.length > 0) recorded = record(waiting.watcherId, out.ids);
         return out;
@@ -638,23 +642,23 @@ async function sendWaiting(
 /** Failed reads of a watcher's health before its late alert goes out without it. One comes a minute. */
 const MAX_UNREAD = 5;
 
-/** When the failure was, and whether the watcher has worked since. Throws when that cannot be read, at
- *  most {@link MAX_UNREAD} - 1 times in a row: the alert then waits for the next tick. */
-async function lateNote(waiting: WaitingAlert, failedAt: number, timeZone: string): Promise<string> {
+/** The text of a late alert: first when it was written, last what has come since. Throws when that
+ *  cannot be read, at most {@link MAX_UNREAD} - 1 times in a row: the alert then waits for the next tick. */
+async function lateSummary(waiting: WaitingAlert, summary: string, failedAt: number, timeZone: string): Promise<string> {
   const when = shortDateTime(timeZone);
-  const late = `This message is late: the failure was on ${when(failedAt)}.`;
+  const text = `This message is late: it was written on ${when(failedAt)}, when the watcher failed.\n${summary}`;
   let health: SourceHealth | undefined;
   try {
     health = await readRunHealth(waiting.watcherId);
     waiting.unread = 0;
   } catch (err) {
     if (++waiting.unread < MAX_UNREAD) throw err;
-    return `${late} Whether it has worked again since could not be read.`;
+    return `${text}\nWhether it has worked again since could not be read.`;
   }
   // A seeded time is that of any run, also a failed one.
-  if (!health?.lastOkAt || health.seeded || health.lastOkAt <= failedAt) return late;
+  if (!health?.lastOkAt || health.seeded || health.lastOkAt <= failedAt) return text;
   const failing = health.outcome === "ok" ? "" : " Its latest run failed again.";
-  return `${late} It has worked again since, on ${when(health.lastOkAt)}.${failing}`;
+  return `${text.slice(0, -STILL_FAILING.length)}\nThe watcher has worked again since, on ${when(health.lastOkAt)}.${failing}`;
 }
 
 /** Send the alert of a failed run, or leave it waiting. Nothing is awaited between the look at the known
