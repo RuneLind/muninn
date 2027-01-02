@@ -366,7 +366,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // nothing fails instead: `[]` would read as a week with nothing to propose.
   const gap = unread.length > 0 ? `the model gave no readable answer about ${unread.join(" and ")}` : null;
   if (resolved.length === 0) {
-    if (gap) throw new Error(gap);
+    if (gap && !deps.shouldAbort?.()) throw new Error(gap);
     return [];
   }
 

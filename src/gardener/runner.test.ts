@@ -1042,6 +1042,8 @@ describe("runGardener — an answer that could not be read", () => {
     expect(await runGardener(cancelled.deps)).toEqual([]);
     const early = makeDeps({ ...half, shouldAbort: () => true }); // before the drafts
     expect(await runGardener(early.deps)).toEqual([]);
+    const empty = makeDeps({ ...withPage, callCluster: async () => CUT, shouldAbort: () => true }); // nothing to draft
+    expect(await runGardener(empty.deps)).toEqual([]);
   });
 });
 

@@ -50,7 +50,7 @@ import {
   wikiDraftingTarget,
   type WikiDraftingTarget,
 } from "../../watchers/wiki-drafting.ts";
-import type { WatcherType } from "../../types.ts";
+import type { Watcher, WatcherType } from "../../types.ts";
 import { requireOwnUser } from "../../auth/guard.ts";
 import { registerAnswerChecksRoutes } from "./answer-checks-routes.ts";
 import { requireOwnedResource } from "../../auth/resource-guard.ts";
@@ -75,6 +75,10 @@ function watcherWikiDecision(watcher: {
     isReadonlyRoot: isReadonlyWikiRoot,
   });
 }
+
+/** A row as the page gets it, in the list and after an edit: with the next start by the scheduler's own
+ *  rule. Last run plus interval is wrong for a row with a set hour. */
+const withNextRun = (w: Watcher, now: number) => ({ ...w, nextRunAt: computeWatcherNextRun(w, now).nextRunAt });
 
 export function registerDataRoutes(app: Hono): void {
   registerAnswerChecksRoutes(app);
@@ -352,9 +356,7 @@ export function registerDataRoutes(app: Hono): void {
     try {
       const botName = c.req.query("bot") || undefined;
       const now = Date.now();
-      // The page shows the next start by the scheduler's own rule: last run plus interval is wrong
-      // for a row with a set hour.
-      const watchers = (await getAllWatchers(botName)).map((w) => ({ ...w, nextRunAt: computeWatcherNextRun(w, now).nextRunAt }));
+      const watchers = (await getAllWatchers(botName)).map((w) => withNextRun(w, now));
       // Per-source health (see src/watchers/source-health.ts). Attached here rather than
       // stored on the watcher row because it is per-SUB-SOURCE state: `last_run_at` being
       // fresh says the watcher ran, not that any given source produced anything — the
@@ -407,7 +409,7 @@ export function registerDataRoutes(app: Hono): void {
       }
       const watcher = await updateWatcher(id, body);
       if (!watcher) return c.json({ error: "Watcher not found" }, 404);
-      return c.json({ watcher });
+      return c.json({ watcher: withNextRun(watcher, Date.now()) });
     } catch (err) {
       log.error("Failed to update watcher: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update watcher" }, 500);

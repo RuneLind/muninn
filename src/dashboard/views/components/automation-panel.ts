@@ -690,7 +690,8 @@ export function automationPanelScript(): string {
       var intervalLabel = hasSchedule
         ? 'Daily at ' + fmtHM(w.config.hour, w.config.minute)
         : formatInterval(w.intervalMs);
-      var nextRun = !w.lastRunAt ? 'Pending'
+      var nextRun = !w.enabled ? 'Switched off'
+        : !w.lastRunAt ? 'Pending'
         : w.nextRunAt > Date.now() ? new Date(w.nextRunAt).toLocaleString()
         : 'Due now';
       var lastLabel = w.lastRunAt ? timeAgo(w.lastRunAt) + ' (' + new Date(w.lastRunAt).toLocaleString() + ')' : 'Never';
