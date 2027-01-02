@@ -3,6 +3,8 @@ import { makeBundledClientScript } from "./bundle-browser-iife.ts";
 
 export const sumNewClientScript = makeBundledClientScript("sum-new-browser.ts", import.meta.dir);
 
+const ADDED = ":is(.sum-new-line, .sum-new-sr, .sum-new-fold, .sum-new-under, .sum-new-all, .sum-new-from)";
+
 export function sumNewStyles(): string {
   return `
     .sum-new-share { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--text-primary); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -10,19 +12,25 @@ export function sumNewStyles(): string {
     .sum-latest-meta .sum-new-share { font-size: 11px; margin-left: auto; }
     .shelf-new-first[hidden] { display: none; }
 
-    /* What is added to the text is never selected, and so never copied. */
+    /* What is added to the text is not selected with it. */
     .sum-new-line, .sum-new-sr, .sum-new-fold, .sum-new-under, .sum-new-all { user-select: none; -webkit-user-select: none; }
     .sum-new-old { user-select: text; -webkit-user-select: text; }
     .sum-new-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .sum-new-words { background: none; color: inherit; }
-    /* On paper the text is as it was saved. */
-    @media print { .sum-new-line, .sum-new-sr, .sum-new-fold, .sum-new-under, .sum-new-all, .sum-new-from { display: none !important; } }
+    /* On paper, and while a selection is copied, the text is as it was saved. */
+    .sum-new-copying ${ADDED} { display: none !important; }
+    @media print {
+      ${ADDED} { display: none !important; }
+      .sum-new-folded { display: block; content-visibility: visible; }
+      li.sum-new-folded { display: list-item; }
+    }
 
     @media screen {
-      .sum-new-folded { display: none !important; }
+      /* Out of the flow: a point that find in page can see still has a box, and with it a margin. */
+      .sum-new-folded[hidden] { position: absolute !important; }
 
       /* A bar at the side of each point: full, half, or a dot. */
-      #sumArticleMain .sum-new-pt { position: relative; }
+      .doc-panel-body:not(.sum-new-copying) .sum-new-pt { position: relative; }
       .sum-new-pt::before, .sum-new-bar { content: ""; width: 5px; border-radius: 2px; background: var(--sum-new-shape); }
       .sum-new-pt::before { position: absolute; left: -14px; }
       li.sum-new-pt::before { left: -18px; }

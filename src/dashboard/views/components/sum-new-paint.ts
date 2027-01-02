@@ -157,6 +157,17 @@ function mark({ block, found, state }: Marked, inFold: boolean): (() => void)[] 
 /** What is drawn under a paragraph folds with it. */
 const withAdded = (el: HTMLElement) => (el.nextElementSibling?.matches(".sum-new-under") ? [el, el.nextElementSibling as HTMLElement] : [el]);
 
+/**
+ * Find in page sees what is hidden so, where the browser knows the value; elsewhere it is hidden
+ * and no more. Its empty box is an empty bullet to a screen reader without the second attribute.
+ */
+export function setHidden(el: Element, hidden: boolean): void {
+  for (const [name, value] of [["hidden", "until-found"], ["aria-hidden", "true"]] as const) {
+    if (hidden) el.setAttribute(name, value);
+    else el.removeAttribute(name);
+  }
+}
+
 function foldRun(run: readonly HTMLElement[], marked: Map<Element, Marked>): (() => void)[] {
   const [first] = run as [HTMLElement];
   const doc = first.ownerDocument;
@@ -164,7 +175,7 @@ function foldRun(run: readonly HTMLElement[], marked: Map<Element, Marked>): (()
   const folded = run.flatMap(withAdded);
   const undo: (() => void)[] = [];
   const list = first.parentElement!;
-  // A hidden bullet does not count in a numbered list: each keeps the number it had.
+  // A hidden bullet does not count in a numbered list in every browser: each keeps the number it had.
   if (list.localName === "ol") {
     let n = (list as HTMLOListElement).start;
     for (const li of list.querySelectorAll<HTMLLIElement>(":scope > li:not(.sum-new-fold)")) {
@@ -181,13 +192,21 @@ function foldRun(run: readonly HTMLElement[], marked: Map<Element, Marked>): (()
   const button = line.el.querySelector("button")!;
   const show = (open: boolean) => {
     button.setAttribute("aria-expanded", String(open));
-    for (const el of folded) el.classList.toggle("sum-new-folded", !open);
+    for (const el of folded) {
+      el.classList.toggle("sum-new-folded", !open);
+      setHidden(el, !open);
+    }
   };
   show(false);
+  const found = () => show(true);
+  for (const el of folded) el.addEventListener("beforematch", found);
   button.addEventListener("click", () => show(button.getAttribute("aria-expanded") === "false"));
   undo.push(line.undo, () => {
     show(true);
-    for (const el of folded) if (!el.className) el.removeAttribute("class");
+    for (const el of folded) {
+      el.removeEventListener("beforematch", found);
+      if (!el.className) el.removeAttribute("class");
+    }
   });
   return undo;
 }

@@ -388,10 +388,9 @@ test("an ask that fails is made again, and none after the comparison is there", 
   expect(await later()).toBe(5);
 });
 
-test("what is copied or printed has no marks", async ({ page, context }) => {
+test("what is copied is the summary's own text, whole, however the folds stand", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
-  const copy = async () => {
-    await page.evaluate(() => getSelection()!.selectAllChildren(document.querySelector("#sumArticleBody .sum-takeaways")!));
+  const press = async () => {
     await page.keyboard.press("ControlOrMeta+c");
     return page.evaluate(async () => {
       const [item] = await navigator.clipboard.read();
@@ -399,21 +398,110 @@ test("what is copied or printed has no marks", async ({ page, context }) => {
       return { text: await read("text/plain"), html: await read("text/html") };
     });
   };
+  /** From what stands over our line to the end of the text. */
+  const copy = async () => {
+    await page.evaluate(() => {
+      const body = document.querySelector("#sumArticleBody")!;
+      getSelection()!.setBaseAndExtent(document.querySelector("#sumHero")!, 0, body, body.childNodes.length);
+    });
+    const copied = await press();
+    // The names of our marks go along in the html; their looks do not.
+    return { ...copied, html: copied.html.replace(/<\/?mark[^>]*>| class="sum-new[^"]*"| value="\d"/g, "") };
+  };
   await open(page, PLAIN, { marked: false });
   const before = await copy();
-  expect(before.text).toContain("the harbour saves $5 million a year.");
+  expect(before.text).toContain("it eats the steel from the inside.");
   await open(page, PUMP);
-  await onSwitch(page, "Show all").click();
-  const after = await copy();
-  expect(after.text.replace(/\s+/g, " ")).toBe(before.text.replace(/\s+/g, " "));
-  expect(after.html).not.toMatch(/You had|New in part|underline|font-weight: 650/);
+  const same = async () => {
+    const { text, html } = await copy();
+    expect(text).toBe(before.text);
+    expect(html).toBe(before.html);
+  };
+  await same();
+  // With all open, and an older point, which is gone for the copy, first on the screen: the text must not move.
+  for (const button of await main(page).locator(".sum-new-fold button").all()) await button.click();
+  await page.setViewportSize({ width: 1280, height: 400 });
+  const scrolled = () => page.evaluate(() => document.querySelector("#docPanelBody")!.scrollTop);
+  await main(page).locator("li.sum-new-had .sum-new-old").nth(2).evaluate((e) => e.scrollIntoView());
+  const at = await scrolled();
+  expect(at).toBeGreaterThan(0);
+  await same();
   await expect(page.locator("#docPanelBody")).not.toHaveClass(/sum-new-copying/);
+  expect(await scrolled()).toBe(at);
+  await onSwitch(page, "Show all").click();
+  await same();
 
+  // An older point alone, as a press three times marks it: to the start of what comes after it.
   await onSwitch(page, "Fold what I had").click();
+  await fold(page, "2 points you had: Two seals wear out").click();
+  await page.evaluate(() => {
+    const [old, next] = [document.querySelector(".sum-takeaways li.sum-new-had .sum-new-old")!, document.querySelector(".sum-takeaways li.sum-new-had + li")!];
+    getSelection()!.setBaseAndExtent(old.firstChild!, 0, next, 0);
+  });
+  expect((await press()).text).toMatch(/^What was said before, number 2\.\s*Gone · YouTube\s*$/);
+
+  // From the whole page, also what is beside the text.
+  await page.evaluate(() => getSelection()!.selectAllChildren(document.body));
+  const all = (await press()).text;
+  expect(all).toContain("it eats the steel from the inside.");
+  expect(all).not.toMatch(/What was said before|Where most of it came from/);
+});
+
+test("what is printed has no marks, and the folded points are there", async ({ page }) => {
+  await open(page, PUMP);
   await page.emulateMedia({ media: "print" });
-  await expect(point(page, "Two seals wear out")).toBeVisible();
+  for (const words of ["Two seals wear out", "The tide comes in", "Then a diver looks"]) {
+    const line = point(page, words);
+    await expect(line).toBeVisible();
+    // Its words, not an empty box.
+    expect((await line.boundingBox())!.height).toBeGreaterThan(10);
+    expect(await line.evaluate((e) => [getComputedStyle(e).display, getComputedStyle(e).contentVisibility])).toEqual(["list-item", "visible"]);
+  }
   await expect(page.locator("#sumNewLine, .sum-new-fold, .sum-new-under, #sumNewFrom").filter({ visible: true })).toHaveCount(0);
   expect(await point(page, "Two seals wear out").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
+});
+
+test("a folded point takes no room, and the browser's search for its words opens its fold", async ({ page }) => {
+  await open(page, PUMP);
+  const wear = point(page, "Two seals wear out");
+  await expect(wear).toBeHidden();
+  // As high as when nothing of it is drawn at all.
+  const high = () => main(page).evaluate((e) => e.getBoundingClientRect().height);
+  const before = await high();
+  const gone = await page.addStyleTag({ content: ".sum-new-folded { display: none !important; }" });
+  expect(await high()).toBe(before);
+  await gone.evaluate((e) => (e as Element).remove());
+  // The two that stay and the fold: no empty bullet to a screen reader.
+  await expect(main(page).locator(".sum-takeaways").getByRole("listitem")).toHaveCount(3);
+
+  const seals = fold(page, "2 points you had: Two seals wear out");
+  // A text in the address is looked for the same way as in the browser's own search field.
+  await page.evaluate(() => { location.hash = ":~:text=eats%20the%20steel"; });
+  await expect(seals).toHaveAttribute("aria-expanded", "true");
+  await expect(wear).toBeVisible();
+  await expect(point(page, "Salt is the worst enemy")).toBeVisible();
+  await expect(main(page).locator(".sum-takeaways").getByRole("listitem")).toHaveCount(5);
+  await expect(fold(page, "2 points you had: The tide comes in")).toHaveAttribute("aria-expanded", "false");
+  await seals.click();
+  await expect(wear).toBeHidden();
+});
+
+test("a link to an older summary: focus goes to the new text, and a modifier key opens a new tab", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const from = () => page.getByRole("region", { name: "Where most of it came from" }).getByRole("link", { name: "The old seals" });
+  const inPoint = () => point(page, "The pump runs at night").getByRole("link", { name: "The old seals" });
+  for (const link of [from, inPoint]) {
+    await open(page, PUMP);
+    await point(page, "The pump runs at night").locator("summary").press("Enter");
+    const tab = context.waitForEvent("page");
+    await link().press("ControlOrMeta+Enter");
+    await (await tab).close();
+    await expect(page.locator("#docPanelTitle")).toHaveText("The pump on the quay");
+    await link().press("Enter");
+    await expect(page.locator("#docPanelTitle")).toHaveText("The old seals");
+    await expect(page.locator("#sumArticleBody")).toContainText("The older summary");
+    await expect(main(page)).toBeFocused();
+  }
 });
 
 test("a phone: nothing is wider than the page, in the list and in the text, folded or open", async ({ page }) => {

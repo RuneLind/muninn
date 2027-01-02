@@ -7,13 +7,13 @@
  * A summary with no finished comparison is left as it is, and nothing is said about it.
  */
 import { escHtml } from "./escape.ts";
-import { olderTitleHtml, paint, type Painted } from "./sum-new-paint.ts";
+import { olderTitleHtml, paint, setHidden, type Painted } from "./sum-new-paint.ts";
 import {
   countsText, mostFrom, newShare, olderWhen,
   type NewCounts, type NewDocAnswer, type NewListAnswer,
 } from "./sum-new-words.ts";
 
-type PageFunctions = { loadShelf?: () => Promise<void>; openSummaryDoc?: (id: string, url: string, source: string) => unknown };
+type PageFunctions = { loadShelf?: () => Promise<void> };
 const page = globalThis as PageFunctions;
 
 /** One choice, kept in this browser. */
@@ -100,7 +100,6 @@ interface Open {
   asked: number;
 }
 let open: Open | null = null;
-let painted: Painted | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** At the start of an open (`main` null: the text is still loading) and again when the text is in the page. */
@@ -114,7 +113,6 @@ export function sumNewOnOpen(docId: string, source: string | null, main: HTMLEle
 export function sumNewOnClose(): void {
   clearTimeout(timer);
   open = null;
-  painted = null;
   document.getElementById("sumNewFrom")?.remove();
 }
 
@@ -136,15 +134,12 @@ async function ask(at: Open): Promise<void> {
   if ((!answer || answer.waiting) && at.asked < ASK_TIMES) timer = setTimeout(() => void ask(at), ASK_AGAIN_MS);
 }
 
-/** Draws what the server gave, in place of what is drawn: it only gives a comparison of the text that stands there now. */
+/** Draws what the server gave: it only gives a comparison of the text that stands there now. */
 function show(at: Open, comparison: NewDocAnswer["comparison"]): void {
-  painted?.undo();
-  painted = null;
-  at.main.querySelector("#sumNewLine")?.remove();
-  document.getElementById("sumNewFrom")?.remove();
   if (!comparison || newShare(comparison) === null) return;
   const { points } = comparison;
   const roots = [...at.main.querySelectorAll(".sum-tldr, #sumArticleBody")];
+  let painted: Painted | null = null;
   const draw = () => {
     painted?.undo();
     return (painted = paint(roots, points, !showAll.get()));
@@ -188,17 +183,19 @@ function show(at: Open, comparison: NewDocAnswer["comparison"]): void {
   }
 }
 
-/** Wired once, on the panel: a link to an older summary opens it in place, and a copied selection has no marks. */
+/** Wired once: the browser makes the copy after this event, from what is shown then, which is the text as it was saved. */
 export function sumNewWire(panel: HTMLElement): void {
-  panel.addEventListener("click", (e) => {
-    const link = (e.target as Element).closest?.<HTMLElement>("a.sum-new-link");
-    if (!link || !page.openSummaryDoc || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    e.preventDefault();
-    void page.openSummaryDoc(link.dataset.docId!, "", link.dataset.source!);
-  });
-  panel.addEventListener("copy", () => {
-    // The browser writes the looks of what is selected into the copy, after this.
-    panel.classList.add("sum-new-copying");
-    setTimeout(() => panel.classList.remove("sum-new-copying"));
+  document.addEventListener("copy", () => {
+    const { scrollTop } = panel;
+    const folded = panel.querySelectorAll(".sum-new-folded");
+    const asSaved = (on: boolean) => {
+      panel.classList.toggle("sum-new-copying", on);
+      for (const el of folded) setHidden(el, !on);
+      panel.scrollTop = scrollTop;
+    };
+    asSaved(true);
+    // Nothing of the summary is selected: an older point alone is copied as it stands.
+    if (!getSelection()?.toString().trim()) asSaved(false);
+    else setTimeout(asSaved, 0, false);
   });
 }
