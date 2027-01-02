@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { documentTextImage, filterDocumentText, readSummarySourceText } from "./source-text.ts";
+import { documentTextImage, filterDocumentText, readSummarySourceFile, readSummarySourceText } from "./source-text.ts";
 import huginnAnswers from "./__fixtures__/huginn-document-text.json";
 
 // The filter is NARROWER than huginn by construction, so the contract checked
@@ -113,6 +113,16 @@ test("a source body that stalls after its headers is abandoned within the budget
     expect(server.pendingRequests).toBe(0);
   } finally {
     server.stop(true);
+  }
+});
+
+test("a caller's own signal does not take the place of the budget", async () => {
+  const server = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) });
+  try {
+    const read = readSummarySourceFile(`http://127.0.0.1:${server.port}`, "c", "d.md", 100, new AbortController().signal);
+    expect(await Promise.race([read, Bun.sleep(1_500).then(() => "still pending")])).toBeNull();
+  } finally {
+    void server.stop(true); // waits for the answer that never comes
   }
 });
 

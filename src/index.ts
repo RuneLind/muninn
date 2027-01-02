@@ -1,6 +1,6 @@
 import { setupLogging, getLog } from "./logging.ts";
 import { answerGroupsBootLines, ConfigError, loadConfig, machineBootWarning, parsePeers, resolveServingProfile } from "./config.ts";
-import { discoverActiveBots, discoverAllBots } from "./bots/config.ts";
+import { discoverActiveBots, discoverAllBots, resolveSummarizerBot } from "./bots/config.ts";
 import { initDb, closeDb } from "./db/client.ts";
 import { createBot } from "./bot/index.ts";
 import { startSlackApp } from "./slack/index.ts";
@@ -37,6 +37,7 @@ import { chatTextRetentionWarnings, retentionCleanupBootLine, startRetentionClea
 import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confirm.ts";
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
 import { startStatusSweepLoop, stopStatusSweepLoop } from "./wiki/status-sweep/loop.ts";
+import { startSummaryPointsJob, stopSummaryPointsJob } from "./summaries/compare/job.ts";
 import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
@@ -410,6 +411,12 @@ if (statusSweepWikis.length) {
   });
 }
 
+// The points of every saved summary (`src/summaries/compare/`): off unless the
+// summarizer bot has `"summaryCompare": true`.
+if (startSummaryPointsJob(config, resolveSummarizerBot(allBotConfigs))) {
+  log.info("Summary points job on (hourly, and within minutes of a save)");
+}
+
 // Start research_knowledge MCP server. Bots opt in by adding the server to their
 // .mcp.json — bots without it just don't see the tool.
 try {
@@ -714,6 +721,7 @@ async function shutdown() {
   const staleConfirmStopped = stopStaleConfirmLoop();
   const workMapStopped = stopWorkMapLoop();
   const statusSweepStopped = stopStatusSweepLoop();
+  const summaryPointsStopped = stopSummaryPointsJob();
   await wikiBucketMirrors?.stop();
   await waitForPendingTicks(SHUTDOWN_TICK_WAIT_MS);
   // Let in-flight memory/goal/schedule extractions finish their DB writes
@@ -725,6 +733,7 @@ async function shutdown() {
   await staleConfirmStopped;
   await workMapStopped;
   await statusSweepStopped;
+  await summaryPointsStopped;
   await selfCheckStopped;
 
   for (const bot of telegramBotMap.values()) {

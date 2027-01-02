@@ -238,6 +238,8 @@ export interface BotConfig {
   answerSources?: AnswerSourcesConfig;
   /** The box on a wiki's first page that searches it or asks this bot. */
   startPage?: StartPageConfig;
+  /** On the summarizer bot: keep every saved summary's points and their vectors, for comparing. Default off. */
+  summaryCompare?: boolean;
 }
 
 /** config.json `answerSources`. See `src/answer-sources/`. */
@@ -1077,7 +1079,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       try {
         botSettings = JSON.parse(readFileSync(configJsonPath, "utf-8"));
         // Warn about unknown keys to catch typos
-        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest", "answerSources", "startPage"]);
+        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest", "answerSources", "startPage", "summaryCompare"]);
         const unknownKeys = Object.keys(botSettings).filter((k) => !knownKeys.has(k));
         if (unknownKeys.length > 0) {
           const hint = unknownKeys.includes("prompts")
@@ -1098,6 +1100,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
         validateScalarField(botSettings, "contextWindow", "number", name);
         validateScalarField(botSettings, "showWaterfall", "boolean", name);
         validateScalarField(botSettings, "componentAnswers", "boolean", name);
+        validateScalarField(botSettings, "summaryCompare", "boolean", name);
         validateGardenerConfig(botSettings, name);
         validateWikiAutoCommitConfig(botSettings, name);
         validateAlertDigestConfig(botSettings, name);
@@ -1181,6 +1184,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       alertDigest: botSettings.alertDigest as AlertDigestConfig | undefined,
       answerSources: botSettings.answerSources as AnswerSourcesConfig | undefined,
       startPage: botSettings.startPage as StartPageConfig | undefined,
+      summaryCompare: botSettings.summaryCompare as boolean | undefined,
     });
 
     const configParts: string[] = [];
