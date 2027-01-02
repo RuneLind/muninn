@@ -375,7 +375,8 @@
       "src/watchers/email.test.ts",
       "src/watchers/urgent-mail-once.test.ts",
       "src/youtube/summarizer.test.ts",
-      "src/dashboard/routes/watchers-next-run-db.test.ts"
+      "src/dashboard/routes/watchers-next-run-db.test.ts",
+      "src/watchers/wiki-gardener-run.test.ts"
     ],
     [
       "unit-3",

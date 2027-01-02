@@ -11,8 +11,8 @@ flowchart TD
         DUE --> TIME{isScheduledTimeDue?<br/>config.hour/minute}
         TIME -->|too early / already ran today| SKIP[Skip]
         TIME -->|due| QUIET{Quiet hours?}
-        QUIET -->|yes, hour set| SKIP
-        QUIET -->|yes, no hour| MARKONLY[Update lastRunAt, skip send]
+        QUIET -->|yes, can start later the same day or the next| SKIP
+        QUIET -->|yes, no hour or all its hours quiet| MARKONLY[Update lastRunAt, skip the run]
         QUIET -->|no| RUN
     end
 

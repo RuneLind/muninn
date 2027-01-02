@@ -16,9 +16,9 @@
  *    never insert a row with an empty/placeholder owner.
  *
  * Config choices:
- *  - `interval_ms` weekly (7d); `config.hour: 10` — a daytime fire so a weekly run
- *    never lands in quiet hours (a quiet-hours skip still advances last_run_at,
- *    silently costing a week). Matches the wiki-gardener slot.
+ *  - `interval_ms` weekly (7d); `config.hour: 10` — a daytime fire, clear of quiet
+ *    hours (a row with a set hour waits them out, see `waitsOutQuietHours`).
+ *    Matches the wiki-gardener slot.
  *  - `config.wiki` — the wiki name to consolidate.
  *  - `config.threshold: 0.98` — the Atlas slider default edge threshold.
  *  - `config.capPerRun: 2` — max real model drafts per run (the tail drains weekly).
