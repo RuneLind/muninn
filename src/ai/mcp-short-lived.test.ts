@@ -4,6 +4,7 @@
  * before and after.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -348,6 +349,60 @@ describe("a server is reached as the bot's connector reaches it", () => {
       keys.length = 0;
       await ping(unset, "claude-cli");
       expect(keys).toContain("${MCP_SHORT_NONE}");
+    } finally {
+      delete process.env.MCP_SHORT_KEY;
+    }
+  });
+
+  test("an address that is not valid is refused without the address, in the error and in what the check logs", async () => {
+    process.env.MCP_SHORT_KEY = "nokkelen";
+    const records: LogRecord[] = [];
+    await configure({ reset: true, sinks: { test: (r) => records.push(r) }, loggers: [
+      { category: ["muninn"], sinks: ["test"], lowestLevel: "debug" }, { category: ["logtape", "meta"], lowestLevel: null },
+    ] });
+    try {
+      const servers: Record<string, RawMcpServerEntry> = {};
+      for (const type of ["http", "sse"]) {
+        for (const address of ["http://mcp.test:${MCP_SHORT_KEY}/a", "mcp.test/a?key=${MCP_SHORT_KEY}", "http://[mcp.test/a?key=nokkelen"]) {
+          servers[`s${Object.keys(servers).length}`] = { type, url: address };
+          for (const c of [...CONNECTORS, "openai-compat" as const]) {
+            const err = await pingMcpServer({ type, url: address }, dir, 2_000, c).catch((e) => e);
+            expect(err.message, `${c} ${address}`).toBe(`invalid url for ${type}`);
+            expect(err.cause).toBeUndefined();
+            expect(Bun.inspect(err) + err.stack).not.toMatch(/nokkelen|mcp\.test/);
+          }
+        }
+      }
+      const { failedServers } = (await loadToolsForCheck(bot("feil", servers), 2_000))!;
+      expect(failedServers).toHaveLength(6);
+      expect(records.map((r) => r.properties.server).sort()).toEqual(failedServers.sort());
+      expect(JSON.stringify(records)).not.toMatch(/nokkelen|mcp\.test/);
+    } finally {
+      delete process.env.MCP_SHORT_KEY;
+      await reset();
+    }
+  });
+
+  test("a header that is not valid is refused by its name alone, and a name that is not valid without it", async () => {
+    process.env.MCP_SHORT_KEY = "nokkelen";
+    try {
+      const wrong: Array<[headers: Record<string, string>, said: string]> = [
+        ...["“${MCP_SHORT_KEY}”", "${MCP_SHORT_KEY}€", "nokkelen\u200b", "nok\nkelen", "nokkelen\r\nx: y"].map((v) => [{ "x-ok": "a", "x-key": v }, "header x-key"] as [Record<string, string>, string]),
+        [{ "x-key: nokkelen": "a" }, "header name"],
+        [{ "nokkelen€": "“x-key”" }, "header name"],
+      ];
+      for (const type of ["http", "sse"]) {
+        for (const [headers, said] of wrong) {
+          const entry = { type, url: url("/open"), headers };
+          for (const c of CONNECTORS) {
+            const err = await pingMcpServer(entry, dir, 2_000, c).catch((e) => e);
+            expect(err.message, `${c} ${JSON.stringify(headers)}`).toBe(`invalid ${said} for ${type}`);
+            expect(err.cause).toBeUndefined();
+            expect(Bun.inspect(err) + err.stack).not.toMatch(/nok\s*kelen/);
+          }
+          expect(await ping(entry, "openai-compat")).toBe("ok"); // it sends none
+        }
+      }
     } finally {
       delete process.env.MCP_SHORT_KEY;
     }

@@ -430,11 +430,13 @@ describe("the mcp-server item", () => {
     const savedPath = process.env.PATH;
     process.env.PATH = `${bin}:${savedPath}`;
     try {
-      const mcp = { nokkel: { type: "http", url: `${base}/mcp-keyed`, headers: { "x-key": "riktig" } } };
+      const mcp = { nokkel: { type: "http", url: `${base}/mcp-keyed`, headers: { "x-key": "riktig" } }, skjev: { type: "http", url: `${base}/mcp-keyed`, headers: { "x-key": "“riktig”" } } };
       instance({ alfa: { model: "sonnet", mcp, config: { connector: "claude-cli" } }, beta: { model: "ok-chat", mcp } });
       const { item } = await check();
       expect(item("mcp-server", "alfa/nokkel").status).toBe("ok");
       expect(item("mcp-server", "beta/nokkel")).toMatchObject({ status: "failed", detail: expect.stringContaining("(HTTP 401)") });
+      // The log line holds the whole error, so it must not quote the value.
+      expect((ownLogs().at(-1)!.properties.errors as Record<string, string>)["mcp-server alfa/skjev"]).toBe("Error: invalid header x-key for http");
     } finally {
       process.env.PATH = savedPath;
     }

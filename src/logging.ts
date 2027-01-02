@@ -200,6 +200,9 @@ export async function setupLogging(logDir: string = "./logs", opts: { jsonConsol
       interval: "daily",
       maxAgeMs: 7 * 24 * 3600_000, // 7-day retention
       formatter: jsonlFormatter,
+      // Each line is written at once: LogTape writes a held line only when a later one comes,
+      // so `/logs` lagged, and a killed process lost its last lines.
+      bufferSize: 0,
     });
   }
 
