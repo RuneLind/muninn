@@ -392,6 +392,50 @@ test("on a phone «Nothing was saved» stands above what waits", async ({ page }
   expect(await top(page.getByText("Nothing was saved on this day."))).toBeLessThan(await top(page.getByRole("heading", { name: "Waits for you" })));
 });
 
+test("with no day asked for and nothing saved today, the first line leads to what waits from today, and yesterday's mails stand under their own label", async ({ page }) => {
+  const now = new Date();
+  const mail = (id: string, subject: string, urgency: string, at: Date) => sql!`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, sender, subject, urgency, body, queued_at)
+      VALUES (${BOT}, ${USER}, 'email', 'E2E', ${`today${id}`}, 'Harbour Office', ${subject}, ${urgency}, '', ${at})`;
+  for (const [i, urgency] of ["high", "high", "low", "low", "low"].entries()) await mail(`${i}`, `Berth ${i}`, urgency, now);
+  // The day before the owner's today: `noon(1)` is two days back between midnight in Oslo and midnight in UTC.
+  const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Oslo" });
+  await mail(" before", "The quay is wet", "high", new Date(Date.parse(`${today}T11:00:00Z`) - DAY_MS));
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${BASE}/`);
+      const line = page.locator(".day-waits li").first();
+      await expect(line).toHaveText("2 urgent mails and 3 other mails from today.");
+      const link = line.getByRole("link", { name: "2 urgent mails and 3 other mails from today." });
+      const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).color);
+      const red = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--ink-error)";
+        const { color } = getComputedStyle(probe);
+        probe.remove();
+        return color;
+      });
+      expect(red).not.toBe(await colour(link));
+      expect(await colour(line.locator(".day-urgent"))).toBe(red);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+      if (width === 390) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const label = page.getByRole("heading", { name: "From yesterday", level: 3 });
+      const top = async (of: Locator) => (await of.boundingBox())!.y;
+      expect(await top(line)).toBeLessThan(await top(label));
+      expect(await top(label)).toBeLessThan(await top(page.locator(".day-waits li", { hasText: "The quay is wet" })));
+      const grey = page.locator(".day-beside .day-meta").first();
+      const small = (of: Locator) => of.evaluate((el) => { const { color, fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(el); return { color, fontFamily, fontSize, fontWeight, lineHeight }; });
+      expect(await small(label)).toEqual(await small(grey));
+      await link.click();
+      await expect(page).toHaveURL(/\/\?day=\d{4}-\d\d-\d\d$/);
+      await expect(page.locator("main h1")).toContainText(", so far");
+      await expect(page.locator(".day-waits .day-done")).toHaveCount(5);
+    }
+  } finally {
+    await sql!`DELETE FROM held_alerts WHERE bot_name = ${BOT} AND alert_id LIKE 'today%'`;
+  }
+});
+
 test("«Done» takes a mail off the list for good, «Undo» puts it back, and a mark that is not saved says so", async ({ page }) => {
   const row = page.locator(".day-waits li", { hasText: "The bell is cracked" });
   const said = page.locator(".day-waits [role=status]");
