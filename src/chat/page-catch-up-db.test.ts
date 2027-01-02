@@ -11,7 +11,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import { chatState } from "./state.ts";
-import { BOT, USER, bot, conversation, openPage, openThread, plainThread, setupChatPage, sleep, startTurn, stored, until, wikiThread, type Page } from "../test/chat-page.ts";
+import { BOT, USER, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, sleep, startTurn, stored, until, wikiThread, type Page } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -147,9 +147,8 @@ test("a wiki turn that ends without an answer in the gap leaves no half answer",
   const turn = await startTurn("wiki", t.id, "When does it open?");
   await turn.delta("At ");
   expect(!!page.$(".msg-streaming")).toBe(true);
-  page.drop();
-  await getDb()`UPDATE wiki_discuss_turns SET end_state = 'error', finished_at = now() WHERE thread_id = ${t.id}`;
-  await page.reconnected(2);
+  // The page reads the thread once after the gap, so the turn has to be over before it connects again.
+  await cutOff(page, () => getDb()`UPDATE wiki_discuss_turns SET end_state = 'error', finished_at = now() WHERE thread_id = ${t.id}`);
   await until("the half answer is gone", () => page.$(".msg-streaming") === null);
   expect(page.bubbles()).toEqual(["When does it open?"]);
 });

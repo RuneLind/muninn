@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./page-scripts.ts";
 import { COMPONENT_NAMES } from "../src/format/component-spec.ts";
 import { ANSWER } from "./answer-fixture.ts";
 import { colorParser, faint, paintedMeasure, THEMES, token } from "./contrast.ts";

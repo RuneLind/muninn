@@ -7,7 +7,8 @@
  * first; here the test sends both, so each order happens on purpose. Nothing is
  * read from the database. Runs against the config's shared server.
  */
-import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import type { Page, WebSocketRoute } from "@playwright/test";
+import { test, expect } from "./page-scripts.ts";
 
 const BOT = "e2e-bot";
 const USER = { userId: "viewer-1", username: "E2E Viewer", platform: "web" };
