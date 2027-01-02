@@ -61,7 +61,11 @@ export function huginnReadDeps(knowledgeApiUrl: string, embedUrl = knowledgeApiU
 
 export const keyOf = ({ collection, docId }: SummaryDocKey) => `${collection}/${docId}`;
 
-const textOrNull = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
+/** Without NUL, which Postgres refuses. */
+function textOrNull(value: unknown): string | null {
+  const text = typeof value === "string" ? value.replaceAll("\0", "") : "";
+  return text.trim() === "" ? null : text;
+}
 
 export function listedSummaries(byCollection: CollectionListings["byCollection"]): ListedSummary[] {
   return Object.entries(byCollection).flatMap(([collection, docs]) =>

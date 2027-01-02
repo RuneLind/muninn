@@ -62,6 +62,25 @@ describe("nearestOlderPoints", () => {
     expect(await near()).toHaveLength(6);
   });
 
+  test("at the same distance: the newest saved, then collection, document and number, in whatever order they were stored", async () => {
+    const order = ["z:0", "a:0", "a:1", "b:0", "long-ago:0"];
+    const docs = [
+      summary("long-ago", [0.5], { collection: "anthropic-summaries", savedAt: DAY - 1 }),
+      summary("b", [0.5]),
+      summary("a", [0.5, 0.5]),
+      summary("z", [0.5], { collection: "x-articles" }),
+    ];
+    for (const d of docs) await storeSummaryPoints(d);
+    await storeSummaryPoints(later());
+    expect(await near()).toEqual(order);
+    for (const limit of [1, 2, 3, 4]) expect(await near(limit)).toEqual(order.slice(0, limit));
+    for (const d of docs.reverse()) await storeSummaryPoints(d);
+    expect(await near()).toEqual(order);
+    // More ties than the limit: the sort that keeps six of them is not stable.
+    await storeSummaryPoints(summary("z", Array(40).fill(0.5), { collection: "x-articles" }));
+    expect(await near()).toEqual([0, 1, 2, 3, 4, 5].map((n) => `z:${n}`));
+  });
+
   test("only what was saved strictly earlier", async () => {
     await storeSummaryPoints(summary("before", [0.5], { savedAt: DAY + 999 }));
     await storeSummaryPoints(summary("same-time", [0.9], { savedAt: DAY + 1000 }));

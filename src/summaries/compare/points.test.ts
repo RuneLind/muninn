@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildSummaryFactcheckBlock, insertSummaryFactcheckBlock } from "../factcheck-block.ts";
-import { MAX_POINT_CHARS, MIN_POINT_CHARS, pointsOf } from "./points.ts";
+import { MAX_LINE_CHARS, MAX_POINT_CHARS, MIN_POINT_CHARS, pointsOf } from "./points.ts";
 
 const LONG = "The harbour pump needs a new seal before the winter comes";
 const OTHER = "A second sentence about boats that is long enough to count";
@@ -33,6 +33,25 @@ describe("pointsOf", () => {
   test("a long text is cut at the limit, never inside a character", () => {
     const [text] = texts("𝒳".repeat(MAX_POINT_CHARS + 5));
     expect(text).toBe("𝒳".repeat(MAX_POINT_CHARS));
+  });
+
+  for (const unit of ["-", "[", "![", "[a]("]) {
+    test(`200,000 characters of ${unit} in one line hold nothing up`, () => {
+      const start = performance.now();
+      expect(texts(`${LONG} ${unit.repeat(200_000 / unit.length)} x\n${OTHER}`).at(-1)).toBe(OTHER);
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
+  }
+
+  test("a line is cut before it is cleaned, and never inside a character", () => {
+    expect(texts(`- ${LONG}${"*".repeat(MAX_LINE_CHARS)} and more`)).toEqual([LONG]);
+    const upTo = (n: number) => `${LONG}${"*".repeat(n - LONG.length)}`;
+    expect(texts(`${upTo(MAX_LINE_CHARS - 1)}𝒳y`)).toEqual([`${LONG}𝒳`]);
+    expect(texts(`${upTo(MAX_LINE_CHARS - 1)}y`)).toEqual([`${LONG}y`]);
+  });
+
+  test("a NUL is taken out, also before a heading and inside a fence", () => {
+    expect(pointsOf(`\0## Pu\0mps\n\n- ${LONG}\0\n\`\`\`\n\0${OTHER}\n\`\`\``)).toEqual([{ n: 0, heading: "Pumps", text: LONG }]);
   });
 
   for (const line of [`| ${LONG} | ${OTHER} |`, `> ${LONG}`, `![${LONG}](/a.jpg) ${OTHER}`, `<div>${LONG}</div>`, `[00:12:10] ${LONG}`]) {

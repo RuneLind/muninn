@@ -10,6 +10,8 @@ import { splitTranscript, stripFencedCode } from "../transcript-split.ts";
 /** A line with fewer characters than this, once cleaned, says too little to compare. */
 export const MIN_POINT_CHARS = 35;
 export const MAX_POINT_CHARS = 600;
+/** More than any line of a real summary (1,555). `clean` takes quadratic time: 100,000 dashes took 8 s. */
+export const MAX_LINE_CHARS = 2000;
 
 export interface SummaryPoint {
   /** Its place among the summary's points, from 0. */
@@ -36,12 +38,14 @@ function clean(line: string): string {
 }
 
 export function pointsOf(sourceText: string): SummaryPoint[] {
-  const { body } = splitTranscript(stripSummaryFactcheckBlock(sourceText));
+  // Postgres refuses a NUL.
+  const { body } = splitTranscript(stripSummaryFactcheckBlock(sourceText.replaceAll("\0", "")));
   const links = findLinksSection(body);
   const points: SummaryPoint[] = [];
   let heading = "";
   for (const raw of stripFencedCode(links ? body.slice(0, links.start) : body).split("\n")) {
-    const line = raw.trim();
+    const whole = raw.trim();
+    const line = whole.length > MAX_LINE_CHARS ? [...whole].slice(0, MAX_LINE_CHARS).join("") : whole;
     if (HEADING.test(line)) {
       heading = clean(line.replace(/^#+ /, ""));
       continue;

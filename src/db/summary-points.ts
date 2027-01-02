@@ -104,9 +104,10 @@ export async function deleteSummaries(keys: readonly SummaryDocKey[]): Promise<n
 /**
  * For each point of a document, by its `n`, the `limit` nearest points of what
  * was saved strictly before it and is no copy of the same video, nearest first.
+ * At the same distance the newest saved is first, then by collection, document and `n`.
  * A point with no older one is absent. Vectors of another model are never compared.
  * An exact scan: 1.4 s for 33 points against 61,000. All vectors have length 1, so
- * the inner product is the cosine, and it took 1.4 s where the cosine took 2.1.
+ * the inner product is the cosine, and it was about 11% faster.
  */
 export async function nearestOlderPoints(
   key: SummaryDocKey,
@@ -128,12 +129,12 @@ export async function nearestOlderPoints(
     CROSS JOIN LATERAL (
       SELECT o.collection, o.doc_id, o.n, o.author, o.saved_at, -(o.embedding <#> q.embedding) AS similarity
       FROM older o
-      ORDER BY o.embedding <#> q.embedding
+      ORDER BY o.embedding <#> q.embedding, o.saved_at DESC, o.collection, o.doc_id, o.n
       LIMIT ${opts.limit ?? 6}
     ) near
     JOIN summary_points p ON p.collection = near.collection AND p.doc_id = near.doc_id AND p.n = near.n
     WHERE q.collection = ${key.collection} AND q.doc_id = ${key.docId}
-    ORDER BY q.n, near.similarity DESC`);
+    ORDER BY q.n, near.similarity DESC, near.saved_at DESC, near.collection, near.doc_id, near.n`);
   const out = new Map<number, OlderPoint[]>();
   for (const r of rows) {
     const list = out.get(r.of_point) ?? [];
