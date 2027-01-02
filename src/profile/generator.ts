@@ -28,8 +28,8 @@ const BULLET_LINE_RE = /^[-•*] /m;
  * Shape-gate the model output before it is persisted for 7 days. The distiller
  * can return refusals, apologies, or prose instead of bullets; persisting that
  * would ride every gate prompt until the next refresh. Stale-but-valid beats
- * fresh-but-junk: on rejection the caller keeps the prior profile and the next
- * stale tick retries. Exported for tests.
+ * fresh-but-junk: on rejection the caller keeps the prior profile and the scheduler
+ * tries again some hours later (`PROFILE_RETRY_MS`). Exported for tests.
  */
 export function isValidProfileShape(profile: string): boolean {
   return profile.length <= MAX_PROFILE_CHARS && BULLET_LINE_RE.test(profile);
@@ -115,8 +115,8 @@ export async function refreshInterestProfile(
       return;
     }
 
-    // Observability starts HERE, not at function entry: the skip above fires on
-    // every tick for an empty user, and registering earlier would spam /agents
+    // Observability starts HERE, not at function entry: the skip above fires again
+    // and again for an empty user, and registering earlier would spam /agents
     // with flash-runs and /traces with empty traces. From this point on there IS
     // a model call to account for. `profile` was a declared AgentKind with no
     // producer until now — the weekly distillation ran entirely unobserved.
@@ -166,7 +166,7 @@ export async function refreshInterestProfile(
       return;
     }
     // Shape gate: never persist a refusal/apology/prose blob for 7 days of gate
-    // prompts. Stale-but-valid beats fresh-but-junk — the next stale tick retries.
+    // prompts. Stale-but-valid beats fresh-but-junk.
     if (!isValidProfileShape(profile)) {
       log.warn(
         "Interest-profile refresh output failed shape gate ({len} chars, bullets={bullets}) — leaving prior profile intact",
