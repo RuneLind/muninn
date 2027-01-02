@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { faint, paintedMeasure, THEMES } from "./contrast.ts";
+import { faint, paintedMeasure, THEMES, token } from "./contrast.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
@@ -238,6 +238,8 @@ test("an open summary: what the reader had is folded, and opens with the older p
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, PUMP);
   await expect(page.locator("#sumNewLine p")).toHaveText("4 of 11 points are new to your library, 2 are new in part, and 5 you had.");
+  // It came at once: the text is at its top, with the line in sight.
+  expect(await page.locator("#docPanelBody").evaluate((e) => e.scrollTop)).toBe(0);
   const seals = fold(page, "2 points you had: Two seals wear out; Salt is the worst enemy");
   await expect(seals).toHaveAttribute("aria-expanded", "false");
   await expect(point(page, "Two seals wear out")).toBeHidden();
@@ -521,6 +523,194 @@ test("a phone: nothing is wider than the page, in the list and in the text, fold
   }
 });
 
+/** One summary with what the other texts lack: a lede that is new in part, a part under a point the reader had, and a bullet that is never compared. */
+const LOOK_TEXT = [
+  "*The whole quay is kept dry by one old pump, and the harbour now pays for a second one.*",
+  "",
+  "## Key takeaways",
+  "- **The old pump** is older than the market hall beside it.",
+  "  - Its motor was taken from a ferry that no longer sails.",
+  "  - Short one.",
+  "- The crew looks after the pump on every single day of the year.",
+  "- Too short.",
+  "",
+  "## What it costs",
+  "1. The second pump costs as much as the whole quay did once.",
+  "2. The crew is paid by the town and not by the harbour.",
+].join("\n");
+const LOOK_VERDICTS = ["part:the harbour now pays for a second one", "had", "new", "had", "new", "had"];
+
+test("the three marks: each has its own shape, in the key as at the point, and stands clear of the letters", async ({ page }) => {
+  texts[PUMP] = LOOK_TEXT;
+  await compared(PUMP, LOOK_TEXT, LOOK_VERDICTS);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, PUMP);
+    await onSwitch(page, "Show all").click();
+    const seen = await main(page).evaluate((root) => {
+      const shape = (s: CSSStyleDeclaration) => ({ filled: s.backgroundColor !== "rgba(0, 0, 0, 0)", line: parseFloat(s.borderTopWidth) > 0, high: Math.round((10 * parseFloat(s.height)) / parseFloat(s.fontSize)) / 10 });
+      const words: Record<string, string> = { "new to your library": "new", "new in part": "part", "you had it": "had" };
+      const key = [...root.querySelectorAll(".sum-new-key span")].map((s) => [words[s.textContent!], shape(getComputedStyle(s.firstElementChild!))]);
+      const points = [...root.querySelectorAll<HTMLElement>(".sum-new-pt")].map((el) => {
+        const s = getComputedStyle(el, "::before");
+        const letters = document.createRange();
+        letters.selectNodeContents(el);
+        const left = el.getBoundingClientRect().left;
+        return {
+          kind: el.className.replace(/.*sum-new-(new|part|had).*/, "$1"), shape: shape(s), wide: parseFloat(s.width),
+          clear: -parseFloat(s.left) - parseFloat(s.width) - (el.parentElement!.localName === "ol" ? 16 : 0),
+          fromBox: left + parseFloat(s.left) - (el.closest(".sum-tldr, .sum-takeaways") ?? root).getBoundingClientRect().left - parseFloat(getComputedStyle(el.closest(".sum-tldr, .sum-takeaways") ?? root).borderLeftWidth),
+          bullet: el.parentElement!.localName === "ul" ? getComputedStyle(el, "::marker").color : "",
+        };
+      });
+      return { key, points };
+    });
+    const shapes = { new: { filled: true, line: false, high: 1.3 }, part: { filled: true, line: false, high: 0.7 }, had: { filled: false, line: true, high: 1.3 } };
+    expect(seen.key).toEqual(Object.entries(shapes));
+    expect(seen.points.map((p) => p.kind)).toEqual(LOOK_VERDICTS.map((v) => v.split(":")[0]));
+    for (const p of seen.points) {
+      expect(p.shape).toEqual(shapes[p.kind as keyof typeof shapes]);
+      expect(p.clear).toBeGreaterThanOrEqual(2);
+      // Not against the border of the box it stands in.
+      if (p.fromBox > 0) expect(p.fromBox).toBeGreaterThanOrEqual(4);
+      expect(["", "rgba(0, 0, 0, 0)"]).toContain(p.bullet);
+    }
+    expect(seen.points[0]!.fromBox).toBeGreaterThanOrEqual(4);
+  }
+
+  // The point the reader had is muted; what stands under it and is new, or was never compared, is not.
+  const [muted, plain] = [await token(page, "--text-muted"), await token(page, "--text-secondary")];
+  const colour = (words: string) => main(page).locator("li", { hasText: words }).last();
+  await expect(point(page, "The old pump").first()).toHaveCSS("color", muted);
+  await expect(colour("The crew looks after")).toHaveCSS("color", muted);
+  await expect(colour("The crew is paid")).toHaveCSS("color", muted);
+  for (const words of ["Its motor was taken", "Short one.", "Too short.", "The second pump costs"]) await expect(colour(words)).toHaveCSS("color", plain);
+
+  // The new words have a line under them, in the accent's colour.
+  const news = main(page).locator("mark.sum-new-words").first();
+  await expect(news).toHaveCSS("text-decoration-line", "underline");
+  await expect(news).toHaveCSS("text-decoration-color", await token(page, "--accent"));
+  // The button that is pressed looks otherwise than the other.
+  const look = (name: string) => onSwitch(page, name).evaluate((b) => [getComputedStyle(b).backgroundColor, getComputedStyle(b).borderTopColor]);
+  await page.mouse.move(0, 0);
+  const [pressed, other] = [await look("Show all"), await look("Fold what I had")];
+  expect(pressed[0]).not.toBe(other[0]);
+  expect(pressed[1]).not.toBe(other[1]);
+  await onSwitch(page, "Fold what I had").click();
+  await page.mouse.move(0, 0);
+  expect([await look("Fold what I had"), await look("Show all")]).toEqual([pressed, other]);
+});
+
+test("in the TL;DR box the older point stands under the last line, not on it", async ({ page }) => {
+  texts[PUMP] = LOOK_TEXT;
+  await compared(PUMP, LOOK_TEXT, LOOK_VERDICTS);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, PUMP);
+    const room = await main(page).locator(".sum-tldr").evaluate((box) => {
+      const [text, note] = [box.querySelector("p")!, box.querySelector(".sum-new-under")!].map((e) => e.getBoundingClientRect());
+      return [note!.top - text!.bottom, box.getBoundingClientRect().bottom - note!.bottom];
+    });
+    expect(room[0]).toBeGreaterThanOrEqual(2);
+    // No more under it than the box has for a lede with nothing added.
+    expect(room[1]).toBeCloseTo(12, 0);
+  }
+});
+
+test("the switch is not shown when nothing can fold, also with «Show all» on", async ({ page }) => {
+  await open(page, PUMP);
+  await onSwitch(page, "Show all").click();
+  texts[PUMP_AGAIN] = "*The second pump stands on the other side of the harbour.*\n\nThe crew goes there by boat on the first day of each month.";
+  await compared(PUMP_AGAIN, texts[PUMP_AGAIN]!, ["had", "new"]);
+  await open(page, PUMP_AGAIN);
+  await expect(point(page, "The second pump stands")).toHaveClass(/sum-new-had/);
+  await expect(page.locator(".sum-new-switch")).toBeHidden();
+});
+
+test("the panel with the sources goes with its summary: while the next one loads, and when the summary is closed", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, PUMP);
+  const from = page.locator("#sumNewFrom");
+  await expect(from).toBeVisible();
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => (go = resolve));
+  await page.route("**/document/harbour/Never*", async (route) => (await gate, route.continue()));
+  await page.locator(`.sum-latest-row[data-doc-id="${PLAIN}"]`).click();
+  await expect(main(page)).toContainText("Loading...");
+  await expect(from).toHaveCount(0);
+  go();
+  await expect(page.locator("#sumArticleBody")).toBeVisible();
+
+  await open(page, PUMP);
+  await expect(from).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#sumArticleBody")).toBeHidden();
+  await expect(from).toHaveCount(0);
+});
+
+const LONG_NEWS = `${"The harbour has had a pump on the quay since the oldest wall was built there, ".repeat(4)}and it runs to this day.`;
+const LATE_TEXT = [PUMP_TEXT.replace("## The repair plan", `## A long part\n\n${LONG_NEWS} That is how the quay has stayed dry through every winter until this one, says the keeper.\n\n## The repair plan`), "", "## And then", ...Array.from({ length: 12 }, (_, i) => `- The crew writes in book number ${i} how high the water stood that day.`)].join("\n");
+/** The point over the second heading is new in part: a line comes between the two. */
+const LATE_VERDICTS = [...PUMP_VERDICTS.slice(0, 4), "part:rises too fast", ...PUMP_VERDICTS.slice(5, 7), `part:${LONG_NEWS}`, ...PUMP_VERDICTS.slice(7), ...Array.from({ length: 12 }, () => "new")];
+
+for (const [width, anchor] of [[1440, "auto"], [390, "none"]] as const) {
+  test(`a late answer leaves what is being read where it stands (${width} px, overflow-anchor: ${anchor})`, async ({ page }) => {
+    await page.clock.install({ time: NOW });
+    await page.setViewportSize({ width, height: 600 });
+    texts[PUMP] = LATE_TEXT;
+    const panel = page.locator("#docPanelBody");
+    const middle = () => panel.evaluate((e) => e.getBoundingClientRect().top + e.clientHeight / 2);
+    // The top of the page, a heading, one with nothing but the room over it in the middle, a line that folds, and one in a list far down.
+    for (const words of ["", "The repair plan", "Why the quay floods", "The tide comes in", "in book number 3"]) {
+      await sql`DELETE FROM summary_compares WHERE doc_id = ${PUMP}`;
+      await open(page, PUMP, { marked: false });
+      await page.addStyleTag({ content: `#docPanelBody, #docPanelBody * { overflow-anchor: ${anchor}; }` });
+      // The element itself: a fold has the same words.
+      const line = (await (words ? main(page).locator("h2, li", { hasText: words }) : main(page).locator("#sumArticleBody li").first()).elementHandle())!;
+      if (words) await line.evaluate((e) => e.scrollIntoView({ block: "center" }));
+      // At the top the window is made as high as puts the line in its middle.
+      else {
+        const [{ y }, head] = [(await line.boundingBox())!, (await panel.boundingBox())!.y];
+        await page.setViewportSize({ width, height: Math.round(2 * (y + 12) - head) });
+      }
+      if (words.startsWith("Why")) await panel.evaluate((e, by) => e.scrollBy(0, by), (await line.boundingBox())!.y - 10 - (await middle()));
+      const was = (await line.boundingBox())!.y;
+      expect(Math.abs(was - (await middle()))).toBeLessThan(30);
+      await compared(PUMP, LATE_TEXT, LATE_VERDICTS);
+      await page.clock.runFor(31_000);
+      await expect(page.locator("#sumNewLine")).toHaveCount(1);
+      expect(await line.isVisible()).toBe(true);
+      expect(Math.abs((await line.boundingBox())!.y - was)).toBeLessThan(1);
+      // Also after the browser has drawn it.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(Math.abs((await line.boundingBox())!.y - was)).toBeLessThan(1);
+    }
+
+    // The last line of a paragraph that gets longer over it, by its first letter: the new words are drawn wider.
+    await page.setViewportSize({ width, height: 600 });
+    await sql`DELETE FROM summary_compares WHERE doc_id = ${PUMP}`;
+    await open(page, PUMP, { marked: false });
+    await page.addStyleTag({ content: `#docPanelBody * { overflow-anchor: ${anchor}; } .sum-new-words { letter-spacing: 3px; }` });
+    const long = (await main(page).locator("p", { hasText: "says the keeper" }).elementHandle())!;
+    const last = (fromEnd?: number) => long.evaluate((p, fromEnd) => {
+      const letter = document.createRange(), text = [...p.childNodes].filter((n) => n.nodeType === 3).at(-1) as Text;
+      const y = (back: number) => (letter.setStart(text, text.length - back), letter.setEnd(text, text.length - back + 1), letter.getBoundingClientRect().top);
+      let at = fromEnd ?? 1;
+      if (!fromEnd) while (at < text.length && y(at + 1) === y(1)) at++;
+      return { at, y: y(at), high: p.getBoundingClientRect().height };
+    }, fromEnd);
+    const [stood, half] = [await last(), await middle()];
+    await panel.evaluate((e, by) => e.scrollBy(0, by), stood.y + 8 - half);
+    const was = await last();
+    await compared(PUMP, LATE_TEXT, LATE_VERDICTS);
+    await page.clock.runFor(31_000);
+    await expect(page.locator("#sumNewLine")).toHaveCount(1);
+    const now = await last(was.at);
+    expect(now.high).toBeGreaterThan(was.high + 10);
+    expect(Math.abs(now.y - was.y)).toBeLessThan(1);
+  });
+}
+
 test("words have 4.5 to 1 and shapes 3 to 1, in every theme and on every ground", async ({ page }) => {
   await open(page, PUMP);
   for (const button of await main(page).locator(".sum-new-fold button").all()) await button.click();
@@ -538,7 +728,10 @@ test("words have 4.5 to 1 and shapes 3 to 1, in every theme and on every ground"
         if (palette) document.documentElement.dataset.palette = palette;
         else delete document.documentElement.dataset.palette;
         measured++;
-        const same = getComputedStyle(host, "::before").backgroundColor === getComputedStyle(bar).backgroundColor;
+        // A hollow bar is its border: it is measured as if it were filled with it.
+        const paint = kind === "had" ? "borderTopColor" : "backgroundColor";
+        const same = getComputedStyle(host, "::before")[paint] === getComputedStyle(bar)[paint];
+        if (kind === "had") bar.style.backgroundColor = getComputedStyle(bar)[paint];
         const ratio = contrast(bar, false, true);
         if (!same || ratio < 3) out.push(`${theme} ${palette} ${kind}: ${ratio.toFixed(2)}`);
       }

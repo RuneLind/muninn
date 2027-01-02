@@ -29,19 +29,23 @@ export function sumNewStyles(): string {
       /* Out of the flow: a point that find in page can see still has a box, and with it a margin. */
       .sum-new-folded[hidden] { position: absolute !important; }
 
-      /* A bar at the side of each point: full, half, or a dot. */
+      /* A bar at the side of each point: whole, half as high, or hollow. No list bullet looks like one. */
       .doc-panel-body:not(.sum-new-copying) .sum-new-pt { position: relative; }
-      .sum-new-pt::before, .sum-new-bar { content: ""; width: 5px; border-radius: 2px; background: var(--sum-new-shape); }
+      .sum-new-pt::before, .sum-new-bar { content: ""; box-sizing: border-box; width: 5px; border-radius: 2px; background: var(--sum-new-shape); }
       .sum-new-pt::before { position: absolute; left: -14px; }
       li.sum-new-pt::before { left: -18px; }
       ol > li.sum-new-pt::before { left: -32px; }
+      .sum-tldr p.sum-new-pt::before { left: -11px; }
       ul > li.sum-new-pt::marker { color: transparent; }
       .sum-new-new::before, .sum-new-bar-new { height: 1.3em; --sum-new-shape: var(--accent); }
       .sum-new-new::before { top: 0.2em; }
       .sum-new-part::before, .sum-new-bar-part { height: 0.7em; --sum-new-shape: var(--accent); }
       .sum-new-part::before { top: 0.5em; }
-      .sum-new-had::before, .sum-new-bar-had { height: 5px; --sum-new-shape: var(--text-soft); }
-      .sum-new-had::before { top: 0.7em; }
+      .sum-new-had::before, .sum-new-bar-had { height: 1.3em; width: 6px; background: none; border: 1.5px solid var(--text-soft); }
+      .sum-new-had::before { top: 0.2em; }
+      .doc-panel-body:not(.sum-new-copying) .sum-new-had { color: var(--text-muted); }
+      /* What stands inside the bullet and is not the point has its own colour. */
+      .doc-panel-body:not(.sum-new-copying) .sum-new-had > :is(ul, ol, table, pre, p:not(.sum-new-had, :first-of-type)) { color: var(--text-secondary); }
       .doc-panel-body:not(.sum-new-copying) .sum-new-words {
         color: var(--text-primary); font-weight: 650;
         text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-skip-ink: none;
@@ -81,6 +85,7 @@ export function sumNewStyles(): string {
       .sum-new-old { margin: 2px 0 10px; padding: 8px 14px; border-left: 3px solid var(--text-soft); border-radius: 0 6px 6px 0; background: var(--bg-surface); color: var(--text-secondary); overflow-wrap: anywhere; }
       .sum-new-src { margin-top: 4px; }
       p + .sum-new-under { margin: -8px 0 12px; }
+      .sum-tldr .sum-new-under { margin: 4px 0 0; }
       :is(.sum-new-switch, .sum-new-fold) button:focus-visible, .sum-new-was > summary:focus-visible, .shelf-new-first:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
       .sum-new-from { margin-bottom: 18px; }

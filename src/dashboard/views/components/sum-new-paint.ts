@@ -20,7 +20,8 @@ interface Marked {
 }
 
 export interface Painted {
-  folded: number;
+  /** How many folds the text has, drawn or not. */
+  folds: number;
   undo: () => void;
 }
 
@@ -57,14 +58,15 @@ export function paint(roots: readonly Element[], points: readonly NewPoint[], fo
   }
 
   // The folds are found before anything is added to the text. The lede stays: it is what the page is about.
-  const runs: HTMLElement[][] = [];
-  if (fold) for (const root of roots) if (!root.matches(".sum-tldr")) collectRuns(root, marked, runs);
+  const all: HTMLElement[][] = [];
+  for (const root of roots) if (!root.matches(".sum-tldr")) collectRuns(root, marked, all);
+  const runs = fold ? all : [];
 
   for (const m of marked.values()) undo.push(...mark(m, runs.some((run) => run.some((el) => el.contains(m.block.el)))));
   for (const run of runs) undo.push(...foldRun(run, marked));
   undo.push(...sayOnHeadings(roots));
   return {
-    folded: runs.length,
+    folds: all.length,
     undo: () => {
       for (const u of undo.reverse()) u();
       for (const root of roots) root.normalize();

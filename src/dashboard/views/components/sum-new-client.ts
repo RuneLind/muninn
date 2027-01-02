@@ -98,6 +98,8 @@ interface Open {
   docId: string;
   main: HTMLElement;
   asked: number;
+  /** When its text came, by `performance.now()`. */
+  since: number;
 }
 let open: Open | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -106,7 +108,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function sumNewOnOpen(docId: string, source: string | null, main: HTMLElement | null): void {
   sumNewOnClose();
   if (!source || !main) return;
-  open = { source, docId, main, asked: 0 };
+  open = { source, docId, main, asked: 0, since: performance.now() };
   void ask(open);
 }
 
@@ -128,10 +130,59 @@ async function ask(at: Open): Promise<void> {
     if (res.ok && !data.error) answer = data;
   } catch { /* answer stays null */ }
   if (at !== open) return;
-  if (answer) show(at, answer.comparison);
+  if (answer?.comparison) keepPlace(at, () => show(at, answer.comparison));
   // The lists were read before this comparison was made.
   if (answer?.comparison && counts.get(keyOf(at.source, at.docId))?.comparedAt !== answer.comparison.comparedAt) void sumNewLoadShares();
   if ((!answer || answer.waiting) && at.asked < ASK_TIMES) timer = setTimeout(() => void ask(at), ASK_AGAIN_MS);
+}
+
+const SOON_MS = 1000;
+
+/** Every letter and digit of the summary's own text in `el`: its text node, and where in it. */
+function lettersIn(el: Element): [Text, number][] {
+  const letters: [Text, number][] = [];
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+    if (node.parentElement!.closest(".sum-new-sr, .sum-new-under")) continue;
+    for (const { index } of node.data.matchAll(/[\p{L}\p{N}]/gu)) letters.push([node, index]);
+  }
+  return letters;
+}
+
+function boxOf([node, at]: [Text, number]): DOMRect {
+  const letter = document.createRange();
+  letter.setStart(node, at);
+  letter.setEnd(node, at + 1);
+  return letter.getBoundingClientRect();
+}
+
+/**
+ * Keeps the line of text nearest to the middle of the screen where it is while the marks are drawn, over it and under it.
+ * Not at the top of a text that has only just come: nobody reads it yet, and the line with the numbers is to be seen.
+ */
+function keepPlace({ main, since }: Open, draw: () => void): void {
+  const panel = main.parentElement!;
+  if (panel.scrollTop === 0 && performance.now() - since < SOON_MS) return draw();
+  const box = panel.getBoundingClientRect();
+  const middle = box.top + box.height / 2;
+  // The innermost of those around the middle, else the nearest: a picture can stand there.
+  const blocks = [...main.querySelectorAll("li, p, h1, h2, h3, h4, h5, h6, pre, table")]
+    .filter((el) => el.checkVisibility() && /[\p{L}\p{N}]/u.test(el.textContent!))
+    .map((el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return { el, away: Math.max(top - middle, middle - bottom, 0) };
+    });
+  const nearest = Math.min(...blocks.map(({ away }) => away));
+  const read = blocks.findLast(({ away }) => away === nearest)?.el;
+  if (!read) return draw();
+  const letters = lettersIn(read);
+  const below = letters.findIndex((letter) => boxOf(letter).bottom > middle);
+  const at = below < 0 ? letters.length - 1 : below;
+  const before = boxOf(letters[at]!).top;
+  draw();
+  // In a fold it would be gone: the fold opens.
+  read.closest(".sum-new-folded")?.dispatchEvent(new Event("beforematch"));
+  panel.scrollTop += boxOf(lettersIn(read)[at]!).top - before;
 }
 
 /** Draws what the server gave: it only gives a comparison of the text that stands there now. */
@@ -144,7 +195,7 @@ function show(at: Open, comparison: NewDocAnswer["comparison"]): void {
     painted?.undo();
     return (painted = paint(roots, points, !showAll.get()));
   };
-  const { folded } = draw();
+  const { folds } = draw();
 
   const has = (v: string) => at.main.querySelector(`.sum-new-${v}`) !== null;
   const line = document.createElement("div");
@@ -154,7 +205,7 @@ function show(at: Open, comparison: NewDocAnswer["comparison"]): void {
     `<p>${escHtml(countsText(comparison)).replace(/^\d+ of \d+ points?|^All \d+ points/, "<b>$&</b>")}</p>` +
     `<div class="sum-new-key" aria-hidden="true">${([["new", "new to your library"], ["part", "new in part"], ["had", "you had it"]] as const)
       .filter(([v]) => has(v)).map(([v, words]) => `<span><i class="sum-new-bar sum-new-bar-${v}"></i>${words}</span>`).join("")}</div>` +
-    `<div class="sum-new-switch" role="group" aria-label="Points you had"${folded || (showAll.get() && has("had")) ? "" : " hidden"}>` +
+    `<div class="sum-new-switch" role="group" aria-label="Points you had"${folds ? "" : " hidden"}>` +
     `<button type="button" data-all="0">Fold what I had</button><button type="button" data-all="1">Show all</button></div>`;
   const press = () => {
     for (const b of line.querySelectorAll("button")) b.setAttribute("aria-pressed", String((b.dataset.all === "1") === showAll.get()));

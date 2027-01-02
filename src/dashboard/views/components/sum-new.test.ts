@@ -207,7 +207,7 @@ describe("the folds", () => {
     for (const other of ["Short line.", `[A link](https://example.test) opens this line, and ${B}`]) {
       const body = drawn(`${A}\n${other}`);
       const before = body.innerHTML;
-      expect(paint([body], judged(A, ["had"]), true)).toMatchObject({ folded: 0 });
+      expect(paint([body], judged(A, ["had"]), true)).toMatchObject({ folds: 0 });
       expect(body.innerHTML).toBe(before);
     }
     const body = drawn(`${A}\nShort line.`);
@@ -260,11 +260,17 @@ describe("the folds", () => {
   test("nothing folds while everything is to be shown, nor in the lede", () => {
     const md = `${A}\n\n${B}`;
     const body = drawn(md);
-    expect(paint([body], judged(md, ["had", "had"]), false).folded).toBe(0);
+    // It says that there is something to fold, which the switch is there for.
+    expect(paint([body], judged(md, ["had", "had"]), false)).toMatchObject({ folds: 1 });
+    expect(folds(body)).toEqual([]);
     const { document } = new Window();
     document.body.innerHTML = `<aside class="sum-tldr"><p>${A}</p></aside>`;
     const lede = document.querySelector("aside") as unknown as Element;
-    expect(paint([lede], judged(A, ["had"]), true)).toMatchObject({ folded: 0 });
+    for (const fold of [true, false]) {
+      const painted = paint([lede], judged(A, ["had"]), fold);
+      expect(painted.folds).toBe(0);
+      if (fold) painted.undo();
+    }
     expect(lede.querySelector(".sum-new-had")).not.toBeNull();
   });
 });
