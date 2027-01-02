@@ -17,11 +17,10 @@ import { join } from "node:path";
 import {
   SINGLE_PROCESS_SCRIPTS,
   bunTestLinks,
-  discoverTestFiles,
   expandLink,
   isPlaywrightSpec,
 } from "../src/test/mock-isolation.ts";
-import { expandedScripts } from "./test-chain.ts";
+import { expandedScripts, loadChain } from "./test-chain.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -266,8 +265,9 @@ const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((s, x) => s 
 const n = (v: number) => v.toLocaleString("en-US");
 
 function staticReport() {
-  const discovered = discoverTestFiles(ROOT);
-  const c = classify(expandedScripts(), discovered.filter((f) => !isPlaywrightSpec(f)), discovered.filter(isPlaywrightSpec));
+  const chain = loadChain();
+  const discovered = chain.tree.allTestFiles;
+  const c = classify(expandedScripts(chain), discovered.filter((f) => !isPlaywrightSpec(f)), discovered.filter(isPlaywrightSpec));
   const counts = new Map<string, FileCount>();
   const count = (path: string) => {
     let hit = counts.get(path);

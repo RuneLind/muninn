@@ -15,7 +15,8 @@
  * file do not conflict. `scripts/test-par.ts` (`bun run test:par`) runs every link
  * locally, several at a time.
  *
- * The chain is built from six inputs: the files bun discovers, the `mock.module` scan
+ * The chain is built from six inputs: the files bun discovers without those git
+ * ignores (`gitIgnored`), the `mock.module` scan
  * (each such file is a link of its own, see CLAUDE.md, Testing) and the own-process
  * scan (`ownProcessFiles`: happy-dom globals or boot module state, a link each the
  * same way), `PINNED` (whole
@@ -24,7 +25,8 @@
  * joins it with no edit; a directory is written out file by file only when a file
  * under it belongs to another link. A file that none of them names runs as a link of
  * its own, so a new test file never needs an edit here; `rebalance` moves such files
- * into the groups. `test` stays the serial list of exactly the processes CI runs, so
+ * into the groups. A file argument gets a leading `./` when its bare form would run
+ * another link's file too. `test` stays the serial list of exactly the processes CI runs, so
  * `bun run test` runs CI's file sets one after another and `mock-isolation.test.ts`
  * guards the partition CI really runs. A group changes only through `rebalance`,
  * because bun's file order depends on the set of files in a process
@@ -34,7 +36,7 @@
  * least-loaded one (`placeLinks`), worked out from the checkout alone, so every
  * runner and the fan-in agree.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { BUN_TEST_FILE, MOCK_MODULE_CALL, bunTestLinks, discoverTestFiles, expandLink, isPlaywrightSpec, ownProcessFiles } from "../src/test/mock-isolation.ts";
@@ -179,6 +181,8 @@ export interface ChainLink {
 
 export interface Tree {
   allTestFiles: readonly string[];
+  /** Test files on disk that git ignores: in no link, but `bun test <dir>/` would run them. */
+  ignoredFiles?: readonly string[];
   mockFiles: readonly string[];
   /** Files `ownProcessFiles` selects: alone like a mock file, for another reason. */
   ownProcessFiles?: readonly string[];
@@ -204,7 +208,10 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
   const pinned = opts.pinned ?? PINNED;
   const excluded = excludedFiles(tree, opts.excluded);
   const all = tree.allTestFiles;
-  const onDisk = new Set(all);
+  const listed = new Set(all);
+  const ignored = new Set(tree.ignoredFiles ?? []);
+  const disk = [...all, ...ignored];
+  const missing = (f: string) => (ignored.has(f) ? "which git ignores" : "which is not a test file on disk");
   const mock = new Set(tree.mockFiles.filter((f) => !excluded.has(f)));
   const own = new Set((tree.ownProcessFiles ?? []).filter((f) => !excluded.has(f) && !mock.has(f)));
   const alone = new Set([...mock, ...own]);
@@ -220,15 +227,16 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
 
   for (const p of pinned) {
     const key = linkKey(p);
-    const files = expandLink(p.args, all);
+    const args = p.args.flatMap((a) => pinnedArg(a, disk, ignored, (f) => alone.has(f) || excluded.has(f)));
+    const files = [...new Set(args.flatMap((a) => (listed.has(a) ? [a] : expandLink([a], all))))];
     if (files.length === 0) problems.push(`pinned link ${key} names no test file`);
     for (const f of files) {
-      if (!onDisk.has(f)) problems.push(`pinned link ${key} names ${f}, which is not a test file on disk`);
+      if (!listed.has(f)) problems.push(`pinned link ${key} names ${f}, ${missing(f)}`);
       else if (excluded.has(f)) problems.push(`pinned link ${key} runs ${f}, which is excluded`);
       else if (alone.has(f)) problems.push(`pinned link ${key} runs ${f}, which ${why(f)} and runs alone`);
       else claim(f, key);
     }
-    others.push({ key, args: [...p.args], kind: "pinned" });
+    others.push({ key, args, kind: "pinned" });
   }
   for (const f of [...alone].sort()) {
     if (owner.has(f)) continue; // already a problem above
@@ -237,14 +245,14 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
   }
 
   // A file outside the groups is decided before any group expands a directory.
-  const elsewhere = new Set([...owner.keys(), ...excluded]);
+  const elsewhere = new Set([...owner.keys(), ...excluded, ...ignored]);
   const groups: ChainLink[] = [];
   for (const [name, args] of Object.entries(table.groups)) {
     const out: string[] = [];
     for (const arg of args) {
       if (arg.endsWith("/")) {
-        const under = expandLink([arg], all);
-        if (under.length === 0) problems.push(`group ${name} names ${arg}, which holds no test file`);
+        const under = expandLink([arg], disk);
+        if (!under.some((f) => listed.has(f))) problems.push(`group ${name} names ${arg}, which holds no test file`);
         const kept = under.filter((f) => !elsewhere.has(f));
         if (kept.length === under.length) {
           out.push(arg);
@@ -252,8 +260,8 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
           out.push(...kept.sort());
         }
         for (const f of kept) claim(f, name);
-      } else if (!onDisk.has(arg)) {
-        problems.push(`group ${name} names ${arg}, which is not a test file on disk`);
+      } else if (!listed.has(arg)) {
+        problems.push(`group ${name} names ${arg}, ${missing(arg)}`);
       } else if (alone.has(arg)) {
         problems.push(`group ${name} names ${arg}, which ${why(arg)} and must run alone`);
       } else if (excluded.has(arg)) {
@@ -269,21 +277,35 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
   for (const f of all) {
     if (excluded.has(f) || owner.has(f)) continue;
     claim(f, f);
-    others.push({ key: f, args: [f], kind: "unlisted" });
+    others.push({ key: f, args: [`./${f}`], kind: "unlisted" });
   }
 
-  // What bun really runs per link: a file argument can match more than its own file.
+  // bun reads a bare argument as a substring of the file path. Only an argument that would
+  // run another link's file is made exact, so the links the table names keep their arguments.
+  const onDisk = new Set(disk);
   for (const l of [...groups, ...others]) {
-    for (const f of expandLink(l.args, all)) {
-      if (onDisk.has(f) && owner.get(f) !== l.key && (owner.has(f) || excluded.has(f))) {
-        problems.push(`link ${l.key} also runs ${f} (in ${owner.get(f) ?? "EXCLUDED"}): bun reads a path argument as a substring of the file path`);
-      }
+    const foreign = (f: string) => onDisk.has(f) && owner.get(f) !== l.key;
+    l.args = l.args.map((a) => (listed.has(a) && expandLink([a], disk).some((f) => f !== a && foreign(f)) ? `./${a}` : a));
+    for (const f of expandLink(l.args, disk).filter(foreign)) {
+      const where = owner.get(f) ?? (ignored.has(f) ? "ignored by git" : "EXCLUDED");
+      problems.push(`link ${l.key} also runs ${f} (in ${where}): name the link's files one by one, or move one of the two`);
     }
   }
 
   others.sort((a, b) => a.key.localeCompare(b.key));
   const links = [...groups, ...others];
   return { links, problems: [...problems, ...unlinkedProblems(links, tree, excluded)] };
+}
+
+/**
+ * A pinned directory as the arguments that leave out what is not its own: a path
+ * elsewhere that only contains the directory's name, or a file under it that git ignores.
+ */
+function pinnedArg(arg: string, disk: readonly string[], ignored: ReadonlySet<string>, elsewhere: (f: string) => boolean): string[] {
+  if (!arg.endsWith("/")) return [arg];
+  const hits = expandLink([arg], disk);
+  if (hits.some((f) => f.startsWith(arg) && ignored.has(f))) return hits.filter((f) => f.startsWith(arg) && !ignored.has(f));
+  return hits.some((f) => !f.startsWith(arg) && (ignored.has(f) || elsewhere(f))) ? [`./${arg}`] : [arg];
 }
 
 /** Read from the links themselves, not from what `generate` meant to do. */
@@ -308,13 +330,13 @@ export function chainGroup(link: ChainLink, tree: Tree): ChainGroup {
 const TEST_DB_MODULES = ["src/test/setup-db.ts", "src/test/test-db-url.ts"];
 const RELATIVE_IMPORT = /(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g;
 
-/** The test files that import the test database's modules, directly or through a helper. */
-export function dbTestFiles(testFiles: readonly string[], readSource: (file: string) => string): string[] {
+/** The test files that import the test database's modules, directly or through a helper. `resolve` turns an imported folder into its index file. */
+export function dbTestFiles(testFiles: readonly string[], readSource: (file: string) => string, resolve: (file: string) => string = (f) => f): string[] {
   const importsOf = new Map<string, string[]>();
   const imports = (f: string): string[] => {
     let hit = importsOf.get(f);
     if (!hit) {
-      hit = [...readSource(f).matchAll(RELATIVE_IMPORT)].map((m) => path.posix.join(path.posix.dirname(f), m[1]!));
+      hit = [...readSource(f).matchAll(RELATIVE_IMPORT)].map((m) => resolve(path.posix.join(path.posix.dirname(f), m[1]!)));
       importsOf.set(f, hit);
     }
     return hit;
@@ -602,17 +624,78 @@ export function needsRetime(seconds: number): boolean {
 
 // --- I/O ---
 
-/** The tree as on disk: every test file, and what the three scans select. */
-export function readTree(): Tree {
-  const all = discoverTestFiles(ROOT);
+/** What `stat` says of a path that names no file; an import path found in a comment or a fixture can be any text. */
+const NO_SUCH_FILE = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG", "ELOOP"]);
+
+/**
+ * Reads the sources under `root` for the scans. A path that is no file in the repo (an
+ * extensionless or quoted specifier, a folder, a broken link) reads as nothing; a file
+ * that is there and cannot be read is an error that names it.
+ */
+function sourceReader(root: string): { read: (file: string) => string; resolve: (file: string) => string } {
   const sources = new Map<string, string>();
-  // "" for an import that is no file: an extensionless or quoted specifier.
-  const read = (f: string) => {
-    const hit = sources.get(f) ?? (existsSync(path.join(ROOT, f)) ? readFileSync(path.join(ROOT, f), "utf8") : "");
-    sources.set(f, hit);
+  const guard = <T>(f: string, fn: () => T): T | undefined => {
+    try {
+      return fn();
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      if (NO_SUCH_FILE.has(err.code ?? "")) return undefined;
+      throw new Error(`cannot read ${f}, a test file or one that a test file imports: ${err.message}`);
+    }
+  };
+  const stat = (f: string) => (f.startsWith("../") || f.includes("\0") ? undefined : guard(f, () => statSync(path.join(root, f))));
+  const read = (f: string): string => {
+    let hit = sources.get(f);
+    if (hit === undefined) {
+      hit = (stat(f)?.isFile() && guard(f, () => readFileSync(path.join(root, f), "utf8"))) || "";
+      sources.set(f, hit);
+    }
     return hit;
   };
-  return { allTestFiles: all, mockFiles: all.filter((f) => MOCK_MODULE_CALL.test(read(f))), ownProcessFiles: ownProcessFiles(all, read), dbFiles: dbTestFiles(all, read) };
+  const resolve = (f: string): string => (stat(f)?.isDirectory() ? ["index.ts", "index.tsx"].map((i) => path.posix.join(f, i)).find((i) => stat(i)?.isFile()) : undefined) ?? f;
+  return { read, resolve };
+}
+
+/**
+ * The files of `files` that git ignores, from one git call; a tracked file is never one.
+ * None where `root` is no checkout of its own (an export). In a checkout a git that gives
+ * no answer is an error: the list would hold other files than every other checkout's.
+ */
+export function gitIgnored(root: string, files: readonly string[]): string[] {
+  if (files.length === 0 || !existsSync(path.join(root, ".git"))) return [];
+  // A git hook sets these, and they can point at another repository than `root`.
+  const { GIT_DIR: _d, GIT_WORK_TREE: _w, GIT_INDEX_FILE: _i, ...env } = process.env;
+  let why: string;
+  try {
+    const r = Bun.spawnSync(["git", "check-ignore", "-z", "--stdin"], { cwd: root, env, stdin: Buffer.from(files.join("\0") + "\0"), stdout: "pipe", stderr: "pipe" });
+    // 0: some are ignored, 1: none is.
+    if (r.exitCode === 0 || r.exitCode === 1) return r.stdout.toString().split("\0").filter(Boolean);
+    why = `exit ${r.exitCode}: ${r.stderr.toString().trim()}`;
+  } catch (e) {
+    why = (e as Error).message;
+  }
+  throw new Error(`could not ask git which test files it ignores (git check-ignore, ${why}). They are no part of the chain, so it does not run without the answer: make \`git status\` work in ${root}`);
+}
+
+/** The line that says what `gitIgnored` left out; undefined when nothing was. */
+export function ignoredNote(tree: Tree): string | undefined {
+  const files = tree.ignoredFiles ?? [];
+  return files.length === 0 ? undefined : `left out ${files.length} test file(s) that git ignores; the first is ${files[0]}`;
+}
+
+/** The tree as on disk: every test file git does not ignore, and what the three scans select. `root` is for tests. */
+export function readTree(root = ROOT): Tree {
+  const disk = discoverTestFiles(root);
+  const ignored = new Set(gitIgnored(root, disk));
+  const all = disk.filter((f) => !ignored.has(f));
+  const { read, resolve } = sourceReader(root);
+  return {
+    allTestFiles: all,
+    ignoredFiles: disk.filter((f) => ignored.has(f)),
+    mockFiles: all.filter((f) => MOCK_MODULE_CALL.test(read(f))),
+    ownProcessFiles: ownProcessFiles(all, read),
+    dbFiles: dbTestFiles(all, read, resolve),
+  };
 }
 
 export function readTable(): ShardTable {
@@ -646,8 +729,7 @@ export function loadChain(): { tree: Tree; table: ShardTable; links: ChainLink[]
 }
 
 /** package.json's scripts with the chain's four written out as the `bun test` links they run, for the readers of the `test*` chains. */
-export function expandedScripts(): Record<string, string> {
-  const { tree, links } = loadChain();
+export function expandedScripts({ tree, links } = loadChain()): Record<string, string> {
   const of = (g: ChainGroup) => chainScript(links.filter((l) => chainGroup(l, tree) === g));
   return { ...packageScripts(), test: chainScript(links), "test:unit": of("unit"), "test:db": of("db"), "test:handlers": of("handlers") };
 }
@@ -790,15 +872,22 @@ export function parseGroup(argv: readonly string[]): ChainGroup | undefined {
   return group;
 }
 
+function sayIgnored(tree: Tree): void {
+  const note = ignoredNote(tree);
+  if (note) console.error(note);
+}
+
 async function cmdRun(argv: string[]): Promise<number> {
   if (!argv.includes("--shard")) {
     const group = parseGroup(argv);
     const { tree, links } = loadChain();
+    sayIgnored(tree);
     return await runSerial(group ? links.filter((l) => chainGroup(l, tree) === group) : links);
   }
   const { index, total } = parseShard(flag(argv, "--shard")[0]);
   const junitDir = path.resolve(ROOT, flag(argv, "--junit")[0] ?? DEFAULT_JUNIT_DIR);
   const { tree, table, links } = loadChain();
+  sayIgnored(tree);
   const tp = tableProblems(links, table, total);
   if (tp.length > 0) throw new Error(tp.join("\n"));
   mkdirSync(junitDir, { recursive: true });

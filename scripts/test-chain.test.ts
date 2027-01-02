@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -15,6 +15,7 @@ import {
   dbTestFiles,
   expandedScripts,
   generate,
+  ignoredNote,
   junitName,
   killGroup,
   linkKey,
@@ -233,7 +234,7 @@ describe("generate", () => {
     expect(links.map((l) => `${l.kind}:${l.key}:${l.args.join(",")}`)).toEqual([
       "group:g1:src/a/",
       "mock:src/b/m.test.ts:src/b/m.test.ts",
-      "unlisted:src/b/three.test.ts:src/b/three.test.ts",
+      "unlisted:src/b/three.test.ts:./src/b/three.test.ts",
       "pinned:src/p.test.ts:src/p.test.ts",
     ]);
   });
@@ -259,22 +260,168 @@ describe("generate", () => {
     expect(links.find((l) => l.key === "g1")!.args).toEqual(["src/a/one.test.ts", "src/a/two.test.ts"]);
   });
 
-  test("a link whose file argument also matches another link's file is a problem", () => {
-    const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, "sub/src/b/m.test.ts"].sort() };
-    const { problems } = generate(t, { ...table, groups: { g1: ["src/a/"], g2: ["src/b/three.test.ts"], g3: ["sub/"] } }, opts);
-    expect(problems).toEqual(["link src/b/m.test.ts also runs sub/src/b/m.test.ts (in g3): bun reads a path argument as a substring of the file path"]);
+  test("an argument that would also run another link's file is made exact, and no other argument changes", () => {
+    const more = ["sub/src/b/m.test.ts", "src/p.test.tsx", "src/a/two.test.tsx", "src/b/three.test.tsx"];
+    const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, ...more].sort(), ownProcessFiles: ["src/a/two.test.tsx"] };
+    const { links, problems } = generate(t, { ...table, groups: { g1: ["src/a/"], g2: ["src/b/three.test.ts"], g3: ["sub/"] } }, { pinned, excluded: [...excluded, "src/b/three.test.tsx"] });
+    expect(problems).toEqual([]);
+    expect(Object.fromEntries(links.map((l) => [l.key, l.args.join(",")]))).toEqual({
+      g1: "src/a/one.test.ts,./src/a/two.test.ts",
+      g2: "./src/b/three.test.ts",
+      g3: "sub/",
+      "src/a/two.test.tsx": "src/a/two.test.tsx",
+      "src/b/m.test.ts": "./src/b/m.test.ts",
+      "src/p.test.ts": "./src/p.test.ts",
+      "src/p.test.tsx": "./src/p.test.tsx",
+    });
   });
 
-  test("a link whose file argument also matches an excluded file is a problem", () => {
-    const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, "sub/src/b/three.test.ts"].sort() };
-    const { problems } = generate(t, table, { pinned, excluded: [...excluded, "sub/src/b/three.test.ts"] });
-    expect(problems).toEqual(["link g2 also runs sub/src/b/three.test.ts (in EXCLUDED): bun reads a path argument as a substring of the file path"]);
+  test("a pinned directory whose name is part of another link's path is made exact", () => {
+    const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, "sub/src/a/m.test.ts"].sort(), mockFiles: [...tree.mockFiles, "sub/src/a/m.test.ts"] };
+    const { links, problems } = generate(t, { ...table, groups: { g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/a/"], reason: "x" }], excluded });
+    expect(problems).toEqual([]);
+    expect(links.find((l) => l.key === "src/a/")!.args).toEqual(["./src/a/"]);
   });
 
   test("a pinned link that runs a mock file, or a file twice, is a problem", () => {
     const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/", "src/p.test.ts"], g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/b/"], reason: "x" }], excluded });
     expect(problems).toContain("pinned link src/b/ runs src/b/m.test.ts, which calls mock.module and runs alone");
+    expect(problems).toContain("link src/b/ also runs src/b/m.test.ts (in src/b/m.test.ts): name the link's files one by one, or move one of the two");
     expect(problems).toContain("src/p.test.ts is in two links: src/p.test.ts and g1");
+  });
+});
+
+/** A temp tree of files; `git init`ed when it has a `.gitignore`, with nothing added. */
+function fixtureTree(files: Record<string, string>): string {
+  const dir = testTempDirSync(path.join(tmpdir(), "chain-tree-"));
+  for (const [f, body] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    writeFileSync(path.join(dir, f), body);
+  }
+  if (".gitignore" in files) expect(fixtureGit(dir, "init", "-q")).toBe(0);
+  return dir;
+}
+const fixtureGit = (dir: string, ...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { env: { PATH: process.env.PATH!, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" } }).exitCode;
+const EMPTY_TEST = 'import { test } from "bun:test";\ntest("t", () => {});\n';
+const noPins = { pinned: [], excluded: [] };
+const plainFile = { "a.test.ts": EMPTY_TEST };
+
+/** Every file each link really runs, by bun's own junit report. */
+async function bunRunsOf(dir: string, links: readonly ChainLink[]): Promise<string[]> {
+  const runs = links.map(async (l) => {
+    const out = path.join(testTempDirSync(path.join(tmpdir(), "chain-junit-")), "r.xml");
+    await Bun.spawn(["bun", "test", "--reporter=junit", `--reporter-outfile=${out}`, ...l.args], { cwd: dir, stdout: "ignore", stderr: "ignore" }).exited;
+    return parseJunit(readFileSync(out, "utf8")).map((s) => s.file);
+  });
+  return (await Promise.all(runs)).flat().sort();
+}
+
+describe("a path that is part of another one's", () => {
+  test("bun runs each file of such pairs exactly once, whether a group, a pin or nothing names the other", async () => {
+    const files = ["db/activity.test.ts", "src/a.test.ts", "src/a.test.tsx", "src/db/activity.test.ts", "src/p.test.ts", "x/src/p.test.ts"];
+    const dir = fixtureTree(Object.fromEntries(files.map((f) => [f, EMPTY_TEST])));
+    const t = readTree(dir);
+    for (const groups of [{}, { g: ["src/a.test.ts", "db/activity.test.ts"] }] as Record<string, string[]>[]) {
+      const { links, problems } = generate(t, { groups, shards: [] }, { pinned, excluded: [] });
+      expect(problems).toEqual([]);
+      expect(await bunRunsOf(dir, links)).toEqual(files);
+    }
+  }, 30_000);
+});
+
+describe("readTree: files that git ignores", () => {
+  const files = { ".gitignore": "out/\n", "src/a/one.test.ts": EMPTY_TEST, "src/a/out/two.test.ts": EMPTY_TEST, "out/src/a/one.test.ts": EMPTY_TEST, "out/page.test.ts": EMPTY_TEST, "src/new.test.ts": EMPTY_TEST };
+  const ignored = ["out/page.test.ts", "out/src/a/one.test.ts", "src/a/out/two.test.ts"];
+
+  test("they are in no link and are counted; a file only not yet added is in one", () => {
+    const t = readTree(fixtureTree(files));
+    expect(t.allTestFiles).toEqual(["src/a/one.test.ts", "src/new.test.ts"]);
+    expect(t.ignoredFiles).toEqual(ignored);
+    expect(ignoredNote(t)).toBe("left out 3 test file(s) that git ignores; the first is out/page.test.ts");
+    expect(ignoredNote({ ...t, ignoredFiles: [] })).toBeUndefined();
+  });
+
+  test("bun runs none of them, also where a group's or a pin's directory holds one, and `rebalance` writes none", async () => {
+    const dir = fixtureTree(files);
+    const t = readTree(dir);
+    for (const [groups, pins] of [[{ g: ["src/a/"] }, []], [{}, [{ args: ["src/a/"], reason: "x" }]]] as [Record<string, string[]>, typeof pinned][]) {
+      const { links, problems } = generate(t, { groups, shards: [] }, { pinned: pins, excluded: [] });
+      expect(problems).toEqual([]);
+      expect(await bunRunsOf(dir, links)).toEqual(["src/a/one.test.ts", "src/new.test.ts"]);
+    }
+    const { table: written } = rebalance(t, { groups: { g: ["src/a/"] }, shards: [] }, {}, noPins);
+    expect(Object.values(written.groups).flat().sort()).toEqual(["src/a/", "src/new.test.ts"]);
+  }, 30_000);
+
+  test("a table that names one is a problem that says so, as it is in a checkout without the file", () => {
+    const t = readTree(fixtureTree(files));
+    const { problems } = generate(t, { groups: { g: ["out/page.test.ts"], h: ["src/a/out/"] }, shards: [] }, noPins);
+    expect(problems).toEqual(["group g names out/page.test.ts, which git ignores", "group h names src/a/out/, which holds no test file"]);
+  });
+
+  test("a tracked file that an ignore line matches stays in the list", () => {
+    const dir = fixtureTree(files);
+    expect(fixtureGit(dir, "add", "-f", "out/page.test.ts")).toBe(0);
+    expect(readTree(dir).allTestFiles).toContain("out/page.test.ts");
+  });
+
+  test("without a .git the list is the disk, also inside a checkout that ignores the folder", () => {
+    const { ".gitignore": _, ...plain } = files;
+    expect(readTree(fixtureTree(plain)).allTestFiles).toHaveLength(5);
+    expect(readTree(path.join(fixtureTree(files), "out")).allTestFiles).toEqual(["page.test.ts", "src/a/one.test.ts"]);
+  });
+
+  test("a git that gives no answer is an error, not another list", () => {
+    const dir = fixtureTree({ ...plainFile, ".git": "gitdir: /nowhere\n" });
+    expect(() => readTree(dir)).toThrow(/could not ask git which test files it ignores \(git check-ignore, exit 128: .*not a git repository/);
+  });
+
+  test("the answer is the checkout's own, also under a git hook's GIT_DIR", () => {
+    const dir = fixtureTree(files);
+    const before = process.env.GIT_DIR;
+    process.env.GIT_DIR = "/nowhere";
+    try {
+      expect(readTree(dir).ignoredFiles).toEqual(ignored);
+    } finally {
+      if (before === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = before;
+    }
+  });
+});
+describe("readTree: what an import path can name", () => {
+  const DB = 'import { setupTestDb } from "../test/setup-db.ts";\n';
+
+  test("a folder reads as its index file, from the folder; one without an index reads as nothing", () => {
+    const t = readTree(
+      fixtureTree({
+        "src/a/ts.test.ts": 'import { x } from "../wiki";\n',
+        "src/a/tsx.test.ts": 'import { x } from "../page/";\n',
+        "src/a/comment.test.ts": '// see import x from "../plain"\n',
+        "src/wiki/index.ts": 'export * from "./helper.ts";\n',
+        "src/wiki/helper.ts": DB,
+        "src/page/index.tsx": DB,
+        "src/plain/other.ts": DB,
+      }),
+    );
+    expect(t.dbFiles).toEqual(["src/a/ts.test.ts", "src/a/tsx.test.ts"]);
+  });
+
+  test("a path no file has reads as nothing: a broken link, a loop, a name too long, a file used as a folder, a NUL, a path out of the repo", () => {
+    const dir = fixtureTree({
+      "repo/a.test.ts": ["./broken.ts", "./loop.ts", `./${"x".repeat(5000)}`, "./b.ts/c.ts", "./n\0ul", "../outside.ts"].map((p) => `import "${p}";\n`).join("") + 'import "./b.ts";\n',
+      "repo/b.ts": 'import "./src/test/setup-db.ts";\n',
+      "outside.ts": "",
+    });
+    chmodSync(path.join(dir, "outside.ts"), 0);
+    symlinkSync("gone.ts", path.join(dir, "repo/broken.ts"));
+    symlinkSync("loop.ts", path.join(dir, "repo/loop.ts"));
+    expect(readTree(path.join(dir, "repo")).dbFiles).toEqual(["a.test.ts"]);
+  });
+
+  test.skipIf(process.getuid?.() === 0)("a file that is there and cannot be read is an error that names it", () => {
+    const dir = fixtureTree({ "src/a.test.ts": 'import "./secret.ts";\n', "src/secret.ts": "" });
+    chmodSync(path.join(dir, "src/secret.ts"), 0);
+    expect(() => readTree(dir)).toThrow(/^cannot read src\/secret\.ts, a test file or one that a test file imports: EACCES/);
   });
 });
 
@@ -554,6 +701,7 @@ describe("the changed-file step", () => {
   });
 });
 
+// The tests that wait run side by side: this file has a 10 s bar of its own (`changed`).
 describe("timeAlone", () => {
   // A grandchild that inherits the pipes keeps them open after its parent dies.
   const fixture = (body: string) => {
@@ -562,7 +710,7 @@ describe("timeAlone", () => {
     return f;
   };
 
-  test("a timed-out run returns at the timeout, reported as a timeout, though a grandchild holds the pipes", async () => {
+  test.concurrent("a timed-out run returns at the timeout, reported as a timeout, though a grandchild holds the pipes", async () => {
     const f = fixture(`Bun.spawn(["sleep", "8"], { stdout: "inherit", stderr: "inherit" });\nsetInterval(() => {}, 1000);\n`);
     const t0 = performance.now();
     const r = await timeAlone(f, { argv: ["bun", f], timeoutMs: 1500 });
@@ -570,7 +718,7 @@ describe("timeAlone", () => {
     expect(r.timedOut).toBe(true);
   }, 15_000);
 
-  test("a run that exits while a grandchild outside its group holds the pipes returns promptly, not as a timeout", async () => {
+  test.concurrent("a run that exits while a grandchild outside its group holds the pipes returns promptly, not as a timeout", async () => {
     const f = fixture(`Bun.spawn(["sleep", "8"], { stdout: "inherit", stderr: "inherit", detached: true }).unref();\nconsole.log("done");\n`);
     const t0 = performance.now();
     const r = await timeAlone(f, { argv: ["bun", f], timeoutMs: 6000 });
@@ -596,7 +744,7 @@ describe("timeAlone's kill", () => {
     }
   };
 
-  test("the whole process group is killed: a grandchild in it does not outlive the run", async () => {
+  test.concurrent("the whole process group is killed: a grandchild in it does not outlive the run", async () => {
     const dir = fixture(`const c = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });\nawait Bun.write(import.meta.dir + "/pid", String(c.pid));\nsetInterval(() => {}, 1000);\n`);
     const r = await timeAlone("x", { argv: ["bun", path.join(dir, "fixture.ts")], timeoutMs: 1500 });
     expect(r.timedOut).toBe(true);
@@ -607,7 +755,7 @@ describe("timeAlone's kill", () => {
     expect(survived).toBe(false);
   }, 15_000);
 
-  test("when the group kill fails with other than ESRCH, the child itself is killed and the run says so", async () => {
+  test.concurrent("when the group kill fails with other than ESRCH, the child itself is killed and the run says so", async () => {
     const dir = fixture("setInterval(() => {}, 1000);\n");
     const calls: number[] = [];
     const kill = (pid: number, sig: NodeJS.Signals) => {
@@ -659,7 +807,7 @@ describe("timeAlone's kill", () => {
     expect(both).toContain("(EACCES)");
   });
 
-  test("the wait after the kill is bounded even when no kill lands", async () => {
+  test.concurrent("the wait after the kill is bounded even when no kill lands", async () => {
     let pid = 0;
     const noKill = (p: number) => {
       pid = Math.abs(p);

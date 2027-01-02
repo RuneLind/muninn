@@ -16,7 +16,7 @@ import {
   unrunMockFiles,
 } from "./mock-isolation.ts";
 import { recordedTestTempDirs, testTempDirSync } from "./temp-dir.ts";
-import { expandedScripts } from "../../scripts/test-chain.ts";
+import { expandedScripts, loadChain } from "../../scripts/test-chain.ts";
 
 /**
  * Every test file that calls `mock.module()` runs in a `bun test` process of its
@@ -43,10 +43,6 @@ import { expandedScripts } from "../../scripts/test-chain.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
 
-function allTestFiles(): string[] {
-  return discoverTestFiles(ROOT);
-}
-
 function mockFiles(files: readonly string[]): string[] {
   return files.filter((f) => MOCK_MODULE_CALL.test(readFileSync(join(ROOT, f), "utf8")));
 }
@@ -60,8 +56,10 @@ function mockFiles(files: readonly string[]): string[] {
  * `singleProcessLinks` is what the exemption itself is checked against.
  */
 function liveInput() {
-  const scripts = expandedScripts();
-  const all = allTestFiles();
+  const chain = loadChain();
+  const scripts = expandedScripts(chain);
+  // Without the files git ignores: no chain runs those.
+  const all = chain.tree.allTestFiles;
   const every = bunTestLinks(scripts);
   return {
     links: every.filter((l) => !SINGLE_PROCESS_SCRIPTS.has(l.script)),
@@ -348,7 +346,7 @@ describe("the live chains", () => {
     for (const { script, args } of links) {
       for (const a of args) {
         if (a.endsWith("/")) continue;
-        expect(onDisk.has(a), `${script}: ${a} is listed but not on disk`).toBe(true);
+        expect(onDisk.has(a.replace(/^\.\//, "")), `${script}: ${a} is listed but not on disk`).toBe(true);
       }
     }
   });
