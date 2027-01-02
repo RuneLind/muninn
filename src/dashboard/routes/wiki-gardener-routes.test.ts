@@ -46,7 +46,7 @@ import {
   __setWikiReadonlyForTest,
   __setReadonlyWikiRootsForTest,
 } from "../../wiki/readonly.ts";
-import { computeWatcherNextRun } from "../agents-overview.ts";
+import { computeWatcherNextRun } from "../../watchers/schedule.ts";
 import type { Watcher } from "../../types.ts";
 import { SUMMARY_SOURCES } from "../../summaries/sources.ts";
 import { openConflict } from "../../test/git-conflict.ts";

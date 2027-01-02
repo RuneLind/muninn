@@ -35,6 +35,11 @@ export async function saveWatcher(params: SaveWatcherParams): Promise<string> {
   return row!.id;
 }
 
+/**
+ * The rows the scheduler looks at this tick: forced, never run, or past their interval. A row with a
+ * set hour always comes along, because it counts days and not hours: `isScheduledTimeDue`
+ * (src/watchers/schedule.ts) decides about it.
+ */
 export async function getWatchersDueNow(botName?: string): Promise<Watcher[]> {
   const sql = getDb();
   const rows = botName
@@ -44,6 +49,7 @@ export async function getWatchersDueNow(botName?: string): Promise<Watcher[]> {
         AND (
           force_next_run = true
           OR last_run_at IS NULL
+          OR config->>'hour' IS NOT NULL
           OR last_run_at + (interval_ms || ' milliseconds')::interval <= now()
         )
       ORDER BY force_next_run DESC, last_run_at ASC NULLS FIRST
@@ -54,6 +60,7 @@ export async function getWatchersDueNow(botName?: string): Promise<Watcher[]> {
         AND (
           force_next_run = true
           OR last_run_at IS NULL
+          OR config->>'hour' IS NOT NULL
           OR last_run_at + (interval_ms || ' milliseconds')::interval <= now()
         )
       ORDER BY force_next_run DESC, last_run_at ASC NULLS FIRST

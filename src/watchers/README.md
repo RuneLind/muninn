@@ -11,7 +11,8 @@ flowchart TD
         DUE --> TIME{isScheduledTimeDue?<br/>config.hour/minute}
         TIME -->|too early / already ran today| SKIP[Skip]
         TIME -->|due| QUIET{Quiet hours?}
-        QUIET -->|yes| MARKONLY[Update lastRunAt, skip send]
+        QUIET -->|yes, hour set| SKIP
+        QUIET -->|yes, no hour| MARKONLY[Update lastRunAt, skip send]
         QUIET -->|no| RUN
     end
 
@@ -104,7 +105,7 @@ The dashboard "Run" button sets `force_next_run = true` in the DB. On the next s
 
 | Aspect | Scheduled | Manual (`force_next_run`) |
 |---|---|---|
-| **How it's triggered** | Interval elapsed (`interval_ms`) | `force_next_run = true` in DB |
+| **How it's triggered** | Interval elapsed (`interval_ms`), or whole days passed when `config.hour` is set | `force_next_run = true` in DB |
 | **Time-of-day check** | Yes — `isScheduledTimeDue()` | Skipped |
 | **Quiet hours** | Yes — skips send | Skipped — always sends |
 | **Tracing** | Yes | Yes (with `manualTrigger: true` attribute) |

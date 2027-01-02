@@ -23,6 +23,7 @@ import {
 } from "../../db/watchers.ts";
 import { SOURCE_HEALTH_KEY } from "../../watchers/source-health.ts";
 import { RUN_HEALTH_KEY, mergeHealthChips } from "../../watchers/run-health.ts";
+import { computeWatcherNextRun } from "../../watchers/schedule.ts";
 import { getScheduledTaskById } from "../../db/scheduled-tasks.ts";
 import { updateScheduledTask } from "../../db/scheduled-tasks.ts";
 import { getActivityForJob } from "../../db/activity.ts";
@@ -350,7 +351,10 @@ export function registerDataRoutes(app: Hono): void {
   app.get("/api/watchers", async (c) => {
     try {
       const botName = c.req.query("bot") || undefined;
-      const watchers = await getAllWatchers(botName);
+      const now = Date.now();
+      // The page shows the next start by the scheduler's own rule: last run plus interval is wrong
+      // for a row with a set hour.
+      const watchers = (await getAllWatchers(botName)).map((w) => ({ ...w, nextRunAt: computeWatcherNextRun(w, now).nextRunAt }));
       // Per-source health (see src/watchers/source-health.ts). Attached here rather than
       // stored on the watcher row because it is per-SUB-SOURCE state: `last_run_at` being
       // fresh says the watcher ran, not that any given source produced anything — the
@@ -368,7 +372,7 @@ export function registerDataRoutes(app: Hono): void {
               getWatcherSnapshot(w.id, SOURCE_HEALTH_KEY),
               getWatcherSnapshot(w.id, RUN_HEALTH_KEY),
             ]);
-            const sourceHealth = mergeHealthChips(runSnap, sourceSnap, w, Date.now());
+            const sourceHealth = mergeHealthChips(runSnap, sourceSnap, w, now);
             if (sourceHealth.length === 0) return w;
             return { ...w, sourceHealth };
           } catch {
