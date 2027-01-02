@@ -805,7 +805,8 @@ describe("startSummaryPointsJob", () => {
       notifySummaryDocumentDeleted({ collection: YT, id: "\0" }); // Postgres refuses it
       await Bun.sleep(100);
     });
-    expect(said).toEqual([expect.stringContaining("the verdicts that rest on it stay")]);
+    // Other listeners in this process can complain of the same id.
+    expect(said).toContainEqual(expect.stringContaining("the verdicts that rest on it stay"));
   });
 
   test("on: a save is read at the next tick, a delete removes its rows at once, a stop ends both", async () => {
