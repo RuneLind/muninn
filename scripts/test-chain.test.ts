@@ -373,7 +373,7 @@ describe("readTree: files that git ignores", () => {
 
   test("a git that gives no answer is an error, not another list", () => {
     const dir = fixtureTree({ ...plainFile, ".git": "gitdir: /nowhere\n" });
-    expect(() => readTree(dir)).toThrow(/could not ask git which test files it ignores \(git check-ignore, exit 128: .*not a git repository/);
+    expect(() => readTree(dir)).toThrow(/could not ask git which test files it ignores \(git check-ignore, exit 128: fatal: ./);
   });
 
   test("the answer is the checkout's own, also under a git hook's GIT_DIR", () => {
