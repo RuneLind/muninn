@@ -1,10 +1,11 @@
 /** The judge on a real database, with a made-up model and a clock that is moved by hand. */
 import { afterEach, describe, expect, test } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
+import type { TransactionSql } from "postgres";
 import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import { getDb } from "../../db/client.ts";
-import { deleteSummaries, forgetSummary, storeSummaryPoints, type SummaryDocKey } from "../../db/summary-points.ts";
-import { summariesSavedBetween } from "../../db/summary-verdicts.ts";
+import { deleteSummaries, forgetSummary, nearestOlderPoints, storeSummaryPoints, touchSummary, type SummaryDocKey } from "../../db/summary-points.ts";
+import { storeVerdicts, summariesSavedBetween, summaryToJudge } from "../../db/summary-verdicts.ts";
 import type { HaikuResult } from "../../scheduler/executor.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import type { LoopTimers } from "../../utils/loop.ts";
@@ -24,11 +25,11 @@ const NOW = new Date("2026-12-22T12:00:00Z").getTime();
 const key = (docId: string): SummaryDocKey => ({ collection: C, docId });
 
 /** All points stand in one direction, so each older one is a neighbour; `far` ones stand across. */
-async function save(docId: string, day: string, texts: string[], opts: { url?: string; far?: boolean } = {}) {
+async function save(docId: string, day: string, texts: string[], opts: { url?: string | null; far?: boolean; collection?: string; model?: string } = {}) {
   const embedding = Float32Array.from({ length: 768 }, (_, i) => (i === (opts.far ? 1 : 0) ? 1 : 0));
   await storeSummaryPoints({
-    ...key(docId), url: opts.url ?? `https://example.com/${docId}`, copyKey: opts.url ?? docId, author: "Ann", day, modifiedTime: day,
-    savedAt: new Date(`${day}T10:00:00Z`).getTime(), pointsHash: texts.join("|"), model: EMBED_MODEL,
+    collection: opts.collection ?? C, docId, url: opts.url === undefined ? `https://example.com/${docId}` : opts.url, copyKey: opts.url ?? docId, author: "Ann", day, modifiedTime: day,
+    savedAt: new Date(`${day}T10:00:00Z`).getTime(), pointsHash: texts.join("|"), model: opts.model ?? EMBED_MODEL,
     points: texts.map((text, i) => ({ heading: `H${i}`, text, embedding })),
   });
 }
@@ -60,9 +61,14 @@ const row = async (docId: string) =>
     FROM summary_compares WHERE doc_id = ${docId}`)[0]!;
 const points = async (docId: string) =>
   (await getDb()`
-    SELECT n, verdict, news, older_collection, older_doc_id, older_heading, older_text, older_author, older_day::text
+    SELECT n, verdict, news, older_collection, older_doc_id, older_url, older_heading, older_text, older_author, older_day::text
     FROM summary_points WHERE doc_id = ${docId} ORDER BY n`).map((r) => ({ ...r }));
-const summaryIds = async () => (await getDb()`SELECT doc_id FROM summary_compares ORDER BY doc_id`).map((r) => r.doc_id);
+/** Read again with the same points, as `save` stored it but for `over`. */
+const touch = (docId: string, over: Partial<Parameters<typeof touchSummary>[0]>) =>
+  touchSummary({
+    ...key(docId), modifiedTime: "later", url: `https://example.com/${docId}`, day: "2026-12-20",
+    savedAt: new Date("2026-12-20T10:00:00Z").getTime(), copyKey: docId, author: "Ann", ...over,
+  });
 const verdictsOf = async (docId: string) => (await points(docId)).map((p: Record<string, unknown>) => p.verdict);
 
 async function logs(run: () => Promise<unknown>): Promise<string[]> {
@@ -83,6 +89,7 @@ async function logs(run: () => Promise<unknown>): Promise<string[]> {
 describe("one summary", () => {
   test("is stored with its verdicts, a copy of the older point, and its counts", async () => {
     await save("old", "2026-12-01", ["ferns grow tall"]);
+    await touch("old", { savedAt: new Date("2026-11-30T23:30:00Z").getTime() }); // 1 December in Oslo
     await save("new", "2026-12-20", ["ferns grow tall here", "ferns grow 12 metres", "about ferns:", "moss is green"]);
     const { deps } = world((q) =>
       q.look === 1
@@ -92,8 +99,8 @@ describe("one summary", () => {
           : [{ n: 1, v: "hide" }]);
     const r = await judgeSummary(key("new"), deps);
     expect(r).toMatchObject({ outcome: "done", counts: { counted: 3, had: 1, part: 1 } });
-    const older = { older_collection: C, older_doc_id: "old", older_heading: "H0", older_text: "ferns grow tall", older_author: "Ann", older_day: "2026-12-01" };
-    const none = { older_collection: null, older_doc_id: null, older_heading: null, older_text: null, older_author: null, older_day: null };
+    const older = { older_collection: C, older_doc_id: "old", older_url: "https://example.com/old", older_heading: "H0", older_text: "ferns grow tall", older_author: "Ann", older_day: "2026-12-01" };
+    const none = { older_collection: null, older_doc_id: null, older_url: null, older_heading: null, older_text: null, older_author: null, older_day: null };
     expect(await points("new")).toEqual([
       { n: 0, verdict: "had", news: [], ...older },
       { n: 1, verdict: "part", news: ["12 metres"], ...older },
@@ -168,14 +175,58 @@ describe("what happens under way", () => {
     expect(await row("new")).toMatchObject({ state: "waiting", attempts: 0, code: null });
   });
 
-  test("the older summary deleted meanwhile: no verdict rests on it", async () => {
-    await save("old", "2026-12-01", ["ferns"]);
-    await save("new", "2026-12-20", ["ferns"]);
-    const { w, deps } = world();
-    w.before = async (q) => { if (q.look === 3) await deleteSummaries([key("old")]); };
-    expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "done", counts: { counted: 1, had: 0, part: 0 } });
-    expect(await points("new")).toMatchObject([{ verdict: null, older_text: null, older_doc_id: null }]);
-  });
+  for (const [what, change] of [
+    ["page", () => touch("new", { copyKey: "another video" })],
+    ["saved time", () => touch("new", { savedAt: new Date("2026-11-20T10:00:00Z").getTime() })],
+    ["vectors' model", () => save("new", "2026-12-20", ["ferns"], { model: "another" })],
+  ] as const) {
+    test(`its ${what} changed meanwhile, its points the same: the late answer or failure is thrown away`, async () => {
+      await save("old", "2026-12-01", ["ferns"]);
+      await save("new", "2026-12-20", ["ferns"]);
+      const { w, deps } = world();
+      w.before = async (q) => { if (q.look === 3) await change(); };
+      expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "changed" });
+      await save("new", "2026-12-20", ["ferns"]);
+      w.before = async () => { await change(); throw new Error("no answer"); };
+      expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "changed" });
+      expect(await verdictsOf("new")).toEqual([null]);
+      expect(await row("new")).toMatchObject({ state: "waiting", attempts: 0, compared_at: null, code: null });
+    });
+  }
+
+  for (const url of ["https://example.com/old", null]) {
+    test(`the older summary ${url ? "moved" : "without a url made again"} meanwhile: the verdict rests on its copy`, async () => {
+      await save("old", "2026-12-01", ["ferns"], { url });
+      await save("new", "2026-12-20", ["ferns"]);
+      const { w, deps } = world();
+      w.before = async (q) => {
+        if (q.look !== 3) return;
+        if (url) await deleteSummaries([key("old")]);
+        else await save("old", "2026-12-01", ["other ferns"], { url });
+      };
+      expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "done", counts: { had: 1 } });
+      expect(await points("new")).toMatchObject([{ verdict: "had", older_doc_id: "old", older_url: url, older_text: "ferns" }]);
+    });
+  }
+
+  for (const url of ["https://example.com/old", null]) {
+    test(`the older summary ${url ? "" : "without a url "}deleted meanwhile, another page under its name: no verdict rests on it`, async () => {
+      await save("old", "2026-12-01", ["ferns"], { url });
+      await save("other", "2026-12-01", ["stones"], { far: true, url: null });
+      // Its url was saved again later, and as an article.
+      await save("again", "2026-12-21", ["stones"], { far: true, url: url ?? undefined });
+      await save("article", "2026-12-01", ["stones"], { far: true, url, collection: "x-articles" });
+      await save("new", "2026-12-20", ["ferns"]);
+      const { w, deps } = world();
+      w.before = async (q) => {
+        if (q.look !== 3) return;
+        await forgetSummary(key("old"));
+        await save("old", "2026-12-01", ["ferns"], { url: "https://example.com/another" });
+      };
+      expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "done", counts: { counted: 1, had: 0, part: 0 } });
+      expect(await points("new")).toMatchObject([{ verdict: null, older_text: null, older_doc_id: null }]);
+    });
+  }
 
   test("a stop stores nothing, not even a failure", async () => {
     await save("old", "2026-12-01", ["ferns"]);
@@ -204,7 +255,7 @@ describe("new points and deleted summaries", () => {
     await forgetSummary(key("old"));
     const left = (await points("new")) as Record<string, unknown>[];
     expect(left.filter((p) => p.verdict === "had").map((p) => p.older_doc_id)).toEqual(["older"]);
-    expect(left.find((p) => p.verdict === null)).toMatchObject({ news: null, older_collection: null, older_heading: null, older_text: null, older_author: null, older_day: null });
+    expect(left.find((p) => p.verdict === null)).toMatchObject({ news: null, older_collection: null, older_doc_id: null, older_url: null, older_heading: null, older_text: null, older_author: null, older_day: null });
     expect(await row("new")).toMatchObject({ state: "done", counted: 2, had: 1, part: 0 });
   });
 
@@ -215,14 +266,14 @@ describe("new points and deleted summaries", () => {
     expect(await points("new")).toEqual(before);
   });
 
-  test("moved in huginn's listing: the new id is read before the old one's verdicts are looked at", async () => {
+  test("a page huginn no longer lists, moved or missed: every verdict and its whole copy stay", async () => {
     const ferns = "ferns are said here in a line that is long enough";
     await save("old", "2026-12-01", [ferns]);
     await save("new", "2026-12-20", [ferns]);
     const { deps, w } = world();
     await judgeSummary(key("new"), deps);
-    const memory = newReadMemory();
-    const listed = [["moved/old", "https://example.com/old", "2026-12-01"], ["new", "https://example.com/new", "2026-12-20"]];
+    const before = [await points("new"), await row("new")];
+    const listed = [["new", "https://example.com/new", "2026-12-20"], ["other", "https://example.com/other", "2026-12-01"]];
     const huginn: ReadDeps = {
       now: () => w.now,
       list: async (collections) => ({
@@ -232,18 +283,71 @@ describe("new points and deleted summaries", () => {
       readFile: async () => `- ${ferns}\n`,
       embed: async (texts) => texts.map(() => Float32Array.from({ length: 768 }, (_, i) => (i === 0 ? 1 : 0))),
     };
-    for (let hour = 0; hour < 3; hour++) await readSummaries(huginn, memory, { limit: 25 });
-    expect(await summaryIds()).toEqual(["moved/old", "new"]);
-    expect((await points("new")).map((p: Record<string, unknown>) => [p.verdict, p.older_doc_id])).toEqual([["had", "moved/old"]]);
+    const ids = async () => (await getDb()`SELECT doc_id FROM summary_compares ORDER BY doc_id`).map((r) => r.doc_id);
+    await readSummaries(huginn, newReadMemory(), { limit: 25 });
+    expect(await ids()).toEqual(["new", "other"]);
+    expect([await points("new"), await row("new")]).toEqual(before);
+    // The same page saved again after the judged one is no older page.
+    listed.push(["again", "https://example.com/old", "2026-12-21"]);
+    await readSummaries(huginn, newReadMemory(), { limit: 25 });
+    expect(await ids()).toEqual(["again", "new", "other"]);
+    expect([await points("new"), await row("new")]).toEqual(before);
   });
-  test("one that moved to another category keeps them, under its new id", async () => {
+
+  test("moved, and then deleted under its new id: its verdicts go", async () => {
     await judged();
+    await deleteSummaries([key("old")]);
     await save("moved/old", "2026-12-01", ["ferns", "moss"], { url: "https://example.com/old" });
-    await save("moved/older", "2026-11-01", ["rewritten"], { url: "https://example.com/older" });
-    await deleteSummaries([key("old"), key("older")]);
-    const left = (await points("new")) as Record<string, unknown>[];
-    expect(left.map((p) => [p.verdict, p.older_doc_id]).sort()).toEqual([["had", "moved/old"], [null, null]].sort());
+    await forgetSummary(key("moved/old"));
+    expect((await verdictsOf("new")).sort()).toEqual(["had", null].sort());
     expect(await row("new")).toMatchObject({ counted: 2, had: 1 });
+  });
+
+  test("another page under the older one's name, or its url in another collection: a delete of that takes no verdict", async () => {
+    await judged();
+    const before = await points("new");
+    await save("old", "2026-12-02", ["stones"], { url: "https://example.com/another" });
+    await forgetSummary(key("old"));
+    await save("old", "2026-12-02", ["stones"], { collection: "x-articles", url: "https://example.com/old" });
+    await forgetSummary({ collection: "x-articles", docId: "old" });
+    expect(await points("new")).toEqual(before);
+  });
+
+  test("a deleted page without a url, or with no row left, is known by its name", async () => {
+    await save("old", "2026-12-01", ["ferns"], { url: null });
+    await save("new", "2026-12-20", ["ferns"]);
+    const { deps } = world();
+    await judgeSummary(key("new"), deps);
+    await touch("old", { url: "https://example.com/found-later", savedAt: new Date("2026-12-01T10:00:00Z").getTime() });
+    await forgetSummary(key("old"));
+    expect(await verdictsOf("new")).toEqual([null]);
+
+    await save("old", "2026-12-01", ["ferns"]);
+    await judgeSummary(key("new"), deps);
+    expect(await verdictsOf("new")).toEqual(["had"]);
+    await deleteSummaries([key("old")]);
+    await forgetSummary(key("other"));
+    expect(await verdictsOf("new")).toEqual(["had"]);
+    await forgetSummary(key("old"));
+    expect(await verdictsOf("new")).toEqual([null]);
+    expect(await row("new")).toMatchObject({ counted: 1, had: 0 });
+  });
+
+  test("another page or saved time with the same points: judged again; another author is not", async () => {
+    await judged();
+    await save("third", "2026-12-19", ["ferns"]);
+    await judgeSummary(key("third"), world().deps);
+    const before = [await points("new"), await row("new")];
+    await touch("new", { author: "Bea", url: "https://example.com/new?again" });
+    expect([await points("new"), await row("new")]).toEqual(before);
+    for (const change of [{ copyKey: "old" }, { savedAt: new Date("2026-11-20T10:00:00Z").getTime() }, { copyKey: null }]) {
+      await save("new", "2026-12-20", ["ferns", "moss"]);
+      expect(await judgeSummary(key("new"), world().deps)).toMatchObject({ outcome: "done", counts: { had: 2 } });
+      await touch("new", change);
+      expect(await points("new")).toMatchObject([0, 1].map(() => ({ verdict: null, news: null, older_collection: null, older_url: null, older_text: null })));
+      expect(await row("new")).toMatchObject({ state: "waiting", attempts: 0, compared_at: null, counted: null, had: null });
+    }
+    expect(await verdictsOf("third")).toEqual(["had"]);
   });
 
   test("new points put a judged summary back in the queue, with nothing of the old comparison", async () => {
@@ -251,6 +355,58 @@ describe("new points and deleted summaries", () => {
     await save("new", "2026-12-20", ["ferns, rewritten"]);
     expect(await verdictsOf("new")).toEqual([null]);
     expect(await row("new")).toMatchObject({ state: "waiting", attempts: 0, compared_at: null, models: null, counted: null, had: null, part: null });
+  });
+});
+
+describe("two at the same time", () => {
+  /** Hold one row of `new` while `run` goes on with it held. */
+  async function holding(table: "summary_compares" | "summary_points", run: (held: TransactionSql) => Promise<void>) {
+    await getDb().begin(async (tx) => {
+      await tx`SELECT 1 FROM ${tx(table)} WHERE doc_id = 'new' FOR UPDATE`;
+      await run(tx);
+    });
+  }
+  /** Until `n` calls wait for a lock. */
+  async function waiting(n: number) {
+    const end = Date.now() + 3000;
+    const count = async () => (await getDb()`SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.datname = current_database()`)[0]!.n;
+    while ((await count()) < n && Date.now() < end) await Bun.sleep(5);
+    expect(await count()).toBe(n);
+  }
+
+  test("new points stored while the page they rest on is deleted: each waits, none is given up", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    await judgeSummary(key("new"), world().deps);
+    let deleted: Promise<void>;
+    await holding("summary_compares", async (held) => {
+      deleted = forgetSummary(key("old"));
+      deleted.catch(() => {});
+      await waiting(1);
+      // What a store does next: its points, after its row.
+      await held`UPDATE summary_points SET heading = 'again' WHERE doc_id = 'new'`;
+    });
+    await deleted!;
+    expect(await verdictsOf("new")).toEqual([null]);
+    expect(await row("new")).toMatchObject({ counted: 1, had: 0 });
+  });
+
+  test("a page deleted while a verdict on it is stored: the delete comes after, and clears it", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    const summary = (await summaryToJudge(key("new")))!;
+    const older = (await nearestOlderPoints(key("new"))).get(0)![0]!;
+    const all: Promise<unknown>[] = [];
+    await holding("summary_points", async () => {
+      all.push(storeVerdicts(summary, [{ n: 0, verdict: "had", news: [], older }], { now: NOW, models: [] }));
+      await waiting(1);
+      all.push(forgetSummary(key("old")));
+      await waiting(2);
+      all.push(deleteSummaries([key("gone")]));
+      await waiting(3);
+    });
+    expect((await Promise.all(all))[0]).toMatchObject({ had: 1 });
+    expect(await verdictsOf("new")).toEqual([null]);
   });
 });
 

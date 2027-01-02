@@ -1249,11 +1249,12 @@ CREATE TABLE summary_points (
   text       TEXT NOT NULL,
   embedding  halfvec(768) NOT NULL,
   -- What the reader had of it before, its new words, and a copy of the older point it
-  -- rests on. NULL: not compared, or the older summary was deleted since (migration 105).
+  -- rests on. NULL: not compared, or the older summary was deleted in muninn since (migration 105).
   verdict        TEXT CHECK (verdict IN ('had', 'part', 'new', 'opens')),
   news           TEXT[],
   older_collection TEXT,
   older_doc_id   TEXT,
+  older_url      TEXT,
   older_heading  TEXT,
   older_text     TEXT,
   older_author   TEXT,

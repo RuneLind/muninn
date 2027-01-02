@@ -1,6 +1,6 @@
 -- What the reader had before of each saved summary (`src/summaries/compare/`): the state of
 -- its comparison, and on each point a verdict with a COPY of the older point it rests on, since
--- the older summary can be made again. A row that is `failed` with no next try is given up.
+-- the older summary can be made again or get another id. A row that is `failed` with no next try is given up.
 -- Mirrored in db/init.sql.
 ALTER TABLE summary_compares
   ADD COLUMN IF NOT EXISTS compare_state TEXT NOT NULL DEFAULT 'waiting' CHECK (compare_state IN ('waiting', 'done', 'failed')),
@@ -20,6 +20,7 @@ ALTER TABLE summary_points
   ADD COLUMN IF NOT EXISTS news TEXT[],
   ADD COLUMN IF NOT EXISTS older_collection TEXT,
   ADD COLUMN IF NOT EXISTS older_doc_id TEXT,
+  ADD COLUMN IF NOT EXISTS older_url TEXT,
   ADD COLUMN IF NOT EXISTS older_heading TEXT,
   ADD COLUMN IF NOT EXISTS older_text TEXT,
   ADD COLUMN IF NOT EXISTS older_author TEXT,

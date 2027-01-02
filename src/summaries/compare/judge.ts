@@ -95,7 +95,7 @@ export interface JudgeDeps {
 }
 
 export interface Comparison extends SummaryDocKey {
-  /** `changed`: its points were replaced or removed under way, so the answer was thrown away. */
+  /** `changed`: its points, page or saved time changed under way, or it was removed, so the answer was thrown away. */
   outcome: "done" | "failed" | "changed";
   counts?: VerdictCounts;
   error?: { code: string; text: string };
@@ -138,11 +138,9 @@ export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?:
       { signal, observer },
     );
     signal?.throwIfAborted();
-    const counts = await storeVerdicts(
-      summary,
-      judged.points.map((p) => ({ ...p, older: p.older && { ...p.older, day: todayOslo(p.older.savedAt) } })),
-      { now: deps.now(), models: [...new Set(looks.flatMap((l) => l.models))] },
-    );
+    const counts = await storeVerdicts(summary, judged.points, {
+      now: deps.now(), models: [...new Set(looks.flatMap((l) => l.models))],
+    });
     result = counts
       ? { ...base, outcome: "done", counts, points: judged.points.map((p, i) => ({ ...p, heading: points[i]!.heading, text: points[i]!.text })) }
       : { ...base, outcome: "changed" };

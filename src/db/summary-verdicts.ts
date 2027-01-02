@@ -5,26 +5,18 @@
  */
 import type { Sql, TransactionSql } from "postgres";
 import { getDb } from "./client.ts";
-import type { SummaryDocKey } from "./summary-points.ts";
+import type { OlderPoint, SummaryDocKey } from "./summary-points.ts";
 
 /** `opens` only introduces a list: it is kept, and never counted. */
 export type PointVerdict = "had" | "part" | "new" | "opens";
 
-export interface OlderCopy extends SummaryDocKey {
-  heading: string;
-  text: string;
-  author: string | null;
-  /** YYYY-MM-DD. */
-  day: string;
-}
-
 export interface StoredVerdict {
   n: number;
-  /** Null: the older summary it rested on is deleted. */
-  verdict: PointVerdict | null;
+  verdict: PointVerdict;
   /** Of a `part`: the words of the point that are new. */
   news: string[];
-  older: OlderCopy | null;
+  /** Kept as a copy: the verdict rests on that, whatever becomes of the older page. */
+  older: OlderPoint | null;
 }
 
 export interface VerdictCounts {
@@ -35,6 +27,7 @@ export interface VerdictCounts {
 
 export interface SummaryToJudge extends SummaryDocKey {
   author: string | null;
+  copyKey: string | null;
   /** Epoch ms. */
   savedAt: number;
   pointsHash: string;
@@ -92,7 +85,7 @@ export async function noteComparisonTry(key: SummaryDocKey, now: number, forgetB
 
 export async function summaryToJudge(key: SummaryDocKey): Promise<SummaryToJudge | null> {
   const rows = await getDb()`
-    SELECT d.author, d.saved_at, d.points_hash, d.model, p.n, p.heading, p.text
+    SELECT d.author, d.copy_key, d.saved_at, d.points_hash, d.model, p.n, p.heading, p.text
     FROM summary_compares d LEFT JOIN summary_points p USING (collection, doc_id)
     WHERE d.collection = ${key.collection} AND d.doc_id = ${key.docId}
     ORDER BY p.n`;
@@ -102,6 +95,7 @@ export async function summaryToJudge(key: SummaryDocKey): Promise<SummaryToJudge
     collection: key.collection,
     docId: key.docId,
     author: first.author,
+    copyKey: first.copy_key,
     savedAt: new Date(first.saved_at).getTime(),
     pointsHash: first.points_hash,
     model: first.model,
@@ -109,49 +103,70 @@ export async function summaryToJudge(key: SummaryDocKey): Promise<SummaryToJudge
   };
 }
 
-type JudgedAs = Pick<SummaryToJudge, "collection" | "docId" | "pointsHash" | "model">;
+type JudgedAs = Pick<SummaryToJudge, "collection" | "docId" | "copyKey" | "savedAt" | "pointsHash" | "model">;
 
 /**
- * Store a finished comparison. Null, and nothing is stored, when the points are no
- * longer those that were judged. A point that rests on a summary deleted meanwhile
- * gets no verdict. Locks the older rows first and its own after, in the order
- * {@link removeSummaries} takes them.
+ * For what writes or clears verdicts, or removes summaries: one at a time. Every writer
+ * locks in this order: this, the saved times, the rows of `summary_compares`, their points.
+ */
+export const lockVerdicts = async (tx: TransactionSql): Promise<void> => void (await tx`SELECT pg_advisory_xact_lock(hashtext('summary-verdicts'))`);
+
+/** The row of a judged summary, locked, unless what was judged is no longer so. */
+async function lockAsJudged(tx: TransactionSql, s: JudgedAs): Promise<{ compare_attempts: number } | undefined> {
+  const [own] = await tx<{ compare_attempts: number }[]>`
+    SELECT compare_attempts FROM summary_compares
+    WHERE collection = ${s.collection} AND doc_id = ${s.docId} AND points_hash = ${s.pointsHash} AND model = ${s.model}
+      AND copy_key IS NOT DISTINCT FROM ${s.copyKey} AND saved_at = ${new Date(s.savedAt)}
+    FOR UPDATE`;
+  return own;
+}
+
+/**
+ * The older points whose page was not deleted in muninn: its row is there, or it was only
+ * removed, which leaves the time it was saved written down.
+ */
+async function notDeleted(tx: TransactionSql, older: readonly OlderPoint[]): Promise<Set<OlderPoint>> {
+  if (older.length === 0) return new Set();
+  const rows = await tx`
+    SELECT o.i FROM unnest(${older.map((o) => o.collection)}::text[], ${older.map((o) => o.docId)}::text[], ${older.map((o) => o.url)}::text[],
+      ${older.map((o) => new Date(o.savedAt).toISOString())}::timestamptz[]) WITH ORDINALITY AS o(collection, doc_id, url, saved_at, i)
+    WHERE EXISTS (SELECT 1 FROM summary_compares d WHERE d.collection = o.collection AND d.doc_id = o.doc_id AND d.url IS NOT DISTINCT FROM o.url)
+       OR EXISTS (SELECT 1 FROM summary_saved_times t WHERE t.collection = o.collection AND md5(t.url) = md5(o.url) AND t.saved_at = o.saved_at)`;
+  return new Set(rows.map((r) => older[Number(r.i) - 1]!));
+}
+
+/**
+ * Store a finished comparison. Null, and nothing is stored, when the summary is no
+ * longer as it was judged. A point that rests on a summary deleted in muninn meanwhile
+ * gets no verdict.
  */
 export async function storeVerdicts(
   judged: JudgedAs,
   verdicts: readonly StoredVerdict[],
   facts: { now: number; models: readonly string[] },
 ): Promise<VerdictCounts | null> {
-  const older = [...new Map(verdicts.flatMap((v) => (v.older ? [[`${v.older.collection}/${v.older.docId}`, v.older] as const] : []))).values()];
   return await getDb().begin(async (tx) => {
-    const there = older.length
-      ? await tx`
-          SELECT collection, doc_id FROM summary_compares
-          WHERE (collection, doc_id) IN (SELECT * FROM unnest(${older.map((o) => o.collection)}::text[], ${older.map((o) => o.docId)}::text[]))
-          ORDER BY collection, doc_id FOR KEY SHARE`
-      : [];
-    const kept = new Set(there.map((r) => `${r.collection}/${r.doc_id}`));
-    const [own] = await tx`
-      SELECT 1 FROM summary_compares
-      WHERE collection = ${judged.collection} AND doc_id = ${judged.docId} AND points_hash = ${judged.pointsHash} AND model = ${judged.model}
-      FOR UPDATE`;
+    await lockVerdicts(tx);
+    const own = await lockAsJudged(tx, judged);
     if (!own) return null;
+    const kept = await notDeleted(tx, verdicts.flatMap((v) => v.older ?? []));
     const rows = verdicts.map((v) => {
-      const gone = v.older !== null && !kept.has(`${v.older.collection}/${v.older.docId}`);
+      const gone = v.older !== null && !kept.has(v.older);
       return gone ? { n: v.n, verdict: null, news: [], older: null } : v;
     });
     await tx`
       UPDATE summary_points p
       SET verdict = v.verdict, news = ARRAY(SELECT jsonb_array_elements_text(v.news)),
-          older_collection = v.older_collection, older_doc_id = v.older_doc_id, older_heading = v.older_heading,
-          older_text = v.older_text, older_author = v.older_author, older_day = v.older_day::date
+          older_collection = v.older_collection, older_doc_id = v.older_doc_id, older_url = v.older_url, older_heading = v.older_heading,
+          older_text = v.older_text, older_author = v.older_author,
+          older_day = (v.older_saved_at AT TIME ZONE 'Europe/Oslo')::date
       FROM jsonb_to_recordset(${tx.json(
         rows.map(({ n, verdict, news, older: o }) => ({
           n, verdict, news,
-          older_collection: o?.collection ?? null, older_doc_id: o?.docId ?? null, older_heading: o?.heading ?? null,
-          older_text: o?.text ?? null, older_author: o?.author ?? null, older_day: o?.day ?? null,
+          older_collection: o?.collection ?? null, older_doc_id: o?.docId ?? null, older_url: o?.url ?? null, older_heading: o?.heading ?? null,
+          older_text: o?.text ?? null, older_author: o?.author ?? null, older_saved_at: o ? new Date(o.savedAt) : null,
         })),
-      )}) AS v(n int, verdict text, news jsonb, older_collection text, older_doc_id text, older_heading text, older_text text, older_author text, older_day text)
+      )}) AS v(n int, verdict text, news jsonb, older_collection text, older_doc_id text, older_url text, older_heading text, older_text text, older_author text, older_saved_at timestamptz)
       WHERE p.collection = ${judged.collection} AND p.doc_id = ${judged.docId} AND p.n = v.n`;
     await tx`
       UPDATE summary_compares
@@ -162,17 +177,14 @@ export async function storeVerdicts(
   });
 }
 
-/** Returns the number of failures in a row, this one with them; null when the points changed meanwhile. */
+/** Returns the number of failures in a row, this one with them; null when the summary changed meanwhile. */
 export async function storeComparisonFailure(
   judged: JudgedAs,
   failure: { code: string; text: string },
   nextTryAt: (attempts: number) => number | null,
 ): Promise<number | null> {
   return await getDb().begin(async (tx) => {
-    const [own] = await tx`
-      SELECT compare_attempts FROM summary_compares
-      WHERE collection = ${judged.collection} AND doc_id = ${judged.docId} AND points_hash = ${judged.pointsHash} AND model = ${judged.model}
-      FOR UPDATE`;
+    const own = await lockAsJudged(tx, judged);
     if (!own) return null;
     const attempts = own.compare_attempts + 1;
     const next = nextTryAt(attempts);
@@ -185,43 +197,26 @@ export async function storeComparisonFailure(
   });
 }
 
-/** For the statement that puts new points in place of a summary's old ones: it is to be judged again. */
+/** For the statement that gives a summary new points, another page or another saved time: it is to be judged again. */
 export const toBeJudgedAgain = (sql: TransactionSql) => sql`
   compare_state = 'waiting', compare_attempts = 0, compare_next_at = NULL, compare_error = NULL, compare_error_text = NULL,
   compared_at = NULL, compare_models = NULL, points_counted = NULL, points_had = NULL, points_part = NULL`;
 
-/**
- * Delete summaries, their points with them. A point elsewhere that rested on one
- * loses its verdict, unless the same point still stands in a document with the same
- * url in that collection: a summary moved to another category has a new id.
- */
-export async function removeSummaries(keys: readonly SummaryDocKey[]): Promise<number> {
-  if (keys.length === 0) return 0;
-  return await getDb().begin(async (tx) => {
-    const gone = await tx`
-      DELETE FROM summary_compares
-      WHERE (collection, doc_id) IN (
-        SELECT * FROM unnest(${keys.map((k) => k.collection)}::text[], ${keys.map((k) => k.docId)}::text[]))
-      RETURNING collection, doc_id, url`;
-    if (gone.length === 0) return 0;
-    const lists = [gone.map((g) => g.collection), gone.map((g) => g.doc_id), gone.map((g) => g.url)] as const;
-    await tx`
-      UPDATE summary_points p SET older_doc_id = s.doc_id
-      FROM unnest(${lists[0]}::text[], ${lists[1]}::text[], ${lists[2]}::text[]) AS g(collection, doc_id, url)
-      JOIN summary_compares d ON d.collection = g.collection AND d.url = g.url
-      JOIN summary_points s ON s.collection = d.collection AND s.doc_id = d.doc_id
-      WHERE p.older_collection = g.collection AND p.older_doc_id = g.doc_id AND s.text = p.older_text
-        AND (p.collection, p.doc_id) <> (d.collection, d.doc_id)`;
-    const touched = await tx`
-      UPDATE summary_points p
-      SET verdict = NULL, news = NULL, older_collection = NULL, older_doc_id = NULL, older_heading = NULL,
-          older_text = NULL, older_author = NULL, older_day = NULL
-      FROM unnest(${lists[0]}::text[], ${lists[1]}::text[]) AS g(collection, doc_id)
-      WHERE p.older_collection = g.collection AND p.older_doc_id = g.doc_id
-      RETURNING p.collection, p.doc_id`;
-    await countAgain(tx, touched.map((t) => ({ collection: t.collection, docId: t.doc_id })));
-    return gone.length;
-  });
+/** For points whose verdict no longer holds. */
+export const withoutVerdict = (sql: TransactionSql) => sql`
+  verdict = NULL, news = NULL, older_collection = NULL, older_doc_id = NULL, older_url = NULL, older_heading = NULL,
+  older_text = NULL, older_author = NULL, older_day = NULL`;
+
+/** A page deleted in muninn: the verdicts that rest on it go, by its url, and by its id where there is none. */
+export async function clearVerdictsOn(tx: TransactionSql, page: SummaryDocKey & { url: string | null }): Promise<void> {
+  const rests = tx`p.older_collection = ${page.collection}
+    AND (p.older_url = ${page.url} OR (p.older_doc_id = ${page.docId} AND (p.older_url IS NULL OR ${page.url}::text IS NULL)))`;
+  await tx`
+    SELECT 1 FROM summary_compares d
+    WHERE EXISTS (SELECT 1 FROM summary_points p WHERE p.collection = d.collection AND p.doc_id = d.doc_id AND ${rests})
+    FOR UPDATE`;
+  const touched = await tx`UPDATE summary_points p SET ${withoutVerdict(tx)} WHERE ${rests} RETURNING p.collection, p.doc_id`;
+  await countAgain(tx, touched.map((r) => ({ collection: r.collection, docId: r.doc_id })));
 }
 
 async function countAgain(tx: TransactionSql, keys: readonly SummaryDocKey[]): Promise<VerdictCounts[]> {

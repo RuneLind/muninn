@@ -54,7 +54,7 @@ describe("nearestOlderPoints", () => {
     await storeSummaryPoints(later({ points: [...later().points, { heading: "", text: "other", embedding: vector(0.5) }] }));
     const found = await nearestOlderPoints(later());
     expect(found.get(0)!.map((p) => [p.docId, p.n, p.similarity.toFixed(2)])).toEqual([["a", 1, "0.90"], ["b", 0, "0.70"], ["a", 0, "0.50"]]);
-    expect(found.get(0)![0]).toMatchObject({ collection: "youtube-summaries", heading: "heading 1", text: "a point 1", author: "An author", savedAt: DAY });
+    expect(found.get(0)![0]).toMatchObject({ collection: "youtube-summaries", url: "https://example.com/a", heading: "heading 1", text: "a point 1", author: "An author", savedAt: DAY });
     expect(found.get(1)![0]).toMatchObject({ docId: "a", n: 0 });
     expect(await near(2)).toEqual(["a:1", "b:0"]);
   });

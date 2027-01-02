@@ -4,7 +4,7 @@
  */
 import type { TransactionSql } from "postgres";
 import { getDb } from "./client.ts";
-import { removeSummaries, toBeJudgedAgain } from "./summary-verdicts.ts";
+import { clearVerdictsOn, lockVerdicts, toBeJudgedAgain, withoutVerdict } from "./summary-verdicts.ts";
 import { withStatementTimeout, type StatementTimeoutOption } from "./statement-timeout.ts";
 
 export interface SummaryDocKey {
@@ -36,6 +36,7 @@ export interface SummaryToStore extends ReadSummary, SavedPage {
 }
 
 export interface OlderPoint extends SummaryDocKey {
+  url: string | null;
   n: number;
   heading: string;
   text: string;
@@ -76,16 +77,22 @@ async function recordSavedAt(tx: TransactionSql, { collection, url, day, savedAt
     ON CONFLICT DO NOTHING`;
 }
 
-/** The document was read again and its points are the same: only what huginn says of it moves. */
+/** The document was read again and its points are the same: only what huginn says of it moves. Another page or saved time is judged again. */
 export async function touchSummary(
   s: Pick<SummaryToStore, "collection" | "docId" | "modifiedTime" | "url" | "day" | "savedAt" | "copyKey" | "author">,
 ): Promise<void> {
   await getDb().begin(async (tx) => {
     await recordSavedAt(tx, s);
+    const [other] = await tx`
+      SELECT 1 FROM summary_compares
+      WHERE collection = ${s.collection} AND doc_id = ${s.docId}
+        AND (copy_key IS DISTINCT FROM ${s.copyKey} OR saved_at <> ${new Date(s.savedAt)})
+      FOR UPDATE`;
+    if (other) await tx`UPDATE summary_points SET ${withoutVerdict(tx)} WHERE collection = ${s.collection} AND doc_id = ${s.docId}`;
     await tx`
       UPDATE summary_compares
       SET modified_time = ${s.modifiedTime}, url = ${s.url}, saved_at = ${new Date(s.savedAt)},
-          copy_key = ${s.copyKey}, author = ${s.author}, read_at = now()
+          copy_key = ${s.copyKey}, author = ${s.author}, read_at = now() ${other ? tx`, ${toBeJudgedAgain(tx)}` : tx``}
       WHERE collection = ${s.collection} AND doc_id = ${s.docId}`;
   });
 }
@@ -117,16 +124,30 @@ export async function storeSummaryPoints(s: SummaryToStore): Promise<void> {
   });
 }
 
-/** Returns how many documents went, their points and the verdicts that rested on them with them. When they were saved stays written down. */
-export const deleteSummaries: (keys: readonly SummaryDocKey[]) => Promise<number> = removeSummaries;
+/** Returns how many documents went, their points with them. When they were saved stays written down, and the verdicts that rest on them stand. */
+export async function deleteSummaries(keys: readonly SummaryDocKey[]): Promise<number> {
+  if (keys.length === 0) return 0;
+  return await getDb().begin(async (tx) => {
+    await lockVerdicts(tx);
+    const result = await tx`
+      DELETE FROM summary_compares
+      WHERE (collection, doc_id) IN (
+        SELECT * FROM unnest(${keys.map((k) => k.collection)}::text[], ${keys.map((k) => k.docId)}::text[]))`;
+    return result.count;
+  });
+}
 
-/** A document deleted in muninn: its points go, and what was written down about when it was saved. */
-export async function forgetSummary(key: SummaryDocKey): Promise<void> {
-  await getDb()`
-    DELETE FROM summary_saved_times t USING summary_compares d
-    WHERE d.collection = ${key.collection} AND d.doc_id = ${key.docId}
-      AND t.collection = d.collection AND md5(t.url) = md5(d.url) AND t.saved_at = d.saved_at`;
-  await removeSummaries([key]);
+/** A document deleted in muninn: its points go, the verdicts that rest on it, and what was written down about when it was saved. */
+export async function forgetSummary({ collection, docId }: SummaryDocKey): Promise<void> {
+  await getDb().begin(async (tx) => {
+    await lockVerdicts(tx);
+    await tx`
+      DELETE FROM summary_saved_times t USING summary_compares d
+      WHERE d.collection = ${collection} AND d.doc_id = ${docId}
+        AND t.collection = d.collection AND md5(t.url) = md5(d.url) AND t.saved_at = d.saved_at`;
+    const [gone] = await tx`DELETE FROM summary_compares WHERE collection = ${collection} AND doc_id = ${docId} RETURNING url`;
+    await clearVerdictsOn(tx, { collection, docId, url: gone?.url ?? null });
+  });
 }
 
 /**
@@ -146,7 +167,7 @@ export async function nearestOlderPoints(
       SELECT saved_at, copy_key, model FROM summary_compares
       WHERE collection = ${key.collection} AND doc_id = ${key.docId}
     ), older AS MATERIALIZED (
-      SELECT p.collection, p.doc_id, p.n, p.embedding, d.author, d.saved_at
+      SELECT p.collection, p.doc_id, p.n, p.embedding, d.url, d.author, d.saved_at
       FROM self
       JOIN summary_compares d ON d.saved_at < self.saved_at AND d.model = self.model
         AND (d.copy_key = self.copy_key) IS NOT TRUE
@@ -155,7 +176,7 @@ export async function nearestOlderPoints(
     SELECT q.n AS of_point, near.*, p.heading, p.text
     FROM summary_points q
     CROSS JOIN LATERAL (
-      SELECT o.collection, o.doc_id, o.n, o.author, o.saved_at, -(o.embedding <#> q.embedding) AS similarity
+      SELECT o.collection, o.doc_id, o.url, o.n, o.author, o.saved_at, -(o.embedding <#> q.embedding) AS similarity
       FROM older o
       ORDER BY o.embedding <#> q.embedding, o.saved_at DESC, o.collection, o.doc_id, o.n
       LIMIT ${opts.limit ?? 6}
@@ -169,6 +190,7 @@ export async function nearestOlderPoints(
     list.push({
       collection: r.collection,
       docId: r.doc_id,
+      url: r.url,
       n: r.n,
       heading: r.heading,
       text: r.text,

@@ -219,7 +219,7 @@ export interface ReadRun {
   left: number | null;
 }
 
-/** One run over all six collections, or over the documents in `only` and with nothing removed. Rejects when stopped before the first document. */
+/** One run over all six collections, or over the documents in `only` and with nothing removed. A stop rejects until the listing and the known rows are in; after that it ends the run with what was done. */
 export async function readSummaries(
   deps: ReadDeps,
   memory: ReadMemory,
@@ -233,7 +233,7 @@ export async function readSummaries(
   );
   const known = await listReadSummaries();
   opts.signal?.throwIfAborted();
-  const gone = only ? [] : goneSummaries(listings, known, memory);
+  if (!only) run.removed = await deleteSummaries(goneSummaries(listings, known, memory));
   const times = (d: SummaryDocKey) => memory.failures.get(keyOf(d)) ?? 0;
   const todo = summariesToRead(listedSummaries(listings.byCollection), known)
     .filter((d) => !only || only.has(keyOf(d)))
@@ -267,8 +267,6 @@ export async function readSummaries(
       firstError ||= err instanceof Error ? err.message : String(err);
     }
   }
-  // After the reading: the verdicts that rest on a moved summary follow it only to a row that is there.
-  if (!opts.signal?.aborted) run.removed = await deleteSummaries(gone);
   if (!only) {
     for (const collection of Object.keys(listings.byCollection)) {
       // What a failed listing left unread is still unread.

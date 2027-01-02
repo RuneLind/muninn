@@ -5,7 +5,7 @@ import type { HaikuResult } from "../../scheduler/executor.ts";
 import { ComparisonFailed, judgePoints, type AskModel, type LookReport, type ModelQuestion, type PointToJudge } from "./looks.ts";
 
 const older = (n: number, similarity: number, text = `older ${n}`): OlderPoint => ({
-  collection: "c", docId: `folder/Old ${n}.md`, n, heading: `Head ${n}`, text, author: n === 2 ? null : "Ann", savedAt: Date.UTC(2026, 9, n, 12), similarity,
+  collection: "c", docId: `folder/Old ${n}.md`, url: null, n, heading: `Head ${n}`, text, author: n === 2 ? null : "Ann", savedAt: Date.UTC(2026, 9, n, 12), similarity,
 });
 const point = (n: number, near: OlderPoint[] = [older(1, 0.9), older(2, 0.88)]): PointToJudge => ({
   n, heading: "Ferns", text: `point ${n} grows 12 metres in Bergen`, older: near,
