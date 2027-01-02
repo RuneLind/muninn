@@ -8,12 +8,14 @@ ALTER TABLE summary_compares
   ADD COLUMN IF NOT EXISTS compare_next_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS compare_error TEXT,
   ADD COLUMN IF NOT EXISTS compare_error_text TEXT,
-  ADD COLUMN IF NOT EXISTS compare_tries TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   ADD COLUMN IF NOT EXISTS compared_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS compare_models TEXT[],
   ADD COLUMN IF NOT EXISTS points_counted INTEGER,
   ADD COLUMN IF NOT EXISTS points_had INTEGER,
   ADD COLUMN IF NOT EXISTS points_part INTEGER;
+
+-- The last day's comparisons, for the daily limit. On its own: a summary's row goes and comes back.
+CREATE TABLE IF NOT EXISTS summary_compare_tries (at TIMESTAMPTZ NOT NULL);
 
 ALTER TABLE summary_points
   ADD COLUMN IF NOT EXISTS verdict TEXT CHECK (verdict IN ('had', 'part', 'new', 'opens')),

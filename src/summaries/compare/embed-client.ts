@@ -9,6 +9,7 @@ const EMBED_TIMEOUT_MS = 60_000;
 
 /** This huginn has no embed route: nothing is wrong, it is older. */
 export class EmbedRouteMissing extends Error {}
+export class WrongEmbedModel extends Error {}
 
 export type Embed = (texts: string[], signal?: AbortSignal) => Promise<Float32Array[]>;
 
@@ -38,7 +39,7 @@ async function embedBatch(baseUrl: string, texts: string[], signal?: AbortSignal
     if (err instanceof KnowledgeApiError && err.upstreamStatus === 404) throw new EmbedRouteMissing("huginn has no /api/embed");
     throw err;
   }
-  if (answer?.model !== EMBED_MODEL) throw new Error(`huginn embeds with ${String(answer?.model).slice(0, 80)}, not ${EMBED_MODEL}`);
+  if (answer?.model !== EMBED_MODEL) throw new WrongEmbedModel(`huginn embeds with ${String(answer?.model).slice(0, 80)}, not ${EMBED_MODEL}`);
   if (answer.dimensions !== EMBED_DIMENSIONS || answer.encoding !== "f32le-base64") throw new Error("huginn's vectors are of another shape");
   if (!Array.isArray(answer.vectors) || answer.vectors.length !== texts.length) throw new Error(`huginn gave another number of vectors than the ${texts.length} asked for`);
   return answer.vectors.map(decodeVector);

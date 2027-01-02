@@ -55,6 +55,7 @@ const ALL_TABLES = [
   "summary_points",
   "summary_compares",
   "summary_saved_times",
+  "summary_compare_tries",
   "wiki_answers",
   "wiki_quiz_verdicts",
   "wiki_stale_verdicts",

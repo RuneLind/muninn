@@ -244,7 +244,7 @@ describe("a wrong answer", () => {
     expect(twice.reports).toMatchObject([{ calls: 2, wrong: ["cut", "cut"], stops: ["cut", "cut"], failed: true }]);
     const once = await run(two, { 1: [gaveUp, good(1)], 2: [good(2)], 3: [good(3)] });
     expect(verdicts(once.result).map(([v]) => v)).toEqual(["had", "had"]);
-    expect(once.reports[0]).toMatchObject({ calls: 2, wrong: ["cut"], stops: ["cut", "end"], outputTokens: 10, costUsd: undefined });
+    expect(once.reports[0]).toMatchObject({ calls: 2, wrong: ["cut"], stops: ["cut", "end"], inputTokens: undefined, outputTokens: undefined, costUsd: undefined });
     const other = await run(two, { 1: [new ModelCallError("Claude error: busy", 529, "overloaded"), good(1)] });
     expect((other.result as Error).message).toBe("Claude error: busy");
     expect(other.looks).toEqual([1]);
@@ -285,4 +285,22 @@ test("a look's report: sums, the largest answer, and no price when one backend g
     points: 31, calls: 2, inputTokens: 200, outputTokens: 910, largestAnswer: 900, costUsd: undefined,
     models: ["claude-haiku-5-5", "other"], backends: ["cli", "anthropic"], stops: ["end", "end"],
   });
+});
+
+test("a call that failed: what the look used and cost is not known, and the calls before it do not stand for it", async () => {
+  const points = Array.from({ length: 31 }, (_, i) => point(i));
+  const news = Array.from({ length: 30 }, (_, i) => ({ i: i + 1, v: "new" }));
+  for (const before of [[], [news]]) {
+    const { reports } = await run(points, { 1: [...before, new Error("no answer")] });
+    expect(reports[0]).toMatchObject({ failed: true, calls: before.length + 1, inputTokens: undefined, outputTokens: undefined, costUsd: undefined });
+  }
+});
+
+test("stopped while an answer came: what it used is counted", async () => {
+  const stop = new AbortController();
+  const ended: LookReport[] = [];
+  const m = model({ 1: [[{ i: 1, v: "new" }]] });
+  const ask: AskModel = async (q) => { stop.abort(new Error("stopped")); return m.ask(q); };
+  await expect(judgePoints(summary([point(0)]), ask, { signal: stop.signal, observer: { started() {}, ended: (r) => void ended.push(r) } })).rejects.toThrow("stopped");
+  expect(ended).toMatchObject([{ calls: 1, inputTokens: 100, outputTokens: 10, costUsd: 0.01 }]);
 });

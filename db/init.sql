@@ -1226,13 +1226,12 @@ CREATE TABLE summary_compares (
   model         TEXT NOT NULL,
   read_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   -- The comparison with what was saved before (migration 105). `failed` with no next
-  -- try is given up. `compare_tries` holds the last day's tries, for the daily limit.
+  -- try is given up.
   compare_state    TEXT NOT NULL DEFAULT 'waiting' CHECK (compare_state IN ('waiting', 'done', 'failed')),
   compare_attempts INTEGER NOT NULL DEFAULT 0,
   compare_next_at  TIMESTAMPTZ,
   compare_error    TEXT,
   compare_error_text TEXT,
-  compare_tries    TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
   compared_at      TIMESTAMPTZ,
   compare_models   TEXT[],
   points_counted   INTEGER,
@@ -1274,6 +1273,10 @@ CREATE TABLE summary_saved_times (
 );
 -- Hashed: a url can be longer than an index row may be (2,704 bytes).
 CREATE UNIQUE INDEX summary_saved_times_page ON summary_saved_times (collection, md5(url), day);
+
+-- The last day's comparisons, for the daily limit (migration 105). On its own: a
+-- summary's row goes and comes back.
+CREATE TABLE summary_compare_tries (at TIMESTAMPTZ NOT NULL);
 
 -- ============================================================================
 -- Schema migrations: tracks which migrations have been applied

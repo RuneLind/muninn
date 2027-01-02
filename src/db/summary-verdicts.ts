@@ -70,17 +70,22 @@ export async function summariesSavedBetween(opts: {
 
 /** How many comparisons were started since `after`, epoch ms. */
 export async function countComparisonTries(after: number): Promise<number> {
-  const [row] = await getDb()`
-    SELECT count(*)::int AS tries FROM summary_compares, unnest(compare_tries) AS t(at) WHERE t.at > ${new Date(after)}`;
+  const [row] = await getDb()`SELECT count(*)::int AS tries FROM summary_compare_tries WHERE at > ${new Date(after)}`;
   return row!.tries;
 }
 
 /** Counted before the first call, so that a run which dies under way counts too. */
-export async function noteComparisonTry(key: SummaryDocKey, now: number, forgetBefore: number): Promise<void> {
+export async function noteComparisonTry(now: number, forgetBefore: number): Promise<void> {
   await getDb()`
-    UPDATE summary_compares
-    SET compare_tries = ARRAY(SELECT t FROM unnest(compare_tries) t WHERE t > ${new Date(forgetBefore)}) || ${new Date(now)}::timestamptz
-    WHERE collection = ${key.collection} AND doc_id = ${key.docId}`;
+    WITH old AS (DELETE FROM summary_compare_tries WHERE at <= ${new Date(forgetBefore)})
+    INSERT INTO summary_compare_tries (at) VALUES (${new Date(now)})`;
+}
+
+/** How many summaries failed so often that the job does not try them again. */
+export async function countGivenUp(): Promise<number> {
+  const [row] = await getDb()`
+    SELECT count(*)::int AS given_up FROM summary_compares WHERE compare_state = 'failed' AND compare_next_at IS NULL`;
+  return row!.given_up;
 }
 
 export async function summaryToJudge(key: SummaryDocKey): Promise<SummaryToJudge | null> {
@@ -112,9 +117,9 @@ type JudgedAs = Pick<SummaryToJudge, "collection" | "docId" | "copyKey" | "saved
 export const lockVerdicts = async (tx: TransactionSql): Promise<void> => void (await tx`SELECT pg_advisory_xact_lock(hashtext('summary-verdicts'))`);
 
 /** The row of a judged summary, locked, unless what was judged is no longer so. */
-async function lockAsJudged(tx: TransactionSql, s: JudgedAs): Promise<{ compare_attempts: number } | undefined> {
-  const [own] = await tx<{ compare_attempts: number }[]>`
-    SELECT compare_attempts FROM summary_compares
+async function lockAsJudged(tx: TransactionSql, s: JudgedAs): Promise<{ compare_attempts: number; compare_state: string } | undefined> {
+  const [own] = await tx<{ compare_attempts: number; compare_state: string }[]>`
+    SELECT compare_attempts, compare_state FROM summary_compares
     WHERE collection = ${s.collection} AND doc_id = ${s.docId} AND points_hash = ${s.pointsHash} AND model = ${s.model}
       AND copy_key IS NOT DISTINCT FROM ${s.copyKey} AND saved_at = ${new Date(s.savedAt)}
     FOR UPDATE`;
@@ -177,7 +182,7 @@ export async function storeVerdicts(
   });
 }
 
-/** Returns the number of failures in a row, this one with them; null when the summary changed meanwhile. */
+/** Returns the number of failures in a row, this one with them; 0 when a finished comparison of the same points is there, which stands; null when the summary changed meanwhile. */
 export async function storeComparisonFailure(
   judged: JudgedAs,
   failure: { code: string; text: string },
@@ -186,6 +191,7 @@ export async function storeComparisonFailure(
   return await getDb().begin(async (tx) => {
     const own = await lockAsJudged(tx, judged);
     if (!own) return null;
+    if (own.compare_state === "done") return 0;
     const attempts = own.compare_attempts + 1;
     const next = nextTryAt(attempts);
     await tx`

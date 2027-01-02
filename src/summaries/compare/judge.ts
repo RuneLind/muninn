@@ -2,12 +2,15 @@
  * Judges one summary at a time (`looks.ts`) and keeps the verdicts. The background
  * job (`job.ts`) and `scripts/compare-summaries.ts` both judge through here.
  */
+import { describeFailure } from "../../ai/failure.ts";
+import { failureSentence } from "../../ai/failure-text.ts";
 import { backendConnector, callHaikuWithFallback, type HaikuBackend } from "../../ai/haiku-direct.ts";
 import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { nearestOlderPoints, type SummaryDocKey } from "../../db/summary-points.ts";
 import {
   countComparisonTries,
+  countGivenUp,
   nextSummaryToJudge,
   noteComparisonTry,
   storeComparisonFailure,
@@ -26,6 +29,7 @@ import { EMBED_MODEL } from "./embed-client.ts";
 import {
   ComparisonFailed,
   judgePoints,
+  sumTold,
   titleOf,
   type AskModel,
   type JudgedPoint,
@@ -111,7 +115,9 @@ export async function pointsToJudge(summary: SummaryToJudge): Promise<PointToJud
 
 const failureOf = (err: unknown): { code: string; text: string } => {
   if (err instanceof ComparisonFailed) return { code: err.code, text: err.message };
-  return { code: err instanceof ModelTimeoutError ? "late" : "error", text: loggedFacts(err) };
+  const said = describeFailure(err);
+  const isService = ["limit", "busy", "down", "login"].includes(said.kind);
+  return { code: err instanceof ModelTimeoutError ? "late" : "error", text: isService ? failureSentence(said) : loggedFacts(err) };
 };
 
 /** Judge one summary and store what came of it. Throws only when stopped, or when the database does. */
@@ -152,7 +158,8 @@ export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?:
     const error = failureOf(err);
     run.close("failed", looks, error);
     const attempts = await storeComparisonFailure(summary, error, (n) => nextTryAt(n, deps.now()));
-    log.warn("A summary could not be compared with what was saved before ({code}, try {attempts} of {max}): {error}", {
+    const which = attempts === 0 ? "its finished comparison stands" : "try {attempts} of {max}";
+    log.warn(`A summary could not be compared with what was saved before ({code}, ${which}): {error}`, {
       code: error.code, attempts: attempts ?? 0, max: MAX_ATTEMPTS, error: error.text, collection: key.collection, docId: key.docId,
     });
     return attempts === null ? { ...base, outcome: "changed" } : { ...base, outcome: "failed", error };
@@ -172,19 +179,19 @@ function openRun(summary: SummaryToJudge, botName = "") {
     tracer,
     lookStarted: (look: number, asked: number) => void tracer.start(span(look), { points: asked }),
     lookEnded(r: LookReport, failed: boolean) {
-      const { models, backends, look: _look, ...numbers } = r;
+      const { models, look: _look, ...numbers } = r;
+      const [connector, another] = r.backends.map((b) => backendConnector(b as HaikuBackend));
       tracer.end(
         span(r.look),
-        { ...numbers, model: models.join(", "), ...(backends[0] ? { connector: backendConnector(backends[0] as HaikuBackend) } : {}) },
+        { ...numbers, model: models.join(", "), connector: another ? "mixed" : connector },
         failed ? "error" : "ok",
       );
     },
     close(outcome: Comparison["outcome"] | "stopped", looks: readonly LookReport[], error?: { code: string; text: string }, counts?: VerdictCounts) {
-      const sum = (f: (l: LookReport) => number) => looks.reduce((n, l) => n + f(l), 0);
       const usage = {
-        inputTokens: sum((l) => l.inputTokens),
-        outputTokens: sum((l) => l.outputTokens),
-        ...(looks.every((l) => l.costUsd !== undefined) ? { costUsd: sum((l) => l.costUsd!) } : {}),
+        inputTokens: sumTold(looks.map((l) => l.inputTokens)),
+        outputTokens: sumTold(looks.map((l) => l.outputTokens)),
+        costUsd: sumTold(looks.map((l) => l.costUsd)),
       };
       const status = outcome === "failed" ? "error" : "ok";
       finishAgentRunTrace(tracer, identity, status, { ...usage, outcome, ...counts, ...(error ? { code: error.code, error: error.text } : {}) });
@@ -201,15 +208,22 @@ function openRun(summary: SummaryToJudge, botName = "") {
 export function createSummaryJudge(deps: JudgeDeps): (unread: number | null, signal?: AbortSignal) => Promise<Comparison | null> {
   let lastUnread: number | null = null;
   const told = new Map<string, number>();
+  const toldToday = (why: string) => deps.now() - (told.get(why) ?? -Infinity) < DAY_MS;
   const standsStill = (why: "unlisted" | "unread" | "limit", tell: () => void): null => {
-    const now = deps.now();
-    if (now - (told.get(why) ?? -Infinity) >= DAY_MS) {
-      told.set(why, now);
+    if (!toldToday(why)) {
+      told.set(why, deps.now());
       tell();
     }
     return null;
   };
+  const tellGivenUp = async () => {
+    const count = toldToday("given up") ? 0 : await countGivenUp();
+    if (count === 0) return;
+    told.set("given up", deps.now());
+    log.warn("Summaries given up after {max} failed tries: {count}. scripts/compare-summaries.ts tries them again", { max: MAX_ATTEMPTS, count });
+  };
   return async (unread, signal) => {
+    await tellGivenUp();
     lastUnread = unread ?? lastUnread;
     if (lastUnread === null) return standsStill("unlisted", () => log.warn("No summary is judged: huginn has listed none of the collections since the start"));
     if (lastUnread > 0) return standsStill("unread", () => log.warn("No summary is judged: {unread} are still to be read first", { unread: lastUnread }));
@@ -221,7 +235,7 @@ export function createSummaryJudge(deps: JudgeDeps): (unread: number | null, sig
         log.warn("{limit} summaries were judged in 24 hours, which is the limit: the rest wait", { limit: COMPARISONS_A_DAY }),
       );
     }
-    await noteComparisonTry(key, now, now - DAY_MS);
+    await noteComparisonTry(now, now - DAY_MS);
     try {
       return await judgeSummary(key, deps, signal);
     } catch (err) {

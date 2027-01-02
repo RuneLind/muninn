@@ -33,7 +33,8 @@ function clean(whole: string): string {
   line = line.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
   if (isCut) line = line.replace(/!(?:\[[^\]]*(?:\](?:\([^)]*)?)?)?$/, "");
   line = line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  // A picture or a link the cut went through goes as a whole one does: of a link the words stay.
+  // Of a link the cut went through the words stay, of a picture nothing. These are patterns: a `](` or `![`
+  // open from earlier on takes the rest of the line too, and brackets or a `!` right before the cut go.
   if (isCut) line = line.replace(/\]\([^)]*$/, "").replace(/\[([^\]]*)\]?$/, "$1");
   return line
     .replace(EMOJI, "")

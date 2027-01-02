@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { EMBED_BATCH, EMBED_DIMENSIONS, EMBED_MODEL, EmbedRouteMissing, huginnEmbedder } from "./embed-client.ts";
+import { EMBED_BATCH, EMBED_DIMENSIONS, EMBED_MODEL, EmbedRouteMissing, huginnEmbedder, WrongEmbedModel } from "./embed-client.ts";
 
 const unit = (at: number) => {
   const v = new Float32Array(EMBED_DIMENSIONS);
@@ -71,12 +71,14 @@ describe("huginnEmbedder", () => {
     });
   }
 
-  test("a 404 is an older huginn, another error is an error", async () => {
+  test("a 404 is an older huginn, another model has its own error, another error is an error", async () => {
     answer = () => new Response("{}", { status: 404 });
     await expect(embed(["0"])).rejects.toBeInstanceOf(EmbedRouteMissing);
     answer = () => new Response("{}", { status: 503 });
     const err = await embed(["0"]).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(EmbedRouteMissing);
+    answer = () => Response.json({ model: "other" });
+    await expect(embed(["0"])).rejects.toBeInstanceOf(WrongEmbedModel);
   });
 });
