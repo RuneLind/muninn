@@ -13,7 +13,7 @@ import { testTempDirSync } from "../test/temp-dir.ts";
 import { fixtureTheme, fixtureThemeMap } from "../test/theme-map-fixture.ts";
 import type { WikiIndex } from "../wiki/store.ts";
 import type { ShelfAsk } from "./shelf.ts";
-import { assembleDay, rememberVectors, type DayRequest, type DaySources } from "./day.ts";
+import { assembleDay, rememberVectors, sharedWhileRunning, type DayRequest, type DaySources } from "./day.ts";
 
 const oslo = (text: string, offset = "+02:00") => Date.parse(`${text}:00${offset}`);
 const NOW = oslo("2026-06-10T14:00");
@@ -642,7 +642,7 @@ describe("a source that fails costs its own part", () => {
   });
   const ALERTS = ["alerts", "sentAtOnce", "doneAlerts"] as const;
   const COUNTS = ["drafts", "failedRuns", "lateWatchers"] as const;
-  test("the saves and the mails are asked for before the counts, and what is late holds up the rest only for a time", async () => {
+  test("the owner is asked for first, then the saves, the mails and the counts, and what is late holds up the rest only for a time", async () => {
     /** When each was asked for, in ms, when all take 100 but for `late`, which never answer. */
     const asked = async (late: readonly string[]) => {
       const at: [string, number][] = [];
@@ -653,10 +653,13 @@ describe("a source that fails costs its own part", () => {
       const lost = unread((await timed(w)).day);
       return { ...Object.fromEntries(at.map(([name, ms]) => [name, Math.round(ms - at[0]![1])])), lost };
     };
-    const from = (alerts: number, counts: number) => ({ owner: 0, saves: 0, ...Object.fromEntries([...ALERTS.map((name) => [name, alerts]), ...COUNTS.map((name) => [name, counts])]) });
-    expect(await asked([])).toEqual({ ...from(100, 200), lost: [] });
-    expect(await asked(["saves"])).toEqual({ ...from(2_000, 4_000), lost: ["saves"] });
-    expect(await asked(["doneAlerts"])).toEqual({ ...from(100, 4_000), lost: ["doneUnread"] });
+    const from = (saves: number, alerts: number, counts: number) => ({ owner: 0, saves, ...Object.fromEntries([...ALERTS.map((name) => [name, alerts]), ...COUNTS.map((name) => [name, counts])]) });
+    expect(await asked([])).toEqual({ ...from(100, 200, 300), lost: [] });
+    expect(await asked(["owner"])).toMatchObject({ owner: 0, saves: 300, drafts: 3_500 });
+    expect(await asked(["saves"])).toEqual({ ...from(100, 2_000, 4_000), lost: ["saves"] });
+    expect(await asked(["alerts"])).toEqual({ ...from(100, 200, 4_000), lost: ["news", "heldUnread"] });
+    expect(await asked(["sentAtOnce"])).toEqual({ ...from(100, 200, 4_000), lost: ["sentUnread"] });
+    expect(await asked(["doneAlerts"])).toEqual({ ...from(100, 200, 4_000), lost: ["doneUnread"] });
   });
   test("the held alerts, those sent at once and the marks can be slow at the same time", async () => {
     const got = await timed(ALERTS.reduce((w, name) => slow(w, name, 3_000), full));
@@ -819,4 +822,15 @@ describe("a headline's vector", () => {
     expect((await both()).map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
     expect(asked).toBe(2);
   });
+});
+
+test("a count that runs is shared by all who ask, and is made again afterwards, also after an error", async () => {
+  let made = 0;
+  let fails = false;
+  const count = sharedWhileRunning(async () => { const nth = ++made; await Promise.resolve(); if (fails) throw new Error("away"); return nth; });
+  expect(await Promise.all([count(), count()])).toEqual([1, 1]);
+  fails = true;
+  expect((await Promise.allSettled([count(), count()])).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+  fails = false;
+  expect(await count()).toBe(3);
 });

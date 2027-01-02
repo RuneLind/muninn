@@ -397,7 +397,9 @@ test("with no day asked for and nothing saved today, the first line leads to wha
   const mail = (id: string, subject: string, urgency: string, at: Date) => sql!`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, sender, subject, urgency, body, queued_at)
       VALUES (${BOT}, ${USER}, 'email', 'E2E', ${`today${id}`}, 'Harbour Office', ${subject}, ${urgency}, '', ${at})`;
   for (const [i, urgency] of ["high", "high", "low", "low", "low"].entries()) await mail(`${i}`, `Berth ${i}`, urgency, now);
-  await mail(" before", "The quay is wet", "high", new Date(now.getTime() - DAY_MS));
+  // The day before the owner's today: `noon(1)` is two days back between midnight in Oslo and midnight in UTC.
+  const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Oslo" });
+  await mail(" before", "The quay is wet", "high", new Date(Date.parse(`${today}T11:00:00Z`) - DAY_MS));
   try {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -406,7 +408,15 @@ test("with no day asked for and nothing saved today, the first line leads to wha
       await expect(line).toHaveText("2 urgent mails and 3 other mails from today.");
       const link = line.getByRole("link", { name: "2 urgent mails and 3 other mails from today." });
       const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).color);
-      expect(await colour(line.locator(".day-urgent"))).not.toBe(await colour(link));
+      const red = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--ink-error)";
+        const { color } = getComputedStyle(probe);
+        probe.remove();
+        return color;
+      });
+      expect(red).not.toBe(await colour(link));
+      expect(await colour(line.locator(".day-urgent"))).toBe(red);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
       if (width === 390) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       const label = page.getByRole("heading", { name: "From yesterday", level: 3 });

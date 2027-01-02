@@ -51,10 +51,12 @@ const TOLD_DAYS = 7;
 /**
  * When each step gives up, in ms from when the page was asked for. Each ends before the next, so a source that
  * never answers leaves time for what needs its answer: one second for the reads, a quarter for the files.
- * A read that hangs keeps its connection, and the pool has five. So the alerts are asked for when the saves have
- * answered, and the counts when the alerts have, or at the time set here when those are late.
+ * A read that hangs keeps its connection, and the pool has five. With one left, two reads at once would put one
+ * behind a read that hangs. So the page asks in turns: the owner, the saves, the alerts, the counts. Each turn
+ * starts when the one before has answered, or at the time set here when that is late.
  */
 const OWNER_END_MS = 3_500;
+const SAVES_START_MS = 300;
 const ALERTS_START_MS = 2_000;
 const COUNTS_START_MS = 4_000;
 const READS_END_MS = 4_500;
@@ -187,6 +189,7 @@ export interface DaySources {
   doneAlerts: typeof listDoneAlerts;
   drafts(botName: string): Promise<string[]>;
   failedRuns(): Promise<number>;
+  /** As `failedRuns`, for all pages one query while it runs (`sharedWhileRunning`). */
   lateWatchers(): Promise<number>;
   embed: Embed;
   /** Null when the wiki has no map, or one of another kind. */
@@ -221,6 +224,12 @@ export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
   };
 }
 
+/** One query for all who ask while it runs: on a table that does not answer, each page would leave one more behind. */
+export function sharedWhileRunning<T>(read: () => Promise<T>): () => Promise<T> {
+  let running: Promise<T> | null = null;
+  return () => (running ??= read().finally(() => (running = null)));
+}
+
 export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
   owner: getBotOwner,
   saves: (botName, from, to) => listSourcePagesAdded(botName, from, to, "saved"),
@@ -230,7 +239,7 @@ export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
   sentAtOnce: listAlertsSentAtOnce,
   doneAlerts: listDoneAlerts,
   drafts: listDraftPathsInReview,
-  failedRuns: countFailedRuns,
+  failedRuns: sharedWhileRunning(countFailedRuns),
   embed: rememberVectors((text) => generateEmbedding(text)),
   themeMap: async (wikiDir) => {
     const text = await readPage(join(wikiDir, WORK_MAP_FILE));
@@ -270,11 +279,12 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   // `Date.UTC` reads a year under 100 as 19xx.
   const wantedDay = wanted && isCalendarDay(wanted) && wanted >= "1000" ? wanted : null;
   const mapRead = part("theme map", () => sources.themeMap(bot.wikiDir));
-  // The saves do not wait for the owner's time zone: three days to each side hold the day shown in every zone.
+  // A late owner does not hold up the saves, so their time zone is not used here: three days to each side hold the day shown in every zone.
   const near = wantedDay === null ? now : Math.min(Date.parse(wantedDay), now);
-  const savedRead = part("saves", () => sources.saves(bot.name, near - 3 * DAY_MS, near + 3 * DAY_MS));
+  const ownerRead = part("owner", () => sources.owner(bot.name), OWNER_END_MS);
+  const savedRead = behind([ownerRead], SAVES_START_MS).then(() => part("saves", () => sources.saves(bot.name, near - 3 * DAY_MS, near + 3 * DAY_MS)));
 
-  const owner = await part("owner", () => sources.owner(bot.name), OWNER_END_MS);
+  const owner = await ownerRead;
   const timeZone = knownTimeZone(owner?.timeZone ?? "");
   const today = localDay(now, timeZone);
   const yesterday = addDays(today, -1);

@@ -421,16 +421,15 @@ describe("the real sources", () => {
     }
     expect(got.slice(0, 7)).toEqual([" Europe/Oslo", "u1 Pacific/Auckland", "u2 Harbour/Quay", "u3 ", "u4 Europe/Oslo", " Europe/Oslo", "u1 Pacific/Auckland"]);
   });
-  test("two tables that do not answer cost neither the saves nor the mails, at the first load and at one beside it", async () => {
-    await setBotDefaultUser("harbour", "u1");
-    await seed("harbour", "2026-06-09");
-    const FIRST = ["saves", "alerts", "sentAtOnce", "doneAlerts"] as const;
+  describe("while tables do not answer", () => {
+    const FIRST = ["owner", "saves", "alerts", "sentAtOnce", "doneAlerts"] as const;
+    const lateWatchers = days.sharedWhileRunning(async () => (await getAllWatchers()).length);
     const load = () => {
       const counting = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()] as const;
       const real: days.DaySources = {
         ...daySources, shelf: async () => null,
         failedRuns: () => (counting[0].resolve(null), daySources.failedRuns()),
-        lateWatchers: async () => (counting[1].resolve(null), (await getAllWatchers()).length),
+        lateWatchers: () => (counting[1].resolve(null), lateWatchers()),
         drafts: (bot) => { const answer = daySources.drafts(bot); counting[2].resolve(answer); return answer; },
       };
       const answers = FIRST.map(() => Promise.withResolvers<unknown>());
@@ -442,20 +441,61 @@ describe("the real sources", () => {
       const page = days.assembleDay({ bot: { name: "harbour", wikiDir: path.join(wikis, "harbour") }, collection: null, now: Date.parse("2026-06-10T12:00:00Z"), newsDays: 90 }, sources);
       return { page, onlyTheTwoHang: Promise.all(counting.map((c) => c.promise)), answered: async () => (await Promise.all(answers.map(async ({ promise }, i) => ((await within(promise, 1_000)).state === "resolved" ? [] : [FIRST[i]!])))).flat() };
     };
-    // Only when all five connections are open does a new query go behind one that hangs.
-    await Promise.all(Array.from({ length: 5 }, () => getDb()`SELECT pg_sleep(0.05)`));
-    const lock = await holdLock("traces, watchers");
-    const loads = [load()];
-    try {
-      // Named are those that had no answer after a second.
-      expect(await loads[0]!.answered()).toEqual([]);
-      await loads[0]!.onlyTheTwoHang;
-      loads.push(load());
-      expect(await loads[1]!.answered()).toEqual([]);
-    } finally {
-      await lock.release();
-      for (const { page } of loads) expect(await page).toMatchObject({ saves: { also: [{}] }, failedRuns: 0, lateWatchers: 0, alerts: { heldUnread: false, sentUnread: false, doneUnread: false } });
-    }
+    const whole = { saves: { also: [{}] }, news: { fresh: [] }, failedRuns: 0, lateWatchers: 0, alerts: { mails: [{ text: "Berth 4" }], heldUnread: false, sentUnread: false, doneUnread: false } };
+    beforeEach(async () => {
+      await setBotDefaultUser("harbour", "u1");
+      await seed("harbour", "2026-06-09");
+      await getDb()`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, subject, urgency, body, queued_at) VALUES ('harbour', 'u1', 'email', 'Mail', 'm1', 'Berth 4', 'low', '', '2026-06-09T12:00:00Z')`;
+      // Only when all five connections are open does a new query go behind one that hangs.
+      await Promise.all(Array.from({ length: 5 }, () => getDb()`SELECT pg_sleep(0.05)`));
+    });
+    test("two of them cost neither the owner, the saves nor the mails, at three loads within the same silence", async () => {
+      const lock = await holdLock("traces, watchers");
+      const loads: ReturnType<typeof load>[] = [];
+      try {
+        for (const nth of [1, 2, 3]) {
+          const { answered, onlyTheTwoHang } = (loads.push(load()), loads.at(-1)!);
+          // Named are those that had no answer after a second.
+          expect([nth, await answered()]).toEqual([nth, []]);
+          await onlyTheTwoHang;
+        }
+      } finally {
+        await lock.release();
+        for (const { page } of loads) expect(await page).toMatchObject(whole);
+      }
+    });
+    test("with one free connection the owner, the saves and the held alerts take it one after the other", async () => {
+      const lock = await holdLock("traces");
+      const others = Array.from({ length: 4 }, () => getDb()`SELECT count(*) FROM traces`.execute());
+      const { page, answered } = load();
+      try {
+        expect((await answered()).filter((name) => name !== "sentAtOnce" && name !== "doneAlerts")).toEqual([]);
+      } finally {
+        await lock.release();
+        await Promise.all(others);
+        expect(await page).toMatchObject(whole);
+      }
+    });
+    test("two pages within the same silence leave one query on each table, not two", async () => {
+      const waiting = async () => (await getDb()`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation IN ('traces'::regclass, 'watchers'::regclass)`)[0]!.n;
+      const counted = spyOn(days.daySources, "drafts");
+      const lock = await holdLock("traces, watchers");
+      const on = app();
+      const pages: Promise<string>[] = [];
+      try {
+        for (const nth of [1, 2]) {
+          pages.push(get("/", on));
+          // The counts are asked for together.
+          while (counted.mock.calls.length < nth) await Bun.sleep(5);
+          await Bun.sleep(100);
+          expect([nth, await waiting()]).toEqual([nth, 2]);
+        }
+      } finally {
+        await lock.release();
+        counted.mockRestore();
+        await Promise.all(pages);
+      }
+    });
   });
   test("drafts are those that wait, not the pages", async () => {
     await seed("harbour", "2026-06-09", { status: "applied" });
