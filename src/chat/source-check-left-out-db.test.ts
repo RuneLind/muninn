@@ -13,6 +13,7 @@ import { BOT, bot, conversation, openThread, plainThread, until, USER, wikiThrea
 import { answerRows, ask, captureLog, checksOver, ended, hold, model, notes, noteText, read, rows, setupCheckedChat, shows, signs, states } from "../test/checked-chat.ts";
 import { LOANS, LOANS_MARKS, pageLink, ROOMS } from "../test/library-wiki.ts";
 import { __setModelWikiRootsForTest } from "../wiki/readonly.ts";
+import { answerClaims } from "../web/answer-html.ts";
 import { chatState } from "./state.ts";
 import { sourceCheckTexts, sourceCheckTextScript } from "./views/components/source-checks.ts";
 import { PANEL_TEXTS } from "./views/components/source-panel-texts.ts";
@@ -69,6 +70,8 @@ test("every text of the line, in both languages, and the page gets those of the 
   expect(sourceCheckTexts("default")).toMatchObject({ running: "Checking the answer against the wiki …", failed: "Could not check the answer against the wiki.", none: "Not checked against the wiki." });
   // The panel's own words where no page opens by itself, and before the first answer.
   expect([PANEL_TEXTS.nb.refused, PANEL_TEXTS.en.refused]).toEqual(["Siden kan ikke vises her. Åpne den i en ny fane.", "The page cannot be shown here. Open it in a new tab."]);
+  // A «?» says that a search found nothing, never that there is no source.
+  expect([PANEL_TEXTS.nb.none, PANEL_TEXTS.nb.noSource, PANEL_TEXTS.nb.noSourceWhy]).toEqual(["fant ingen kilde", "Fant ingen kilde", "Sjekken fant ikke noe sted som sier dette, i det den kunne lese av sidene svaret lenker til."]);
   expect(PANEL_TEXTS.nb.comes).toBe("Her kommer stedene i wikien som svarene bygger på.");
   expect(PANEL_TEXTS.nb.notSoFar).toBe("Svarene så langt er ikke sjekket mot wikien. Kildene til nye svar kommer her.");
   const before = process.env.MUNINN_PROFILE;
@@ -84,11 +87,13 @@ test("every text of the line, in both languages, and the page gets those of the 
 });
 
 test.each([
-  ["nais", { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
-  ["default", { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
-] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, reasons, usual, others) => {
+  ["nais", ["Median tid hos modellen", "tregeste"], { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
+  ["default", ["Time at the model, median", "slowest"], { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
+] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, labels, reasons, usual, others) => {
   const html = renderAnswerChecksPage(true, profile);
-  expect(JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!).reasons).toMatchObject(reasons);
+  const texts = JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!);
+  expect(texts.reasons).toMatchObject(reasons);
+  expect([texts.time, texts.slowest]).toEqual([...labels]);
   const intro = /<p class="ac-intro">(.*?)<\/p>/s.exec(html)![1]!;
   for (const words of [usual, ...others]) expect(intro).toContain(words);
 });
@@ -172,6 +177,8 @@ test("what the source panel says of a check that has no numbers to show", async 
   expect(panel()).toBe(CHECKING);
   release();
   await shows(page, "done");
+  // Every claim is checked, so nothing is said of it, not even an empty line.
+  expect(page.all("#inspectorSources .src-head .src-line")).toHaveLength(0);
   const messageId = (await answerRows(thread.id)).at(-1)!.id as string;
   const tell = async (check: { state: string; reason?: string; marks?: object[]; claims?: object[] }) => {
     const [before, conv] = [page.$(".msg-source-note")!.textContent, await conversation()];
@@ -185,8 +192,11 @@ test("what the source panel says of a check that has no numbers to show", async 
   expect(await tell({ state: "left-out", reason: "other_source" })).toBe("Not checked against the wiki: the answer also uses other sources.");
   expect(await tell({ state: "left-out", reason: "no_wiki_text" })).toBe(NO_TEXT);
   const claims = LOANS_MARKS.map(() => ({ text: "A claim." }));
-  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("Only the first 13 claims are checked. The rest are not checked.");
+  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("6 claims were not checked. They have no mark.");
   expect(page.all("#inspectorSources .src-without li").map((n) => n.textContent)).toEqual(["A claim."]);
+  expect(page.$("#inspectorSources .src-without p")!.textContent).toBe("The check found no place that says this, in what it could read of the pages the answer links to.");
+  const box = page.$("#inspectorSources .src-without")!;
+  expect([box.querySelector("h4")!.textContent, box.getAttribute("aria-label"), page.all("#inspectorSources .src-key > span").at(-1)!.textContent]).toEqual(["Found no source", "Found no source", "found no source"]);
 });
 
 /** A message from before this page: what a thread read finds, with no check. */
@@ -209,6 +219,16 @@ test.each<[string, string, (threadId: string) => Promise<unknown>]>([
   await conversation();
   await fill(thread.id);
   expect(panelOf(await openThread(thread.id))).toBe(says);
+});
+
+test("an old row that says done with every claim unchecked: the check failed, in the read, the line and the panel", async () => {
+  const thread = await plainThread();
+  await conversation();
+  const claims = answerClaims(LOANS.answer).map(({ text }, i) => ({ n: i + 1, text, mark: "unchecked" }));
+  await checksDb.insertAnswerSourceCheck({ messageId: await stored(thread.id), questionId: null, earlierId: null, state: "done", reason: null, claims, model: "m", ms: 1, claimsVersion: 1 });
+  const page = await openThread(thread.id);
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "failed", reason: "first_call" });
+  expect([noteText(page), panelOf(page)]).toEqual(Array(2).fill("Could not check the answer against the wiki."));
 });
 
 test("the source panel says that no answer is ever checked: a bot without the check, and a wiki page's thread", async () => {

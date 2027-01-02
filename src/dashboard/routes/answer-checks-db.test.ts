@@ -146,13 +146,13 @@ test("one answer by its id: an id that is not one, no such answer and an answer 
 });
 
 const place = { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans", heading: "Loans", sentence: "Three weeks.", missing: [], around: {} };
-async function store(daysAgo: number, check: { marks?: string[]; failed?: string; leftOut?: string; ms: number }): Promise<void> {
+async function store(daysAgo: number, check: { marks?: string[]; unread?: boolean[]; failed?: string; leftOut?: string; ms: number }): Promise<void> {
   const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "x" });
   await insertAnswerSourceCheck({
     messageId, questionId: null, earlierId: null, model: "m", ms: check.ms, claimsVersion: 1,
     state: check.marks ? "done" : check.failed ? "failed" : "left_out",
     reason: check.failed ?? check.leftOut ?? null,
-    claims: check.marks?.map((mark, i) => ({ n: i + 1, text: `claim ${i + 1}`, mark, ...(mark === "red" || mark === "full" ? { place } : {}) })) ?? null,
+    claims: check.marks?.map((mark, i) => ({ n: i + 1, text: `claim ${i + 1}`, mark, ...(mark === "red" || mark === "full" ? { place } : {}), ...(check.unread && i in check.unread ? { unread: check.unread[i] } : {}) })) ?? null,
   });
   await getDb()`UPDATE answer_source_checks SET created_at = now() - make_interval(days => ${daysAgo}) WHERE message_id = ${messageId}`;
 }
@@ -201,7 +201,76 @@ test("more red marks than the page lists: the newest 300, and how many there are
 });
 
 test("no checks at all: empty numbers, and no share of nothing", async () => {
-  expect(await report(as(BOSS, "admin"), 7)).toEqual({ outcomes: [], longAnswers: 0, medianMs: null, slowestMs: null, marks: {}, answersWithRed: 0, redCount: 0, reds: [] });
+  expect(await report(as(BOSS, "admin"), 7)).toEqual({ outcomes: [], longAnswers: 0, medianMs: null, slowestMs: null, marks: {}, secondReading: { without: 0, known: 0, unknown: 0 }, answersWithRed: 0, redCount: 0, reds: [] });
+});
+
+test("the second reading of every claim is refused: the page says how many, a row that does not say counts as neither, and the chat is not told", async () => {
+  const mate = as(MATE, "user");
+  const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: MATE, username: "Mate" });
+  const thread = await createThread(MATE, BOT, "unread");
+  const check = async (n: number) => {
+    const sent = await mate.request(`/chat/conversations/${conv.id}/messages`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: LOANS.question, threadId: thread.id }),
+    });
+    expect(sent.status).toBe(202);
+    await until("it is checked", async () => (await getDb()`SELECT 1 FROM answer_source_checks`).length === n);
+  };
+  // From before it was stored: two claims with a place, and nothing on the second reading.
+  await store(1, { marks: ["full", "half", "red", "none"], ms: 1 });
+  let page = await openedPage(CHECKED);
+  expect(page.reading()).toBeNull();
+  expect(page.numbers()).toContain("Found no source1");
+
+  model.gate = null;
+  model.fail = (r) => (r.kind === "words" ? 400 : undefined);
+  try {
+    await check(2);
+  } finally {
+    model.fail = null;
+  }
+  const boss = as(BOSS, "admin");
+  const first = await report(boss, 7);
+  expect(first.secondReading).toEqual({ without: 4, known: 4, unknown: 2 });
+  expect(first.outcomes).toEqual([{ state: "done", reason: null, count: 2 }]);
+  page = await openedPage(CHECKED);
+  expect(page.reading()).toBe(`${READS_TWICE} For <b>4 of 4</b> claims the words were not compared. They count as “The page says a part”, also when the page may say all of it. 2 older claims are not counted.`);
+
+  await check(3);
+  expect((await report(boss, 7)).secondReading).toEqual({ without: 4, known: 8, unknown: 2 });
+
+  const told = await (await mate.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).text();
+  expect(told).toContain('"mark":"half"');
+  expect(told).not.toContain("unread");
+});
+
+const READS_TWICE = "The check reads twice: first it finds the place, then it compares the words of the claim with it.";
+const LESER_TO = "Sjekken leser to ganger: først finner den stedet, så sammenligner den ordene i påstanden med det.";
+const PART = "count as “The page says a part”, also when the page may say all of it.";
+const DEL = "står som «Siden sier en del», også når siden kan si alt.";
+/** What the page says with `without` of `known` claims not compared, and `older` ones that do not say. */
+test.each<[number, number, number, string | null, string | null]>([
+  [4, 16, 3, `${READS_TWICE} For <b>4 of 16</b> claims the words were not compared. They ${PART} 3 older claims are not counted.`, `${LESER_TO} For <b>4 av 16</b> påstander ble ordene ikke sammenlignet. De ${DEL} 3 eldre påstander er ikke talt med.`],
+  [1, 2, 1, `${READS_TWICE} For <b>1 of 2</b> claims the words were not compared. It counts as “The page says a part”, also when the page may say all of it. 1 older claim is not counted.`, `${LESER_TO} For <b>1 av 2</b> påstander ble ordene ikke sammenlignet. Den ${DEL} 1 eldre påstand er ikke talt med.`],
+  [1, 1, 0, `${READS_TWICE} For <b>1 of 1</b> claim the words were not compared. It counts as “The page says a part”, also when the page may say all of it.`, `${LESER_TO} For <b>1 av 1</b> påstand ble ordene ikke sammenlignet. Den ${DEL}`],
+  [0, 16, 0, `${READS_TWICE} The words were compared for all <b>16</b> claims.`, `${LESER_TO} Ordene ble sammenlignet for alle <b>16</b> påstandene.`],
+  [0, 16, 2, `${READS_TWICE} The words were compared for all <b>16</b> claims. 2 older claims are not counted.`, `${LESER_TO} Ordene ble sammenlignet for alle <b>16</b> påstandene. 2 eldre påstander er ikke talt med.`],
+  [0, 1, 0, `${READS_TWICE} The words were compared for <b>1</b> claim.`, `${LESER_TO} Ordene ble sammenlignet for <b>1</b> påstand.`],
+  [0, 0, 3, null, null],
+])("under the marks: %i of %i claims not compared, %i older", async (without, known, older, en, nb) => {
+  if (known) await store(1, { marks: Array(known).fill("half"), unread: Array.from({ length: known }, (_, i) => i < without), ms: 1 });
+  if (older) await store(1, { marks: Array(older).fill("half"), ms: 1 });
+  const before = process.env.MUNINN_PROFILE;
+  try {
+    for (const [profile, says] of [["default", en], ["nais", nb]] as const) {
+      process.env.MUNINN_PROFILE = profile;
+      const page = await openedPage(CHECKED);
+      expect(page.reading()).toBe(says);
+      expect(page.tiles()).toBe(6);
+    }
+  } finally {
+    if (before === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = before;
+  }
 });
 
 test.each([["not set", undefined, false], ["off", "off", false], ["local", "local", false], ["entra", "entra", true]])("MUNINN_AUTH %s: the page says that reading is logged exactly when a row is written", async (_what, setting, logged) => {
@@ -286,6 +355,9 @@ async function openedPage(config: object, second?: object) {
       return (fails: boolean) => shown(() => (fails ? reject(new TypeError("fetch failed")) : resolve()));
     },
     numbers: () => document.querySelector("#acBody")!.textContent,
+    /** What stands right under the table of the marks. */
+    reading: () => document.querySelectorAll(".ac-tables section")[1]!.querySelector("table + p")?.innerHTML ?? null,
+    tiles: () => document.querySelectorAll(".s-tile").length,
     breakReads: () => void (broken = true),
   };
 }
@@ -312,7 +384,8 @@ test("a setting that is refused is no check, and on the pod the page says it in 
   const before = process.env.MUNINN_PROFILE;
   process.env.MUNINN_PROFILE = "nais";
   try {
-    const { first } = await openedPage({ ...CHECKED, answerSources: { tools: [] } });
+    const { first, numbers } = await openedPage({ ...CHECKED, answerSources: { tools: [] } });
+    expect(numbers()).toContain("Fant ingen kilde0");
     expect(first).toStartWith("Sjekken er av nå: ingen bot sjekker svarene sine mot wikien. Tallene under er fra da den var på. «Ingen wikitekst å sjekke mot» betyr som regel");
   } finally {
     if (before === undefined) delete process.env.MUNINN_PROFILE;
