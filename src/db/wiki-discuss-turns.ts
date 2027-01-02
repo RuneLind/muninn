@@ -210,6 +210,43 @@ export async function closeAbandonedDiscussTurns(staleRunningMs: number, discuss
   return getDb().begin((tx) => closeAbandoned(tx as unknown as Sql, staleRunningMs, discussionId));
 }
 
+/** An abandoned turn's stored message, with what /chat needs to show it. */
+export interface AbandonedTurnMessage {
+  threadId: string;
+  userId: string;
+  botName: string;
+  userMessageId: string | null;
+  /** The question messages of the thread's later turns. */
+  laterQuestionIds: string[];
+  id: string;
+  content: string;
+  model: string | null;
+}
+
+/** The stored messages of those of `turnIds` that are still `abandoned`, oldest first. */
+export async function listAbandonedTurnMessages(turnIds: string[]): Promise<AbandonedTurnMessage[]> {
+  if (turnIds.length === 0) return [];
+  const rows = await getDb()`
+    SELECT w.thread_id, t.user_id, t.bot_name, w.user_message_id, m.id, m.content, m.model,
+      ARRAY(SELECT l.user_message_id FROM wiki_discuss_turns l
+            WHERE l.discussion_id = w.discussion_id AND l.seq > w.seq AND l.user_message_id IS NOT NULL) AS later
+    FROM wiki_discuss_turns w
+    JOIN threads t ON t.id = w.thread_id
+    JOIN messages m ON m.id = w.assistant_message_id
+    WHERE w.id = ANY(${turnIds}::uuid[]) AND w.end_state = 'abandoned'
+    ORDER BY w.thread_id, w.seq`;
+  return rows.map((r) => ({
+    threadId: r.thread_id as string,
+    userId: r.user_id as string,
+    botName: r.bot_name as string,
+    userMessageId: (r.user_message_id as string | null) ?? null,
+    laterQuestionIds: r.later as string[],
+    id: r.id as string,
+    content: r.content as string,
+    model: (r.model as string | null) ?? null,
+  }));
+}
+
 /** The words a thread's assistant message ends with when its turn did not end done. */
 export const UNFINISHED_MARK = "(unfinished)";
 
@@ -325,8 +362,9 @@ export async function storeDiscussAssistantMessage(turnId: string, content: stri
  *  refuses while the discussion still has a `running` turn. Throws
  *  {@link DiscussTurnConflict} on that refusal, and when a concurrent insert
  *  took the same number: two inserts either see each other's row or compute
- *  the same `MAX(seq) + 1` and collide on `UNIQUE (discussion_id, seq)`. */
-export async function startDiscussTurn(input: DiscussTurnStart, opts: { staleRunningMs: number }): Promise<{ id: string; seq: number; userMessageId: string | null }> {
+ *  the same `MAX(seq) + 1` and collide on `UNIQUE (discussion_id, seq)`.
+ *  `abandoned`: the ids of the turns it closed, when there were any. */
+export async function startDiscussTurn(input: DiscussTurnStart, opts: { staleRunningMs: number }): Promise<{ id: string; seq: number; userMessageId: string | null; abandoned?: string[] }> {
   const sql = getDb();
   try {
     const row = await sql.begin(async (_tx) => {
@@ -334,7 +372,7 @@ export async function startDiscussTurn(input: DiscussTurnStart, opts: { staleRun
       // The thread first (lock order above). A thread deleted meanwhile is
       // not locked, and the turn's insert then fails on its foreign key.
       if (input.threadId) await lockThreads(tx, [input.threadId]);
-      await closeAbandoned(tx, opts.staleRunningMs, input.discussionId);
+      const abandoned = await closeAbandoned(tx, opts.staleRunningMs, input.discussionId);
       const [inserted] = await tx`
         INSERT INTO wiki_discuss_turns
           (discussion_id, seq, wiki, rel_path, page_hash, trace_key, thread_id, selection, question, location, bot_name, connector, model, surface,
@@ -358,7 +396,7 @@ export async function startDiscussTurn(input: DiscussTurnStart, opts: { staleRun
         userMessageId = msg!.id as string;
         await tx`UPDATE wiki_discuss_turns SET user_message_id = ${userMessageId} WHERE id = ${inserted.id as string}`;
       }
-      return { id: inserted.id as string, seq: Number(inserted.seq), userMessageId };
+      return { id: inserted.id as string, seq: Number(inserted.seq), userMessageId, ...(abandoned.length > 0 ? { abandoned } : {}) };
     });
     if (!row) throw new DiscussTurnConflict(input.discussionId, "running");
     return row;
