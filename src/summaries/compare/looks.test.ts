@@ -118,8 +118,9 @@ describe("how the three answers are put together", () => {
     expect(await third({ missing: "how tall" })).toEqual(["part", [], A]);
     expect(await third({ missing: "", add: ["12 metres"] })).toEqual(["part", ["12 metres"], A]);
     for (const missing of ["", "  ", null, []]) expect(await third({ missing, add: [] })).toEqual(["had", [], A]);
-    // Words that EARLIER has are not lost.
-    expect(await third({ missing: "", add: ["12 metres"] }, "it grows 12 metres")).toEqual(["had", [], A]);
+    // Also when they stand in EARLIER, or not in the point.
+    expect(await third({ missing: "", add: ["12 metres"] }, "it grows 112 metres")).toEqual(["part", ["12 metres"], A]);
+    expect(await third({ missing: "", add: ["12 meters"] })).toEqual(["part", [], A]);
   });
   test("new and opens end at the first look", async () => {
     expect(await through({ v: "new" })).toEqual(["new", [], null]);
@@ -149,11 +150,10 @@ describe("how the three answers are put together", () => {
     const r = await run([leaf], { 1: [[{ i: 1, v: "part", o: "a", add: [" ", "\ud83c", "a \u{1F33F}"] }]], 2: [[{ n: 1, both: "it grows", v: "part" }]] });
     expect(verdicts(r.result)).toEqual([["part", ["a \u{1F33F}"], A]]);
   });
-  test("new words are kept once each, and none that the older text has", async () => {
+  test("new words are kept once each, also when the older text has them as part of others", async () => {
     const add = ["in Bergen", "12 metres", "in Bergen"];
     expect(await through({ v: "part", o: "a" }, { v: "part", add })).toEqual(["part", ["in Bergen", "12 metres"], A]);
-    expect(await through({ v: "part", o: "a" }, { v: "part", add }, undefined, "it grows 12 metres")).toEqual(["part", ["in Bergen"], A]);
-    expect(await through({ v: "part", o: "a", add }, { v: "part" }, undefined, "it grows 12 metres")).toEqual(["part", ["in Bergen"], A]);
+    expect(await through({ v: "part", o: "a" }, { v: "part", add }, undefined, "it grows 112 metres")).toEqual(["part", ["in Bergen", "12 metres"], A]);
   });
 });
 

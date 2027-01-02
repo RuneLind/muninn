@@ -119,7 +119,7 @@ export interface ClaudeResult {
   /** Cache-creation input tokens (cumulative across turns). Subset of inputTokens. */
   cacheCreationTokens?: number;
   toolCalls?: ToolCall[];
-  /** The CLI's `stop_reason` of the last turn, as it gave it: also `end_turn` when an earlier turn was cut. */
+  /** The CLI's `stop_reason` of the last turn; `max_tokens` when an earlier one was cut and the CLI went on by itself. */
   stopReason?: string;
 }
 

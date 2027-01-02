@@ -164,6 +164,8 @@ export class StreamParser {
   private offeredTools?: Set<string>;
   private hasResult = false;
   private stopReason?: string;
+  /** The CLI went on by itself after an answer that was cut at its token limit. */
+  private wentOnAfterCut = false;
   /** The CLI's word for the API error it wrote as an assistant message. */
   private errorReason?: string;
   /** Reference timestamp (performance.now()) for computing tool startOffsetMs */
@@ -311,6 +313,8 @@ export class StreamParser {
     if (!Array.isArray(content)) return;
 
     for (const block of content) {
+      // The CLI's own words (2.1.358). It takes a second turn for other reasons too, with other words.
+      if (block?.type === "text" && String(block.text).startsWith("Output token limit hit.")) this.wentOnAfterCut = true;
       if (block?.type !== "tool_result") continue;
       const useId = block.tool_use_id;
       if (typeof useId !== "string") continue;
@@ -456,7 +460,7 @@ export class StreamParser {
       cacheReadTokens: this.cacheReadTokens || undefined,
       cacheCreationTokens: this.cacheCreationTokens || undefined,
       toolCalls: this.toolCalls.length > 0 ? this.toolCalls : undefined,
-      stopReason: this.stopReason,
+      stopReason: this.wentOnAfterCut ? "max_tokens" : this.stopReason,
     };
   }
 
