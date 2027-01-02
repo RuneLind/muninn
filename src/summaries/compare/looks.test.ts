@@ -210,6 +210,8 @@ test("a stop between two calls makes no other call", async () => {
   };
   await expect(judgePoints(summary([point(0)]), ask, { signal: stop.signal })).rejects.toThrow("stopped");
   expect(m.asked).toHaveLength(1);
+  await expect(judgePoints(summary([point(0)]), m.ask, { signal: stop.signal })).rejects.toThrow("stopped");
+  expect(m.asked).toHaveLength(1);
 });
 
 test("a look's report: sums, the largest answer, and no price when one backend gave none", async () => {

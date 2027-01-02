@@ -47,7 +47,7 @@ const NEAREST = 4;
 const NEAREST_LIMIT_MS = 120_000;
 /** For one call, a fall back to the CLI with it. */
 const CALL_LIMIT_MS = 180_000;
-/** Thinking counts inside it. The largest real answer took a third of this or less. */
+/** Thinking counts inside it. The largest of 25 real answers took 12,856 tokens. */
 const MAX_TOKENS = 32_000;
 
 const MINUTE_MS = 60_000;

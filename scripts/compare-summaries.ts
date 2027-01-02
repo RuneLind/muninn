@@ -10,7 +10,7 @@
  *
  * The days are the days the summaries were saved, both ends with them. Newest first;
  * a summary with a finished comparison is left out unless `--again` is there.
- * `--dry-run` says which ones and about what it costs, and asks no model. `--out`
+ * `--dry-run` says which ones and about what it costs on the CLI backend, and asks no model. `--out`
  * writes every verdict with its texts to a JSON file. The job's daily limit does not
  * count what is judged here.
  *
@@ -27,8 +27,9 @@ import { isAsked, type LookReport } from "../src/summaries/compare/looks.ts";
 import { todayOslo } from "../src/utils/date-hash.ts";
 
 const BACKENDS: readonly HaikuBackend[] = ["cli", "anthropic", "copilot", "vertex"];
-/** All three looks, for each point the first one is asked about. */
-const USD_PER_ASKED_POINT = 0.0025;
+/** All three looks, for each point the first one is asked about: $0.99 for 266 points on the CLI
+ *  backend, which sends about 11,000 tokens of its own with each call. */
+const USD_PER_ASKED_POINT = 0.0037;
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
