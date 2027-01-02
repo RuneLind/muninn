@@ -5,9 +5,8 @@
  * Isolation (load-bearing, pinned by `src/test/mock-isolation.test.ts`): this
  * file installs happy-dom's globals over Bun's own — `Event`, `EventTarget`,
  * `URL`, `fetch`, `setTimeout`, `Response` and ~500 more — for the life of the
- * process. It therefore runs in a `bun test` link of its own in every chain
- * (`&& bun test src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts`), and its
- * directory sits outside every directory link.
+ * process. `ownProcessFiles` therefore gives every file in this directory a
+ * `bun test` link of its own.
  *
  * Why happy-dom's `GlobalWindow` and not `Window`: a plain `Window` leaves its
  * own `Object`/`Array`/`Promise` builtins undefined under Bun, and copying those

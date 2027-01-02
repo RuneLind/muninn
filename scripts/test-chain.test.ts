@@ -471,9 +471,17 @@ describe("run without --shard", () => {
     writeFileSync(path.join(dir, "b.test.ts"), body("b.ran", "process.exit(7);"));
     writeFileSync(path.join(dir, "c.test.ts"), body("c.ran", ""));
     const links = ["a", "b", "c"].map((n): ChainLink => ({ key: n, args: [`./${n}.test.ts`], kind: "unlisted" }));
-    expect(await runSerial(links, dir)).toBe(7);
-    expect(["a.ran", "b.ran", "c.ran"].map((f) => existsSync(path.join(dir, f)))).toEqual([true, true, false]);
-    expect(await runSerial([links[0]!, links[2]!], dir)).toBe(0);
+    // Its lines are kept out of this run's own log, where a «✗» would read as a failure.
+    const lines: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((s: unknown) => void lines.push(String(s).trim()));
+    try {
+      expect(await runSerial(links, dir)).toBe(7);
+      expect(lines).toEqual(["▶ [1/3] a", "▶ [2/3] b", "✗ link b exited 7; 1 link(s) after it did not run"]);
+      expect(["a.ran", "b.ran", "c.ran"].map((f) => existsSync(path.join(dir, f)))).toEqual([true, true, false]);
+      expect(await runSerial([links[0]!, links[2]!], dir)).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   }, 20_000);
 
   test("takes no argument or one group, and refuses the rest instead of ignoring it", () => {
@@ -728,6 +736,8 @@ const repoFiles: Record<string, string> = {
 };
 
 interface RepoOptions {
+  /** The script the commands go to; `scripts/test-chain.ts` when absent. */
+  script?: string;
   table?: Partial<ShardTable>;
   seconds?: Record<string, number>;
   files?: Record<string, string>;
@@ -740,7 +750,7 @@ const standIn = testTempDirSync(path.join(tmpdir(), "chain-bin-"));
 writeFileSync(path.join(standIn, "bun"), STAND_IN);
 chmodSync(path.join(standIn, "bun"), 0o755);
 
-/** Such a repo; the function it returns runs `bun scripts/test-chain.ts <args>` there. `links` is what the stand-in was started with, junit flags left out. */
+/** Such a repo; the function it returns runs `bun <script> <args>` there. `links` is what the stand-in was started with, junit flags left out. */
 function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>) => Promise<Ran> {
   const dir = fixtureTree({
     ...repoFiles,
@@ -753,7 +763,7 @@ function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>)
   return async (args, env = {}) => {
     const log = path.join(dir, `bun-${++runs}.log`);
     const PATH = `${standIn}:${path.dirname(Bun.which("git")!)}`;
-    const argv = [process.execPath, "--no-env-file", "scripts/test-chain.ts", ...args.split(" ")];
+    const argv = [process.execPath, "--no-env-file", o.script ?? "scripts/test-chain.ts", ...args.split(" ")];
     const proc = Bun.spawn(argv, { cwd: dir, env: { PATH, HOME: dir, BUN_LOG: log, ...env }, stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     const lines = existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
@@ -868,6 +878,32 @@ describe("the command", () => {
     expect(r.err.trimEnd().split("\n")).toHaveLength(1);
     expect(r.err).toContain(`::error::${takes}`);
     expect(r.err).toContain(why);
+  });
+
+  test.concurrent("`rebalance` names the files it moves into a shared process and says what to do with one that must run alone", async () => {
+    const command = repo({ files: { "new.test.ts": "", "own.test.ts": 'import "./src/test/setup-db.ts";\n' } });
+    const first = await command("rebalance");
+    expect(first.code).toBe(0);
+    expect(first.out).toContain("moved 2 file(s) that ran alone into a group, where they share a process:\n  new.test.ts\n  side.test.ts\n");
+    expect(first.out).toMatch(/^if one of them must run alone, .*`PINNED`.*$/m);
+    expect(first.out).not.toContain("own.test.ts");
+    const second = await command("rebalance");
+    expect(second.code).toBe(0);
+    expect(second.out).not.toMatch(/moved|PINNED/);
+  });
+
+  test.concurrent("`test:count` ends with the chain's own message and exit 1, not with a stack trace", async () => {
+    const counter = { script: "scripts/count-tests.ts", files: { "scripts/count-tests.ts": source("scripts/count-tests.ts") } };
+    const script = `package.json's \`test:db\` must be \`${RUN_SCRIPTS["test:db"]}\`: the links are worked out when it runs (scripts/test-chain.ts)`;
+    const [edited, table, noGit] = await Promise.all([
+      repo({ ...counter, scripts: { "test:db": "bun test src/db/" } })("--json"),
+      repo({ ...counter, table: onShard(1, ["unit-1", "src/db/"]) })("--json"),
+      repo({ ...counter, files: { ...counter.files, ".gitignore": "out/\n" } })("--json", { PATH: standIn }),
+    ]);
+    expect(edited).toEqual({ code: 1, out: "", err: `::error::${script}\n`, links: [] });
+    expect(table).toEqual({ code: 1, out: "", err: "::error::scripts/unit-shards.json names src/db/ 2 times (shards 1, 3)\n", links: [] });
+    expect([noGit.code, noGit.out]).toEqual([1, ""]);
+    expect(noGit.err).toMatch(/^::error::could not ask git which test files it ignores .*\n$/);
   });
 
   test.concurrent("`check` takes every `--result`, and prints the stored table's warning", async () => {

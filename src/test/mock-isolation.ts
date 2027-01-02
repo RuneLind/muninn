@@ -1,6 +1,7 @@
 /**
  * The rule behind `mock-isolation.test.ts`, as pure functions over strings so the
- * rule itself can be tested on fixtures and then applied to the live package.json.
+ * rule itself can be tested on fixtures and then applied to the live test chains
+ * (`expandedScripts` in `scripts/test-chain.ts`).
  *
  * `mock.module()` applies to every file loaded AFTER it in the same `bun test`
  * process, and `bun test` runs files in an order of its own — not argv order, not

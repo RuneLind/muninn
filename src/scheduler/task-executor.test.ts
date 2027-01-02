@@ -3,9 +3,8 @@ import type { BotConfig } from "../bots/config.ts";
 import type { ScheduledTask } from "../types.ts";
 
 // --- Module mocks (registered before the dynamic import below) ---
-// Run in an ISOLATED `bun test src/scheduler/task-executor.test.ts` process (see
-// the test/test:handlers scripts) so these mock.module registrations can't leak
-// into the large shared test process.
+// This file runs in a `bun test` process of its own (`scripts/test-chain.ts` gives
+// every `mock.module` file one), so these mocks can't leak into a shared process.
 
 // Fake Tracer that records span lifecycle. `end` throws on an unstarted label,
 // mirroring the real Timing.end — so the briefing's `claudeStarted` guard is

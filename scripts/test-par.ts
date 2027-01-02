@@ -1,5 +1,5 @@
 /**
- * `bun run test:par`: every link of the generated `test` chain, several processes
+ * `bun run test:par`: every link of the `test` chain, several processes
  * at a time, so a local run holds exactly CI's file sets.
  *
  *   bun scripts/test-par.ts [--jobs N]    run the chain, N links at a time (default 6)

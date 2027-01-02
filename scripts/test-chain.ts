@@ -1063,12 +1063,20 @@ async function cmdRefresh(argv: string[]): Promise<number> {
 async function cmdRebalance(argv: string[]): Promise<number> {
   parseFlags("rebalance takes no argument", argv, []);
   const tree = readTree();
-  const { table, loads } = rebalance(tree, readTable(), readTimings());
+  const stored = readTable();
+  const { table, loads } = rebalance(tree, stored, readTimings());
   const { links, problems } = generate(tree, table);
   problems.push(...tableProblems(links, table));
   if (problems.length > 0) throw new Error(problems.join("\n"));
   writeFileSync(SHARDS_PATH, JSON.stringify(table, null, 2) + "\n");
   loads.forEach((s, i) => console.log(`shard ${i + 1}: ~${s.toFixed(0)} s by the table`));
+  const unlisted = (ls: readonly ChainLink[]) => ls.filter((l) => l.kind === "unlisted").map((l) => l.key);
+  const stillAlone = new Set(unlisted(links));
+  const moved = unlisted(generate(tree, stored).links).filter((f) => !stillAlone.has(f));
+  if (moved.length > 0) {
+    console.log(`moved ${moved.length} file(s) that ran alone into a group, where they share a process:\n${moved.map((f) => `  ${f}`).join("\n")}`);
+    console.log(`if one of them must run alone, undo the change to ${TABLE}, add the file to \`PINNED\` in scripts/test-chain.ts and run \`rebalance\` again`);
+  }
   return 0;
 }
 

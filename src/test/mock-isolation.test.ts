@@ -20,7 +20,7 @@ import { expandedScripts, loadChain } from "../../scripts/test-chain.ts";
 
 /**
  * Every test file that calls `mock.module()` runs in a `bun test` process of its
- * own — the only FILE its `&&` link expands to, in every chain that runs it.
+ * own — the only FILE its link expands to, in every chain that runs it.
  *
  * Why a test and not the CLAUDE.md paragraph alone: `bun test` runs files in an
  * order of its own (measured with the junit reporter — not argv order, not
