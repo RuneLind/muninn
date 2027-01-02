@@ -67,6 +67,7 @@ describe("--out", () => {
 
   test("that fails later makes the exit code 1, and what stood in it is there until the first answer", async () => {
     writeFileSync(out, "the run before");
+    await save("newer", "2026-12-21", 1); // left out by --limit
     claude(`mv '${out}' '${dir}/before'; mkdir '${out}'`);
     const r = await script(`--since 2026-12-18 --limit 1 --out ${out}`);
     expect(r.said).toContain("1 of 1 summaries judged");
@@ -89,20 +90,7 @@ test("--out gets each new answer in one step: no write empties what stands there
   expect(readdirSync(dir).filter((f) => f.startsWith("out.json"))).toEqual(["out.json"]);
 });
 
-test("--limit judges the newest and leaves the rest", async () => {
-  await save("newer", "2026-12-21", 1);
-  const r = await script("--since 2026-12-18 --limit 1");
-  expect(r.said).toContain("1 of 1 summaries judged");
-  expect([r.code, calls()]).toEqual([0, 1]);
-});
-
 describe("a wrong choice", () => {
-  test("an empty --out: 2, and no model is asked", async () => {
-    const r = await script("--since 2026-12-18 --out ");
-    expect(r.error).toStartWith("compare-summaries: --out cannot be written: ");
-    expect([r.code, calls()]).toEqual([2, 0]);
-  });
-
   const wrong: [args: string, code: number, error: string][] = [
     ["--since 2026-12-18 --collection youtube-sumaries", 1, "no summary was saved since 2026-12-18 in «youtube-sumaries»"],
     ["--since 2026-12-21 --until 2026-12-22", 1, "no summary was saved from 2026-12-21 to 2026-12-22"],
@@ -112,13 +100,13 @@ describe("a wrong choice", () => {
     ["--since 2026-12-18 --until 2026-12-32", 2, "--until takes a day as YYYY-MM-DD"],
     ["--since 2026-12", 2, "--since takes a day as YYYY-MM-DD"],
     ["--since 2026-12-18 --backend vertex", 2, "--backend is one of cli, anthropic, copilot"],
+    ["--since 2026-12-18 --out ", 2, "--out cannot be written: ENOENT: no such file or directory, open"],
   ];
-  for (const [args, code, error] of wrong) {
-    test(`${args}: ${code}, and no model is asked`, async () => {
-      const r = await script(args);
-      expect({ code: r.code, error: r.error, calls: calls() }).toEqual({ code, error: `compare-summaries: ${error}`, calls: 0 });
-    });
-  }
+  test("each is refused in its own words, and no model is asked", async () => {
+    const got = await Promise.all(wrong.map(async ([args]) => { const r = await script(args); return [args, r.code, r.error]; }));
+    expect(got).toEqual(wrong.map(([args, code, error]) => [args, code, `compare-summaries: ${error}`]));
+    expect(calls()).toBe(0);
+  });
 
   test("what is judged already is no wrong choice, and --again judges it once more", async () => {
     await getDb()`UPDATE summary_compares SET compare_state = 'done' WHERE doc_id = 'new'`;
