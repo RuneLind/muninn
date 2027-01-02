@@ -71,6 +71,7 @@
       "src/ai/tool-surface.test.ts",
       "src/ai/mcp-status.test.ts",
       "src/dashboard/routes/summaries-discover.test.ts",
+      "src/dashboard/routes/summaries-new.test.ts",
       "src/watchers/youtube-discovery.test.ts",
       "src/watchers/schedule.test.ts",
       "src/watchers/gate-scores.test.ts",

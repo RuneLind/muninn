@@ -335,7 +335,7 @@ From 320 to 700 px the pages of the dashboard fit the screen. `e2e/pages-fit-a-p
 - **A press that marks text also ends in a click.** The steps of an opened run compare what is marked before and after the press, and open nothing when the press marked something.
 - Text that muninn did not write (a found document, an answer, a summary) has `markdownContentStyles`: there a long address breaks and a wide table scrolls in its own box. The chat has the rule for its tables in `chat-styles.ts`.
 
-## What is new in a summary (`summaries-new.ts`, `sum-new-*.ts`) [trap]
+## What is new in a summary (`summaries-new.ts`, `sum-new-*.ts`)
 
 `/summaries` draws what `src/summaries/compare/` stored: the share in both lists, and marks, folds, a line and a panel over an open summary. Nothing is written to the summary. Both routes are empty while the summarizer bot has no `summaryCompare: true`.
 

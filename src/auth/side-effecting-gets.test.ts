@@ -74,7 +74,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/research/variants", "/api/mcp/bots", "/api/mcp/config", "/api/serena/instances",
     "/api/summaries/share/presets", "/api/summaries/prompt", "/api/frames/:source/:id/:file",
     "/api/vimeo/frames/:videoId/:file", "/api/summaries/doc-context",
-    "/api/summaries/factcheck/result", "/api/summaries/factcheck/badges",
+    "/api/summaries/factcheck/result", "/api/summaries/factcheck/badges", "/api/summaries/new", "/api/summaries/new/doc",
     "/api/anthropic/jobs", "/api/anthropic/candidates", "/api/anthropic/candidates/stats",
     "/api/articles/jobs", "/api/youtube/jobs", "/api/youtube/options", "/api/x-articles/jobs",
     "/api/x-articles/video-options", "/api/tiktok/jobs", "/api/tiktok/options", "/api/vimeo/jobs",
