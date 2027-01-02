@@ -71,6 +71,20 @@ describe("buildGardenerSeams — room for the two list answers", () => {
   });
 });
 
+describe("buildWeeklyGardenerRun", () => {
+  const dropped = [{ topicKey: "tides", reason: "cap", size: 3 }] as ClusterDropEntry[];
+  const tally = { clusters_dropped: 1, clusters_dropped_cap: 1 } as ClusterDropTally;
+
+  test("keeps what could not be read, and leaves the field out of an ordinary run", () => {
+    const run = buildWeeklyGardenerRun(tally, 2, dropped, ["new topics"], 42);
+    expect(run).toEqual({
+      finishedAt: 42, clustersFound: 3, kept: 2, dropped: 1, dropTally: tally,
+      evictedTopics: [{ topicKey: "tides", reason: "cap", size: 3 }], unread: ["new topics"],
+    });
+    expect(buildWeeklyGardenerRun(tally, 2, dropped, [], 42)).not.toHaveProperty("unread");
+  });
+});
+
 describe("buildGardenerSeams.fetchDoc — the weekly harvest's body", () => {
   test("a fenced summary is harvested with its fence and without the transcript appendix", async () => {
     const server = Bun.serve({

@@ -348,8 +348,8 @@ export function buildWeeklyGardenerRun(
   dropTally: ClusterDropTally,
   keptClusters: number,
   dropped: ClusterDropEntry[],
+  unread: string[],
   now: number = Date.now(),
-  unread: string[] = [],
 ): WeeklyGardenerRun {
   return {
     finishedAt: now,
@@ -491,7 +491,7 @@ export async function checkWikiGardener(
         await setWatcherSnapshot(
           watcher.id,
           WIKI_GARDENER_WEEKLY_RUN_KEY,
-          buildWeeklyGardenerRun(weeklyTally.dropTally, weeklyTally.kept, weeklyTally.dropped, Date.now(), weeklyTally.unread),
+          buildWeeklyGardenerRun(weeklyTally.dropTally, weeklyTally.kept, weeklyTally.dropped, weeklyTally.unread),
         );
       } catch (err) {
         log.warn("Wiki-gardener: persisting weekly-run snapshot failed for \"{name}\": {error}", {
