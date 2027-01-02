@@ -27,10 +27,15 @@ const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
 const NOT_A_POINT = ["[", "|", "<", "!", ">"];
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]/gu;
 
-function clean(line: string): string {
+function clean(whole: string): string {
+  let line = whole.length > MAX_LINE_CHARS ? [...whole].slice(0, MAX_LINE_CHARS).join("") : whole;
+  const isCut = line.length < whole.length;
+  line = line.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+  if (isCut) line = line.replace(/!(?:\[[^\]]*(?:\](?:\([^)]*)?)?)?$/, "");
+  line = line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  // A picture or a link the cut went through goes as a whole one does: of a link the words stay.
+  if (isCut) line = line.replace(/\]\([^)]*$/, "").replace(/\[([^\]]*)\]?$/, "$1");
   return line
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(EMOJI, "")
     .replace(/[*_`]/g, "")
     .replace(/\s+/g, " ")
@@ -44,8 +49,7 @@ export function pointsOf(sourceText: string): SummaryPoint[] {
   const points: SummaryPoint[] = [];
   let heading = "";
   for (const raw of stripFencedCode(links ? body.slice(0, links.start) : body).split("\n")) {
-    const whole = raw.trim();
-    const line = whole.length > MAX_LINE_CHARS ? [...whole].slice(0, MAX_LINE_CHARS).join("") : whole;
+    const line = raw.trim();
     if (HEADING.test(line)) {
       heading = clean(line.replace(/^#+ /, ""));
       continue;

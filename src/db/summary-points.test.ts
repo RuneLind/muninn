@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { setupTestDb } from "../test/setup-db.ts";
-import { getDb } from "./client.ts";
+import type { Config } from "../config.ts";
+import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
+import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
+import { closeDb, getDb, initDb } from "./client.ts";
 import {
   candidateSummarizedAt,
   capturePrompts,
@@ -82,6 +84,20 @@ describe("nearestOlderPoints", () => {
     // More ties than the limit: the sort that keeps six of them is not stable.
     await storeSummaryPoints(summary("z", Array(40).fill(0.5), { collection: "x-articles" }));
     expect(await near()).toEqual([0, 1, 2, 3, 4, 5].map((n) => `z:${n}`));
+  });
+
+  test("which six of more equal ones stay does not hang on the order they are read in", async () => {
+    await storeSummaryPoints(summary("a", Array(40).fill(0.5)));
+    await storeSummaryPoints(later());
+    await getDb()`UPDATE summary_points SET n = 100 + (n * 17) % 41 WHERE doc_id = 'a'`;
+    // The index gives them in rising order; without it they come as they lie.
+    await closeDb();
+    initDb({ databaseUrl: `${TEST_DATABASE_URL}?enable_indexscan=off&enable_bitmapscan=off` } as Config);
+    try {
+      expect(await near()).toEqual([100, 101, 102, 103, 104, 105].map((n) => `a:${n}`));
+    } finally {
+      await replaceTestDbPool();
+    }
   });
 
   test("only what was saved strictly earlier", async () => {

@@ -143,10 +143,11 @@ describe("reading", () => {
   test("a NUL in the file or the listing does not stop it from being stored", async () => {
     const { w, job } = world();
     w.files.set(`${YT}/a.md`, `---\nauthor: "Some\0one"\n---\n\n## He\0ading\n\n${point("o\0ne")}`);
-    w.list("a.md", undefined, YT, "https://example.com/\0a");
+    w.list("a.md", "2026-10-10T11:\x0000:00", YT, "https://example.com/\0a", "2026-10\0-10");
     await job.tick();
-    const [row] = await getDb()`SELECT author, url, heading, text FROM summary_points JOIN summary_compares USING (doc_id)`;
-    expect(row).toMatchObject({ author: "Someone", url: "https://example.com/a", heading: "Heading" });
+    const [row] = await getDb()`
+      SELECT author, url, heading, text, modified_time, day FROM summary_points JOIN summary_compares USING (doc_id) JOIN summary_saved_times USING (url)`;
+    expect(row).toMatchObject({ author: "Someone", url: "https://example.com/a", heading: "Heading", modified_time: "2026-10-10T11:00:00", day: "2026-10-10" });
     expect(row!.text).toStartWith("one is said");
   });
 
@@ -264,11 +265,30 @@ describe("reading", () => {
     expect(w.readFiles).toEqual(["no-file.md", "a.md"]);
   });
 
+  test("a document huginn is too slow with goes last in the next run, so the others are read", async () => {
+    const { w, deps, job } = world();
+    for (const id of ["slow.md", "a.md"]) w.add(id, point(id));
+    const embed = deps.embed;
+    deps.embed = async (texts) => {
+      if (texts[0]!.startsWith("slow")) throw new KnowledgeApiError("late", 503, undefined, undefined, "late");
+      return embed(texts);
+    };
+    await job.tick();
+    expect(await stored()).toEqual([]);
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(await stored()).toEqual(["a.md:1"]);
+  });
+
   test("a stop ends the run between two documents", async () => {
-    const { w, job } = world();
-    w.add("a.md", point("one"));
-    await job.tick(AbortSignal.abort());
-    expect(w.readFiles).toEqual([]);
+    const { w, deps, job } = world();
+    const stop = new AbortController();
+    for (const id of ["a.md", "b.md"]) w.add(id, point("one"));
+    // The clock is read right before the first document is written, so the stop comes while it is.
+    deps.now = () => (w.readFiles.length && setImmediate(() => stop.abort()), w.now);
+    await job.tick(stop.signal);
+    expect(await stored()).toEqual(["a.md:1"]);
+    expect(w.readFiles).toEqual(["a.md"]);
   });
 
   for (const when of ["the vectors are made", "the time it was saved is looked up"]) {

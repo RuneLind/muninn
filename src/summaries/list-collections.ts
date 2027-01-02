@@ -10,11 +10,13 @@
  */
 
 import { getLog } from "../logging.ts";
-import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
+import { fetchKnowledgeApi, KnowledgeApiError } from "../ai/knowledge-api-client.ts";
 import { SUMMARY_SOURCES } from "./sources.ts";
 import type { StatsError } from "./stats.ts";
 
 const log = getLog("summaries", "list-collections");
+
+const LISTING_TIMEOUT_MS = 10_000;
 
 /** A doc as huginn lists it — id plus whatever metadata the listing carries. */
 export interface ListedCollectionDoc {
@@ -58,13 +60,16 @@ export async function listCollections(
       const data = await fetchKnowledgeApi(
         knowledgeApiUrl,
         `/api/collection/${name}/documents${suffix}`,
-        { timeoutMs: 10_000, signal: opts?.signal },
+        { timeoutMs: LISTING_TIMEOUT_MS, signal: opts?.signal },
       );
       byCollection[name] = (data?.documents ?? []) as ListedCollectionDoc[];
     } catch (err) {
       // Also how the listings after a stop end: their fetch rejects unsent.
       opts?.signal?.throwIfAborted();
-      const message = err instanceof Error ? err.message : String(err);
+      const late = err instanceof KnowledgeApiError && err.code === "late";
+      const message = late
+        ? `Knowledge API too slow: no answer within ${LISTING_TIMEOUT_MS / 1000} s`
+        : err instanceof Error ? err.message : String(err);
       log.warn("Collection listing failed for {collection}: {error}", {
         collection: name,
         error: message,

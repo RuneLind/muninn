@@ -215,7 +215,7 @@ export interface ReadRun {
   noVectors: boolean;
 }
 
-/** One run over all six collections, or over the documents in `only` and with nothing removed. Rejects when stopped before the first document. */
+/** One run over all six collections, or over the documents in `only` and with nothing removed. A stop rejects until the listing and the known rows are in; after that it ends the run with what was done. */
 export async function readSummaries(
   deps: ReadDeps,
   memory: ReadMemory,
