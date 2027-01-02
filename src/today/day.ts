@@ -225,7 +225,7 @@ export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
   };
 }
 
-/** An older query is not shared. Less than a page's time, so that the load after a page that gave up asks anew. */
+/** An older query is not shared. Counted from when it was asked for, so the load after a page that gave up may still join one asked for late. */
 const SHARED_MS = 4_000;
 
 /** One query for all who ask while it runs: on a table that does not answer, each page would leave one more behind.
