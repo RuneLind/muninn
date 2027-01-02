@@ -52,7 +52,7 @@ export interface Look {
   batch: number;
 }
 
-const LOOKS: Record<LookNumber, Look> = {
+export const LOOKS: Record<LookNumber, Look> = {
   1: { look: 1, model: "claude-haiku-5-5", system: FIRST, batch: 30 },
   2: { look: 2, model: "claude-sonnet-5-6", system: SECOND, batch: 24 },
   3: { look: 3, model: "claude-opus-5-6", system: THIRD, batch: 15 },

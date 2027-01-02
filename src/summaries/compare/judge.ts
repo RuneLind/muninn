@@ -4,7 +4,7 @@
  */
 import { describeFailure } from "../../ai/failure.ts";
 import { failureSentence } from "../../ai/failure-text.ts";
-import { backendConnector, callHaikuWithFallback, type HaikuBackend } from "../../ai/haiku-direct.ts";
+import { backendConnector, callHaikuWithFallback, resolveBackend, type HaikuBackend } from "../../ai/haiku-direct.ts";
 import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { nearestOlderPoints, type SummaryDocKey } from "../../db/summary-points.ts";
@@ -69,13 +69,22 @@ export function nextTryAt(attempts: number, now: number): number | null {
   return night.getTime();
 }
 
+type AskingBot = Pick<BotConfig, "name" | "haikuBackend" | "connector"> | undefined;
+
+/** Why no model can be asked now, or null. Vertex serves none of the three models by the names used
+ *  here, and the router would then hand the text to the CLI, out of the region. */
+export function askRefusal(bot: AskingBot, opts: { backend?: HaikuBackend } = {}): string | null {
+  return resolveBackend({ ...opts, haikuBackend: bot?.haikuBackend, connector: bot?.connector }) === "vertex"
+    ? "the backend is vertex, which does not serve these models"
+    : null;
+}
+
 /** Ask through the summarizer bot's own backend, or through `backend`. */
-export function routerAsk(
-  bot: Pick<BotConfig, "name" | "haikuBackend" | "connector"> | undefined,
-  opts: { backend?: HaikuBackend } = {},
-): JudgeDeps["ask"] {
-  return ({ look, model, system, prompt, signal }, tracer) =>
-    callHaikuWithFallback(prompt, {
+export function routerAsk(bot: AskingBot, opts: { backend?: HaikuBackend } = {}): JudgeDeps["ask"] {
+  return async ({ look, model, system, prompt, signal }, tracer) => {
+    const refusal = askRefusal(bot, opts);
+    if (refusal) throw new ComparisonFailed("backend", `No model was asked: ${refusal}`);
+    return callHaikuWithFallback(prompt, {
       source: `summary-compare-${look}`,
       botName: bot?.name,
       haikuBackend: bot?.haikuBackend,
@@ -90,6 +99,7 @@ export function routerAsk(
       signal: signal ?? new AbortController().signal,
       tracer,
     });
+  };
 }
 
 export interface JudgeDeps {
@@ -203,13 +213,13 @@ function openRun(summary: SummaryToJudge, botName = "") {
 /**
  * One turn of the job: at most one summary, so that new saves are read between two of them, and none
  * while older ones are still to be read: a finished comparison is not made again.
- * `unread`: `ReadRun.left`, or null when there is nothing new to say of it.
+ * `unread`: `ReadRun.left`, or null when there is nothing new to say of it. `refusal`: {@link askRefusal}.
  */
-export function createSummaryJudge(deps: JudgeDeps): (unread: number | null, signal?: AbortSignal) => Promise<Comparison | null> {
+export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null }): (unread: number | null, signal?: AbortSignal) => Promise<Comparison | null> {
   let lastUnread: number | null = null;
   const told = new Map<string, number>();
   const toldToday = (why: string) => deps.now() - (told.get(why) ?? -Infinity) < DAY_MS;
-  const standsStill = (why: "unlisted" | "unread" | "limit", tell: () => void): null => {
+  const standsStill = (why: "refused" | "unlisted" | "unread" | "limit", tell: () => void): null => {
     if (!toldToday(why)) {
       told.set(why, deps.now());
       tell();
@@ -225,6 +235,8 @@ export function createSummaryJudge(deps: JudgeDeps): (unread: number | null, sig
   return async (unread, signal) => {
     await tellGivenUp();
     lastUnread = unread ?? lastUnread;
+    const refusal = deps.refusal();
+    if (refusal) return standsStill("refused", () => log.warn("No summary is judged: {refusal}", { refusal }));
     if (lastUnread === null) return standsStill("unlisted", () => log.warn("No summary is judged: huginn has listed none of the collections since the start"));
     if (lastUnread > 0) return standsStill("unread", () => log.warn("No summary is judged: {unread} are still to be read first", { unread: lastUnread }));
     const now = deps.now();

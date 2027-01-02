@@ -1,5 +1,5 @@
 /** The judge on a real database, with a made-up model and a clock that is moved by hand. */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, onTestFinished, test } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import type { TransactionSql } from "postgres";
 import { ModelCallError, ModelConnectionError, ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
@@ -13,7 +13,7 @@ import type { LoopTimers } from "../../utils/loop.ts";
 import { SUMMARY_SOURCES } from "../sources.ts";
 import { EMBED_MODEL } from "./embed-client.ts";
 import { createSummaryPointsJob, startSummaryPointsJob, stopSummaryPointsJob } from "./job.ts";
-import { COMPARISONS_A_DAY, createSummaryJudge, judgeSummary, nextTryAt, type JudgeDeps } from "./judge.ts";
+import { COMPARISONS_A_DAY, createSummaryJudge, judgeSummary, nextTryAt, routerAsk, type JudgeDeps } from "./judge.ts";
 import type { ModelQuestion } from "./looks.ts";
 import { newReadMemory, readSummaries, type ReadDeps } from "./read.ts";
 
@@ -52,7 +52,7 @@ function world(say: Say = all("same")) {
       return { result: typeof said === "string" ? said : JSON.stringify(said), inputTokens: 100, outputTokens: 10, model: q.model, backend: "cli", stop: "end", costUsd: 0.01 };
     },
   };
-  return { w, deps, judge: createSummaryJudge(deps) };
+  return { w, deps, judge: createSummaryJudge({ ...deps, refusal: () => null }) };
 }
 
 const row = async (docId: string) =>
@@ -460,6 +460,32 @@ describe("whose turn it is", () => {
     for (let i = 0; i < 4; i++) turns.push((await judge(0))?.docId);
     expect(turns).toEqual(["c", "d", "b", undefined]);
     expect(await row("a")).toMatchObject({ state: "waiting" });
+  });
+
+  test("none while the backend cannot be asked, with one warning a day and no try spent, and then it goes on", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    const { w, deps } = world();
+    let refusal: string | null = "the backend is no good";
+    const judge = createSummaryJudge({ ...deps, refusal: () => refusal });
+    expect(await logs(async () => expect([await judge(0), await judge(0)]).toEqual([null, null]))).toEqual(["No summary is judged: the backend is no good"]);
+    expect(w.asked).toEqual([]);
+    expect(await row("new")).toMatchObject({ state: "waiting", attempts: 0 });
+    expect((await getDb()`SELECT count(*)::int AS n FROM summary_compare_tries`)[0]!.n).toBe(0);
+    refusal = null;
+    expect(await judge(0)).toMatchObject({ outcome: "done" });
+  });
+
+  test("vertex is refused in the call itself too, with an error that says so", async () => {
+    const env = process.env.HAIKU_BACKEND;
+    delete process.env.HAIKU_BACKEND;
+    onTestFinished(() => void (env === undefined || (process.env.HAIKU_BACKEND = env)));
+    const question: ModelQuestion = { look: 1, model: "claude-haiku-5-5", system: "", prompt: "", signal: AbortSignal.abort(new Error("the router was called")) }; // stopped already: the router starts no program
+    const said = (bot: Parameters<typeof routerAsk>[0], backend?: "vertex" | "cli") => routerAsk(bot, { backend })(question).catch((err: Error) => err.message);
+    const refused = "No model was asked: the backend is vertex, which does not serve these models";
+    const vertexBot = { name: "testbot", haikuBackend: "vertex" } as const;
+    expect([await said(vertexBot), await said(undefined, "vertex")]).toEqual([refused, refused]);
+    expect([await said(vertexBot, "cli"), await said(undefined)]).toEqual(["the router was called", "the router was called"]);
   });
 
   test("none while it waits, and each reason is a warning once a day", async () => {
