@@ -2,8 +2,8 @@ import { test, expect, describe, mock, beforeEach } from "bun:test";
 import { agentStatus } from "../observability/agent-status.ts";
 
 // --- Module mocks (registered before the dynamic import below) ---
-// This file is run in an ISOLATED `bun test src/profile/` process (see the
-// test:unit script), so these mock.module registrations can't leak into the
+// This file is run in an ISOLATED `bun test` process (its own link in
+// the test chain), so these mock.module registrations can't leak into the
 // large shared unit-test process.
 
 let goals: unknown[] = [];

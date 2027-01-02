@@ -10,7 +10,7 @@
  * content of a spec: the duration cap, the canonical url, the ingest endpoint
  * and collection, the work-dir name.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test` and
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test` and
  * `test:handlers` chains) and MUST stay that way — `mock.module` here replaces
  * `./media.ts` and `../ai/one-shot.ts`, both of which a large share of the suite
  * imports transitively.

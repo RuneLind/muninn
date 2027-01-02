@@ -108,8 +108,8 @@ jobs:
       - run: bun audit --audit-level=high
 
   # The unit chain, split across three runners. `scripts/test-chain.ts run`
-  # runs the links of package.json's `test` that `scripts/unit-shards.json`
-  # puts on this shard, each link writing its own junit file; the `test` job
+  # runs this shard's links of the test chain (`scripts/unit-shards.json`, and
+  # the links it does not name), each link writing its own junit file; the `test` job
   # below checks the merged result.
   test-shard:
     runs-on: ubuntu-24.04

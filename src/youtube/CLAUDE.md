@@ -907,8 +907,8 @@ summarizer reads it on.
 ## Testing
 
 `frames.ts` imports nothing, so `frames.test.ts` runs in the shared chunk beside
-`state.test.ts`. **`summarizer.test.ts` has its own `&& bun test` link in the
-`test`/`test:unit` chains and MUST keep it** — it `mock.module`s
+`state.test.ts`. **`summarizer.test.ts` has its own link in the
+`test`/`test:handlers` chains and MUST keep it** — it `mock.module`s
 `../ai/one-shot.ts` and `../gardener/source-drafter-run.ts`, which a large share
 of the suite imports transitively (`src/test/mock-isolation.test.ts` pins the
 rule). huginn is a real local `Bun.serve` there rather than a mock: the exact
@@ -930,10 +930,9 @@ generates in-test with `-f lavfi` (a static colour, a cut, a moving pattern) and
 binaries, and a silent skip reads as a pass. Neither mocks anything, so both sit
 in the shared chunk.
 
-⚠️ **No chain globs `src/youtube/`**: `test` and `test:unit` list this
-directory's files one by one. `test` is generated: put a new test file in a
-group in `scripts/unit-shards.json` and run `bun scripts/test-chain.ts write`;
-`test:unit` is edited by hand. `extension-options-rules.test.ts` sits in the shared chunk (it mocks
+⚠️ **No chain globs `src/youtube/`**: `scripts/unit-shards.json` lists this
+directory's files one by one, and a new test file runs as a link of its own with
+no edit (`scripts/test-chain.ts`). `extension-options-rules.test.ts` sits in the shared chunk (it mocks
 nothing) and calls `buildExtensionRules` (`src/youtube/extension-build.ts`)
 IN-PROCESS — no subprocess. It also `process.chdir`s, to prove the emitted bytes
 do not depend on the working directory, and restores the cwd in a `finally`.

@@ -1,6 +1,6 @@
 /**
- * **This file gets its OWN `&& bun test <file>` link in both `test` and
- * `test:unit`** (package.json) — the placement is load-bearing and invisible
+ * **This file gets its OWN `bun test <file>` link in both `test` and
+ * `test:handlers`** — the placement is load-bearing and invisible
  * from the file alone. It calls `mock.module("../logging.ts")`, which
  * invalidates the real logger for the WHOLE `bun test` process graph, so any
  * other file sharing the chunk that asserts on emitted log records sees none.

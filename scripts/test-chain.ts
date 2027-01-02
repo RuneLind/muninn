@@ -1,33 +1,49 @@
 /**
- * The `test` chain in package.json, generated, and CI's three unit shards over it.
+ * The test chain, worked out when it runs, and CI's three unit shards over it.
  *
- *   bun scripts/test-chain.ts write                  regenerate `test` (and add new links to the shard table)
- *   bun scripts/test-chain.ts run --shard <i>/<n>    run the `test` links the table puts on shard i, one junit file per link
+ *   bun scripts/test-chain.ts run [--group unit|db|handlers]
+ *                                                    run the links one after another, stop at the first that fails
+ *   bun scripts/test-chain.ts run --shard <i>/<n>    run the links of shard i, one junit file per link
  *   bun scripts/test-chain.ts check [--junit <dir>] [--result <r>]… [--shard <i>/<n>]
  *                                                    the fan-in: every file ran once, mock and own-process files alone, no crash
  *   bun scripts/test-chain.ts changed <base-ref>     time the test files this branch adds or changes, alone (10 s bar)
  *   bun scripts/test-chain.ts refresh                time every chain file alone, write scripts/unit-timings.json
- *   bun scripts/test-chain.ts rebalance              regroup link 1 onto the shards by scripts/unit-timings.json
+ *   bun scripts/test-chain.ts rebalance              regroup the groups and the unlisted files onto the shards by scripts/unit-timings.json
  *
- * `scripts/test-par.ts` (`bun run test:par`) runs every link locally, several at a time.
+ * package.json's `test`, `test:unit`, `test:db` and `test:handlers` are the constants
+ * in `RUN_SCRIPTS`; the links stand in no file, so two branches that each add a test
+ * file do not conflict. `scripts/test-par.ts` (`bun run test:par`) runs every link
+ * locally, several at a time.
  *
- * The chain is built from six inputs: the files bun discovers, the `mock.module` scan
+ * The chain is built from six inputs: the files bun discovers without those git
+ * ignores (`gitIgnored`), the `mock.module` scan
  * (each such file is a link of its own, see CLAUDE.md, Testing) and the own-process
  * scan (`ownProcessFiles`: happy-dom globals or boot module state, a link each the
  * same way), `PINNED` (whole
  * links kept for other reasons), the groups in `scripts/unit-shards.json` and
  * `EXCLUDED`. A group keeps its directory arguments, so a new test file under one
- * joins it with no edit; a directory is written out file by file only when a file
- * under it belongs to another link. `test` stays the serial list of exactly the
- * processes CI runs, so `bun run test` runs CI's file sets one after another and
- * `mock-isolation.test.ts` guards the partition CI really runs. A group changes only
- * through `rebalance`, because bun's file order depends on the set of files in a
- * process (`mock-isolation.test.ts`).
+ * joins it with no edit; a directory is written out file by file only when its name
+ * would also run a file that the link must not: one of another link, an excluded one or
+ * one that git ignores. A file that none of them names runs as a link of its own, so a new
+ * test file never needs an edit here; `rebalance` moves such files into the groups, except
+ * those that open the test database. A name whose file is gone is a warning, in
+ * `EXCLUDED` an error, and `rebalance` waits while `PINNED` holds one.
  *
- * The junit flags are passed here, never written into package.json, so the
- * chain-shape guard's `--coverage`-only flag rule stands.
+ * bun reads a bare argument as a part of the file path, and EVERY argument as an exact
+ * path, run in argument order, as soon as one starts with `./` (1.3.10). So only a link
+ * with one argument has a `./`, and a file whose path is part of another test file's
+ * (`twin`) never stands beside other arguments. `test` stays the serial list of exactly the processes CI runs, so
+ * `bun run test` runs CI's file sets one after another and `mock-isolation.test.ts`
+ * guards the partition CI really runs. `rebalance` moves files between the groups. By
+ * hand a name only leaves a group, when its file is gone or gets a pin: bun's file order
+ * depends on the set of files in a process (`mock-isolation.test.ts`).
+ *
+ * The table places the links it names on a shard; any other link goes to the
+ * least-loaded one (`placeLinks`), worked out from the checkout alone, so every
+ * runner and the fan-in agree. What only a wrong edit or merge of the table can give is
+ * refused first (`storedTableProblems`).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { BUN_TEST_FILE, MOCK_MODULE_CALL, bunTestLinks, discoverTestFiles, expandLink, isPlaywrightSpec, ownProcessFiles } from "../src/test/mock-isolation.ts";
@@ -47,6 +63,22 @@ export const UNTIMED_WARN_SECONDS = 60;
 /** `refresh` and `changed` kill a file that runs longer than this. */
 const ALONE_TIMEOUT_MS = 300_000;
 
+const RUN = "bun --no-env-file scripts/test-chain.ts run";
+
+/**
+ * The scripts that run the chain, word for word as package.json must hold them. No env
+ * file: each `bun test` loads its own, and a value the runner passed on would win over it.
+ */
+export const RUN_SCRIPTS = {
+  test: RUN,
+  "test:unit": `${RUN} --group unit`,
+  "test:db": `${RUN} --group db`,
+  "test:handlers": `${RUN} --group handlers`,
+} as const;
+
+export const CHAIN_GROUPS = ["unit", "db", "handlers"] as const;
+export type ChainGroup = (typeof CHAIN_GROUPS)[number];
+
 export interface PinnedLink {
   /** The link's key in `unit-shards.json`; defaults to its arguments joined by a space. */
   name?: string;
@@ -54,14 +86,18 @@ export interface PinnedLink {
   reason: string;
 }
 
-const DB_CHAIN = "a `test:db` file: it opens the test database through `setupTestDb`, own link as in `test:db`";
-const HANDLERS_CHAIN = "own link in `test:handlers` and `test` before A2; no other reason recorded";
+const DB_CHAIN = "opens the test database through `setupTestDb`";
+const HANDLERS_CHAIN = "own link before A2; no other reason recorded";
 
-/** Links that are separate processes for reasons other than one `mock.module` file. Seeded from the hand-written chain. */
+/**
+ * Links that are separate processes for reasons other than one `mock.module` file. Seeded
+ * from the hand-written chain. A new file needs no entry to run alone (kind `unlisted`);
+ * an entry keeps `rebalance` from moving it into a group.
+ */
 export const PINNED: readonly PinnedLink[] = [
-  { args: ["src/ai/connectors/openai-compat-request.test.ts"], reason: "rewrites `process.env.OPENAI_API_KEY`; own link in `test:unit`" },
-  { args: ["src/ai/connectors/copilot-sdk.test.ts"], reason: "own link in `test:unit` before A2; no other reason recorded" },
-  { args: ["src/db/"], reason: "the DB suite: truncates the test database's tables; first link of `test:db`" },
+  { args: ["src/ai/connectors/openai-compat-request.test.ts"], reason: "rewrites `process.env.OPENAI_API_KEY`" },
+  { args: ["src/ai/connectors/copilot-sdk.test.ts"], reason: "own link before A2; no other reason recorded" },
+  { args: ["src/db/"], reason: "the DB suite: truncates the test database's tables" },
   { args: ["db/provision.test.ts"], reason: "creates databases and roles as an admin (CLAUDE.md, Testing)" },
   { args: ["src/dashboard/routes/summaries-transcript-check-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/summary-save-delete-race-db.test.ts"], reason: DB_CHAIN },
@@ -82,9 +118,9 @@ export const PINNED: readonly PinnedLink[] = [
   { args: ["src/dashboard/self-check.test.ts"], reason: "stubs `fetch`, caches a fake Google token and rewrites `process.env.OPENAI_API_KEY`; reads the test database" },
   { args: ["src/dashboard/self-check-stop.test.ts"], reason: "stubs `fetch`, caches a fake Google token and rewrites `process.env.PATH`; counts the test process's children" },
   { args: ["src/chat/default-thread-db.test.ts"], reason: DB_CHAIN },
-  { args: ["src/watchers/digest-sender.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
-  { args: ["src/watchers/digest-sender-stories.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
-  { args: ["src/watchers/best-save.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
+  { args: ["src/watchers/digest-sender.test.ts"], reason: DB_CHAIN },
+  { args: ["src/watchers/digest-sender-stories.test.ts"], reason: DB_CHAIN },
+  { args: ["src/watchers/best-save.test.ts"], reason: DB_CHAIN },
   { args: ["src/bot/handler.test.ts"], reason: HANDLERS_CHAIN },
   { args: ["src/bot/middleware.test.ts"], reason: HANDLERS_CHAIN },
   {
@@ -100,10 +136,10 @@ export const PINNED: readonly PinnedLink[] = [
       "src/watchers/wiki-linter.test.ts",
       "src/watchers/x-amplification.test.ts",
     ],
-    reason: "`src/watchers/` without its mock files, de-globbed so the directory still runs whole (mock-isolation.test.ts)",
+    reason: "`src/watchers/` without its mock files, one process since before A2",
   },
   { args: ["src/goals/detector.test.ts"], reason: HANDLERS_CHAIN },
-  { args: ["src/observability/agent-status.test.ts"], reason: "own link in `test` before A2; no other reason recorded" },
+  { args: ["src/observability/agent-status.test.ts"], reason: "own link before A2; no other reason recorded" },
   { args: ["src/dashboard/views/components/"], reason: "the components directory, one process since before A2" },
   {
     name: "views-pages",
@@ -114,7 +150,7 @@ export const PINNED: readonly PinnedLink[] = [
     ],
     reason: "the page renderers, one process since before A2",
   },
-  { args: ["src/tracing/agent-run-trace.test.ts"], reason: "own link in `test:unit` before A2; no other reason recorded" },
+  { args: ["src/tracing/agent-run-trace.test.ts"], reason: "own link before A2; no other reason recorded" },
   { args: ["src/chat/routes-owner-guard.test.ts"], reason: "bun panicked at teardown when it shared a process (file header)" },
   { args: ["src/ai/tool-surface-fence.test.ts"], reason: "rewrites `process.env` for the subprocesses it spawns (file header)" },
   { args: ["src/scheduler/haiku-fence.test.ts"], reason: "rewrites `process.env` for the subprocesses it spawns (file header)" },
@@ -138,23 +174,28 @@ export const EXCLUDED: readonly { file: string; reason: string }[] = [
 export const NO_TESTS_EXEMPT: readonly string[] = [];
 
 export interface ShardTable {
-  /** Link 1 of the old chain, split: each group is one `bun test` link. */
+  /** Each group is one `bun test` link. */
   groups: Record<string, string[]>;
-  /** Which shard runs each link, by key: `shards[i - 1]` is shard i. */
+  /** Which shard runs each link, by key: `shards[i - 1]` is shard i. A link it does not name is placed by `placeLinks`. */
   shards: string[][];
 }
 
 export interface ChainLink {
   key: string;
   args: string[];
-  kind: "group" | "pinned" | "mock" | "own";
+  /** `twin`: alone because its path is part of another test file's. `unlisted`: nothing names it. */
+  kind: "group" | "pinned" | "mock" | "own" | "twin" | "unlisted";
 }
 
 export interface Tree {
   allTestFiles: readonly string[];
+  /** Test files on disk that git ignores: in no link, but `bun test <dir>/` would run them. */
+  ignoredFiles?: readonly string[];
   mockFiles: readonly string[];
   /** Files `ownProcessFiles` selects: alone like a mock file, for another reason. */
   ownProcessFiles?: readonly string[];
+  /** Files `dbTestFiles` selects: they open the test database. */
+  dbFiles?: readonly string[];
 }
 
 export interface GenerateOptions {
@@ -162,95 +203,134 @@ export interface GenerateOptions {
   excluded?: readonly string[];
 }
 
+export interface Generated {
+  links: ChainLink[];
+  /** Non-empty when the inputs conflict. */
+  problems: string[];
+  /** Names in the table's groups that stand for no file the group can run. */
+  unused: string[];
+  /** Names in `PINNED` with no test file. */
+  gonePins: string[];
+  /** Groups and pins that have no link only because each of their files is a `twin`. */
+  allTwins: string[];
+}
+
 export function linkKey(p: PinnedLink): string {
   return p.name ?? p.args.join(" ");
 }
 
+/** The line about the paths in `EXCLUDED` or `PINNED` that are gone; none when there are none. Only the author knows which of the two ways out is right. */
+function goneLine(list: "EXCLUDED" | "PINNED", gone: readonly string[], so: string): string[] {
+  if (gone.length === 0) return [];
+  return [`\`${list}\` in scripts/test-chain.ts names ${gone.length} path(s) with no test file (one that git ignores does not count). If the file or folder was renamed or moved, give the entry its new path; if it was deleted, take the path out. ${so}: ${gone.join(", ")}`];
+}
+
 /**
  * The chain's links from the tree and the table: groups first in table order,
- * then pinned and mock links by key. `problems` is non-empty when the inputs
- * conflict or a test file belongs to no link.
+ * then every other link by key. A file that no input names is a link of its own.
  */
-export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = {}): { links: ChainLink[]; problems: string[] } {
-  const pinned = opts.pinned ?? PINNED;
+export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = {}): Generated {
   const excluded = excludedFiles(tree, opts.excluded);
-  const all = tree.allTestFiles;
-  const onDisk = new Set(all);
-  const mock = new Set(tree.mockFiles.filter((f) => !excluded.has(f)));
-  const own = new Set((tree.ownProcessFiles ?? []).filter((f) => !excluded.has(f) && !mock.has(f)));
-  const alone = new Set([...mock, ...own]);
-  const why = (f: string) => (mock.has(f) ? "calls mock.module" : "needs a process of its own (ownProcessFiles)");
-  const problems: string[] = [];
+  const all = tree.allTestFiles.filter((f) => !excluded.has(f));
+  // bun sees the ignored and the excluded files too.
+  const disk = [...tree.allTestFiles, ...(tree.ignoredFiles ?? [])];
+  const mock = new Set(tree.mockFiles);
+  const own = new Set(tree.ownProcessFiles ?? []);
+  const shareable = new Set(all.filter((f) => !mock.has(f) && !own.has(f)));
+  const isTwin = (f: string) => disk.some((other) => other !== f && other.includes(f));
+  const exact = (f: string) => (isTwin(f) ? `./${f}` : f);
+
+  const problems = goneLine("EXCLUDED", [...excluded].filter((f) => !tree.allTestFiles.includes(f)), "Nothing runs until then, because the chain would start a renamed one");
   const owner = new Map<string, string>();
   const claim = (f: string, key: string) => {
     const prev = owner.get(f);
-    if (prev !== undefined) problems.push(`${f} is in two links: ${prev} and ${key}`);
+    if (prev !== undefined) problems.push(`${f} is in two links: ${prev} and ${key}; take its name out of one of them`);
     else owner.set(f, key);
   };
+  const groups: ChainLink[] = [];
   const others: ChainLink[] = [];
 
-  for (const p of pinned) {
-    const key = linkKey(p);
-    const files = expandLink(p.args, all);
-    if (files.length === 0) problems.push(`pinned link ${key} names no test file`);
-    for (const f of files) {
-      if (!onDisk.has(f)) problems.push(`pinned link ${key} names ${f}, which is not a test file on disk`);
-      else if (excluded.has(f)) problems.push(`pinned link ${key} runs ${f}, which is excluded`);
-      else if (alone.has(f)) problems.push(`pinned link ${key} runs ${f}, which ${why(f)} and runs alone`);
-      else claim(f, key);
+  const unused: string[] = [];
+  const allTwins: string[] = [];
+  /** The link of a pin or a group, without the files `taken` by others; a twin gets a link of its own. */
+  const addNamed = (key: string, names: readonly string[], kind: "pinned" | "group", taken: ReadonlySet<string>) => {
+    let args: string[] = [];
+    for (const name of names) {
+      const isDir = name.endsWith("/");
+      const files = isDir ? [...shareable].filter((f) => f.startsWith(name) && !taken.has(f)) : shareable.has(name) ? [name] : [];
+      if (kind === "group" && files.length === 0) unused.push(name);
+      for (const f of files) claim(f, key);
+      args.push(...(isDir && files.length > 0 && disk.filter((f) => f.includes(name)).length === files.length ? [name] : files));
     }
-    others.push({ key, args: [...p.args], kind: "pinned" });
-  }
-  for (const f of [...alone].sort()) {
-    if (owner.has(f)) continue; // already a problem above
+    if (kind === "group" || args.length > 1) {
+      const twins = args.filter((a) => !a.endsWith("/") && isTwin(a));
+      args = args.filter((a) => !twins.includes(a));
+      if (args.length === 0 && twins.length > 0) allTwins.push(key);
+      for (const f of twins) {
+        owner.set(f, f);
+        others.push({ key: f, args: [`./${f}`], kind: "twin" });
+      }
+    } else {
+      args = args.map((a) => (a.endsWith("/") ? a : exact(a)));
+    }
+    if (args.length > 0) (kind === "group" ? groups : others).push({ key, args, kind });
+  };
+
+  const pins = opts.pinned ?? PINNED;
+  const gonePins = pins.flatMap((p) => p.args).filter((a) => !tree.allTestFiles.some((f) => (a.endsWith("/") ? f.startsWith(a) : f === a)));
+  // A file that a pin names is not in the link of a pinned directory over it.
+  const pinnedNames = new Set(pins.flatMap((p) => p.args));
+  for (const p of pins) addNamed(linkKey(p), p.args, "pinned", pinnedNames);
+  for (const f of all) {
+    if (shareable.has(f)) continue;
     claim(f, f);
-    others.push({ key: f, args: [f], kind: mock.has(f) ? "mock" : "own" });
+    others.push({ key: f, args: [exact(f)], kind: mock.has(f) ? "mock" : "own" });
   }
-
   // A file outside the groups is decided before any group expands a directory.
-  const elsewhere = new Set([...owner.keys(), ...excluded]);
-  const groups: ChainLink[] = [];
-  for (const [name, args] of Object.entries(table.groups)) {
-    const out: string[] = [];
-    for (const arg of args) {
-      if (arg.endsWith("/")) {
-        const under = expandLink([arg], all);
-        if (under.length === 0) problems.push(`group ${name} names ${arg}, which holds no test file`);
-        const kept = under.filter((f) => !elsewhere.has(f));
-        if (kept.length === under.length) {
-          out.push(arg);
-        } else {
-          out.push(...kept.sort());
-        }
-        for (const f of kept) claim(f, name);
-      } else if (!onDisk.has(arg)) {
-        problems.push(`group ${name} names ${arg}, which is not a test file on disk`);
-      } else if (alone.has(arg)) {
-        problems.push(`group ${name} names ${arg}, which ${why(arg)} and must run alone`);
-      } else if (excluded.has(arg)) {
-        problems.push(`group ${name} names ${arg}, which is excluded`);
-      } else {
-        claim(arg, name);
-        out.push(arg);
-      }
-    }
-    if (out.length > 0) groups.push({ key: name, args: out, kind: "group" });
-  }
-
-  const unowned = all.filter((f) => !excluded.has(f) && !owner.has(f));
-  for (const f of unowned) problems.push(`${f} is in no link: add it to a group in scripts/unit-shards.json, or pin it`);
-
-  // What bun really runs per link: a file argument can match more than its own file.
-  for (const l of [...groups, ...others]) {
-    for (const f of expandLink(l.args, all)) {
-      if (onDisk.has(f) && owner.get(f) !== l.key && (owner.has(f) || excluded.has(f))) {
-        problems.push(`link ${l.key} also runs ${f} (in ${owner.get(f) ?? "EXCLUDED"}): bun reads a path argument as a substring of the file path`);
-      }
-    }
+  const elsewhere = new Set(owner.keys());
+  for (const [name, args] of Object.entries(table.groups)) addNamed(name, args, "group", elsewhere);
+  for (const f of all) {
+    if (owner.has(f)) continue;
+    claim(f, f);
+    others.push({ key: f, args: [`./${f}`], kind: isTwin(f) ? "twin" : "unlisted" });
   }
 
   others.sort((a, b) => a.key.localeCompare(b.key));
-  return { links: [...groups, ...others], problems };
+  return { links: [...groups, ...others], problems, unused, gonePins, allTwins };
+}
+
+/**
+ * The one `test:*` script that runs a link: `db` when a file of it opens the test
+ * database, `handlers` when it needs a process of its own, `unit` for the rest. The
+ * shard groups are `unit` although a few of their files open the database: one link
+ * cannot be split over two scripts.
+ */
+export function chainGroup(link: ChainLink, tree: Tree): ChainGroup {
+  if (link.kind === "group") return "unit";
+  const db = new Set(tree.dbFiles ?? []);
+  if (expandLink(link.args, tree.allTestFiles).some((f) => db.has(f))) return "db";
+  return link.kind === "unlisted" || link.kind === "twin" ? "unit" : "handlers";
+}
+
+const TEST_DB_MODULES = ["src/test/setup-db.ts", "src/test/test-db-url.ts"];
+const RELATIVE_IMPORT = /(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g;
+
+/** The test files that import the test database's modules, directly or through a helper. `resolve` turns an imported folder into its index file. */
+export function dbTestFiles(testFiles: readonly string[], readSource: (file: string) => string, resolve: (file: string) => string = (f) => f): string[] {
+  const importsOf = new Map<string, string[]>();
+  const imports = (f: string): string[] => {
+    let hit = importsOf.get(f);
+    if (!hit) {
+      hit = [...readSource(f).matchAll(RELATIVE_IMPORT)].map((m) => resolve(path.posix.join(path.posix.dirname(f), m[1]!)));
+      importsOf.set(f, hit);
+    }
+    return hit;
+  };
+  return testFiles.filter((file) => {
+    const seen = new Set([file]);
+    for (const f of seen) for (const to of imports(f)) seen.add(to);
+    return TEST_DB_MODULES.some((m) => seen.has(m));
+  });
 }
 
 /** `EXCLUDED` (or a fixture's list) plus Playwright's specs, which bun would discover but must never run. */
@@ -262,12 +342,46 @@ export function chainScript(links: readonly ChainLink[]): string {
   return links.map((l) => `bun test ${l.args.join(" ")}`).join(" && ");
 }
 
-/** The file a link's junit report is written to. */
+/** The file a link's junit report is written to, another one for each key (`a/b` and `a_b`). */
 export function junitName(key: string): string {
-  return `${key.replace(/[^A-Za-z0-9._-]+/g, "_")}.xml`;
+  return `${encodeURIComponent(key)}.xml`;
 }
 
-/** Every link on exactly one shard, and the table names only links of the chain. */
+const TABLE = "scripts/unit-shards.json";
+
+const pinsGone = ({ gonePins }: Generated) => goneLine("PINNED", gonePins, "Until then a renamed one may share a process, and `rebalance` waits");
+
+/**
+ * What is wrong with the table as stored, read before `placeLinks` mends it. An error is
+ * what would make the run wrong and only an edit by hand can cause. A name that stands for
+ * nothing is a warning, and so is a file that has a time in `timings` but is named nowhere.
+ */
+export function storedTableProblems(generated: Generated, table: ShardTable, timings: Record<string, number>, total = SHARD_TOTAL): { problems: string[]; warnings: string[] } {
+  const { links, unused, allTwins } = generated;
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const mend = "undo the edit, or run `rebalance`";
+  if (table.shards.length !== total) problems.push(`${TABLE} has ${table.shards.length} shards, not ${total}: ${mend}`);
+  // An emptied group counts as gone. One whose files are all gone from disk does not: deleting files is no error.
+  const groups = new Set(Object.keys(table.groups).filter((g) => table.groups[g]!.length > 0));
+  const known = new Set([...links.map((l) => l.key), ...allTwins]);
+  const shardsOf = new Map<string, number[]>();
+  table.shards.forEach((keys, i) => {
+    for (const k of keys) shardsOf.set(k, [...(shardsOf.get(k) ?? []), i + 1]);
+    if (!keys.some((k) => groups.has(k))) problems.push(`shard ${i + 1} in ${TABLE} has no group: put the group back that was there, or run \`rebalance\` when its files are gone`);
+  });
+  for (const g of groups) if (known.has(g) && !shardsOf.has(g)) problems.push(`group ${g} is on no shard in ${TABLE}: ${mend}`);
+  for (const [k, on] of shardsOf) if (known.has(k) && on.length > 1) problems.push(`${TABLE} names ${k} ${on.length} times (shards ${on.join(", ")}): ${mend}`);
+
+  const left = [...new Set([...unused, ...[...shardsOf.keys()].filter((k) => !known.has(k))])];
+  if (left.length > 0) warnings.push(`${TABLE} holds ${left.length} leftover name(s): the file or folder is gone, ignored by git or excluded, or it runs alone or in a group now. Every test file still runs. Delete or correct the names by hand, or run \`rebalance\`, which also moves many other files between the groups: ${left.join(", ")}`);
+  warnings.push(...pinsGone(generated));
+  const lost = links.filter((l) => l.kind === "unlisted" && !shardsOf.has(l.key) && typeof timings[l.key] === "number").map((l) => l.key);
+  if (lost.length > 0) warnings.push(`${lost.length} test file(s) timed in scripts/unit-timings.json are named nowhere in ${TABLE} and run one process each; if it did not lose them by mistake, \`rebalance\` gives them a group, or a place on a shard when they open the test database: ${lost.join(", ")}`);
+  return { problems, warnings };
+}
+
+/** Every link on exactly one shard, and the table names only links of the chain. Read after `placeLinks`; `storedTableProblems` reads the table before it. */
 export function tableProblems(links: readonly ChainLink[], table: ShardTable, total = SHARD_TOTAL): string[] {
   const problems: string[] = [];
   if (table.shards.length !== total) problems.push(`the table has ${table.shards.length} shards, not ${total}`);
@@ -282,12 +396,6 @@ export function tableProblems(links: readonly ChainLink[], table: ShardTable, to
     else if (on.length > 1) problems.push(`link ${l.key} is assigned ${on.length} times (shards ${on.join(", ")})`);
   }
   for (const k of seen.keys()) if (!keys.has(k)) problems.push(`the table names ${k}, which is not a link of the chain`);
-  const names = new Map<string, string>();
-  for (const l of links) {
-    const n = junitName(l.key);
-    if (names.has(n)) problems.push(`links ${names.get(n)} and ${l.key} share the junit file ${n}`);
-    names.set(n, l.key);
-  }
   return problems;
 }
 
@@ -297,11 +405,11 @@ export function shardLinks(links: readonly ChainLink[], table: ShardTable, index
 }
 
 /**
- * The table after `write`: keys that are no longer links are dropped and each
- * new link goes to the shard with the least time by `timings`. Groups and the
- * placement of existing links are left alone.
+ * The table with every link on a shard: keys that are no longer links are dropped
+ * and each link it does not name goes to the shard with the least time by
+ * `timings`. Groups and the placement of the named links are left alone.
  */
-export function normalizeTable(links: readonly ChainLink[], table: ShardTable, tree: Tree, timings: Record<string, number>, total = SHARD_TOTAL): ShardTable {
+export function placeLinks(links: readonly ChainLink[], table: ShardTable, tree: Tree, timings: Record<string, number>, total = SHARD_TOTAL): ShardTable {
   const keys = new Set(links.map((l) => l.key));
   const shards = Array.from({ length: total }, (_, i) => (table.shards[i] ?? []).filter((k) => keys.has(k)));
   const placed = new Set(shards.flat());
@@ -331,15 +439,18 @@ export function linkCost(tree: Tree, timings: Record<string, number>): (l: { arg
 
 /**
  * Regroup the group arguments onto `total` shards by measured time: every group
- * argument (a directory stays whole) and every other link is packed longest
- * first onto the least-loaded shard, and the arguments that land on shard k
- * become group `unit-k`.
+ * argument (a directory stays whole) that still stands for something, every unlisted
+ * file that opens no database and every other link is packed longest first onto the
+ * least-loaded shard, and the arguments and files that land on shard k become group `unit-k`.
  */
 export function rebalance(tree: Tree, table: ShardTable, timings: Record<string, number>, opts: GenerateOptions = {}, total = SHARD_TOTAL): { table: ShardTable; loads: number[] } {
-  const { links } = generate(tree, table, opts);
-  const groupFiles = new Set(links.filter((l) => l.kind === "group").flatMap((l) => expandLink(l.args, tree.allTestFiles)));
+  const { links, unused } = generate(tree, table, opts);
+  const db = new Set(tree.dbFiles ?? []);
+  const joins = (l: ChainLink) => l.kind === "unlisted" && !db.has(l.key);
+  const groupFiles = new Set(links.filter((l) => l.kind === "group" || joins(l)).flatMap((l) => expandLink(l.args, tree.allTestFiles)));
   const fallback = median(Object.values(timings));
-  const units = [...new Set(Object.values(table.groups).flat())];
+  const out = new Set([...unused, ...links.filter((l) => l.kind === "twin").map((l) => l.key)]);
+  const units = [...new Set([...Object.values(table.groups).flat(), ...links.filter(joins).map((l) => l.key)])].filter((u) => !out.has(u));
   type Item = { key: string; cost: number; unit: boolean };
   const items: Item[] = [
     ...units.map((u) => ({
@@ -349,7 +460,7 @@ export function rebalance(tree: Tree, table: ShardTable, timings: Record<string,
         .filter((f) => groupFiles.has(f))
         .reduce((a, f) => a + (timings[f] ?? fallback), 0),
     })),
-    ...links.filter((l) => l.kind !== "group").map((l) => ({ key: l.key, unit: false, cost: linkCost(tree, timings)(l) })),
+    ...links.filter((l) => l.kind !== "group" && !joins(l)).map((l) => ({ key: l.key, unit: false, cost: linkCost(tree, timings)(l) })),
   ];
   items.sort((a, b) => b.cost - a.cost || a.key.localeCompare(b.key));
   const loads = Array.from({ length: total }, () => 0);
@@ -443,7 +554,8 @@ export function check(input: CheckInput): CheckResult {
   const excluded = excludedFiles(tree, input.excluded);
   const mock = new Set(tree.mockFiles);
   const own = new Set(tree.ownProcessFiles ?? []);
-  const problems: string[] = [...tableProblems(links, table, input.total ?? SHARD_TOTAL)];
+  const linked = new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)));
+  const problems: string[] = [...tableProblems(links, table, input.total ?? SHARD_TOTAL), ...tree.allTestFiles.filter((f) => !excluded.has(f) && !linked.has(f)).map((f) => `${f} is in no link`)];
   const warnings: string[] = [];
   for (const r of input.results) if (r !== "success") problems.push(`a unit shard finished ${r || "(no result)"}`);
 
@@ -527,41 +639,131 @@ export function needsRetime(seconds: number): boolean {
 
 // --- I/O ---
 
-/** The tree as on disk: every test file, the mock.module scan and the own-process scan. */
-export function readTree(): Tree {
-  const all = discoverTestFiles(ROOT);
-  const read = (f: string) => readFileSync(path.join(ROOT, f), "utf8");
-  return { allTestFiles: all, mockFiles: all.filter((f) => MOCK_MODULE_CALL.test(read(f))), ownProcessFiles: ownProcessFiles(all, read) };
+/** What `stat` says of a path that names no file; an import path found in a comment or a fixture can be any text. */
+const NO_SUCH_FILE = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG", "ELOOP"]);
+
+/**
+ * Reads the sources under `root` for the scans. A path that is no file in the repo (an
+ * extensionless or quoted specifier, a folder, a broken link) reads as nothing; a file
+ * that is there and cannot be read is an error that names it.
+ */
+function sourceReader(root: string): { read: (file: string) => string; resolve: (file: string) => string } {
+  const sources = new Map<string, string>();
+  const guard = <T>(f: string, fn: () => T): T | undefined => {
+    try {
+      return fn();
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      if (NO_SUCH_FILE.has(err.code ?? "")) return undefined;
+      throw new Error(`cannot read ${f}, a test file or one that a test file imports: ${err.message}`);
+    }
+  };
+  const stat = (f: string) => (f.startsWith("../") || f.includes("\0") ? undefined : guard(f, () => statSync(path.join(root, f))));
+  const read = (f: string): string => {
+    let hit = sources.get(f);
+    if (hit === undefined) {
+      hit = (stat(f)?.isFile() && guard(f, () => readFileSync(path.join(root, f), "utf8"))) || "";
+      sources.set(f, hit);
+    }
+    return hit;
+  };
+  const resolve = (f: string): string => (stat(f)?.isDirectory() ? ["index.ts", "index.tsx"].map((i) => path.posix.join(f, i)).find((i) => stat(i)?.isFile()) : undefined) ?? f;
+  return { read, resolve };
+}
+
+/**
+ * The files of `files` that git ignores, from one git call; a tracked file is never one.
+ * None where `root` is no checkout of its own (an export). In a checkout a git that gives
+ * no answer is an error: the list would hold other files than every other checkout's.
+ */
+export function gitIgnored(root: string, files: readonly string[]): string[] {
+  if (files.length === 0 || !existsSync(path.join(root, ".git"))) return [];
+  // A git hook sets these, and they can point at another repository than `root`.
+  const { GIT_DIR: _d, GIT_WORK_TREE: _w, GIT_INDEX_FILE: _i, ...env } = process.env;
+  let why: string;
+  try {
+    const r = Bun.spawnSync(["git", "check-ignore", "-z", "--stdin"], { cwd: root, env, stdin: Buffer.from(files.join("\0") + "\0"), stdout: "pipe", stderr: "pipe" });
+    // 0: some are ignored, 1: none is.
+    if (r.exitCode === 0 || r.exitCode === 1) return r.stdout.toString().split("\0").filter(Boolean);
+    why = `exit ${r.exitCode}: ${r.stderr.toString().trim()}`;
+  } catch (e) {
+    why = (e as Error).message;
+  }
+  throw new Error(`could not ask git which test files it ignores (git check-ignore, ${why}). They are no part of the chain, so it does not run without the answer: make \`git status\` work in ${root}`);
+}
+
+/** The line that says what `gitIgnored` left out; undefined when nothing was. */
+export function ignoredNote(tree: Tree): string | undefined {
+  const files = tree.ignoredFiles ?? [];
+  return files.length === 0 ? undefined : `left out ${files.length} test file(s) that git ignores; the first is ${files[0]}`;
+}
+
+/** The tree as on disk: every test file git does not ignore, and what the three scans select. `root` is for tests. */
+export function readTree(root = ROOT): Tree {
+  const disk = discoverTestFiles(root);
+  const ignored = new Set(gitIgnored(root, disk));
+  const all = disk.filter((f) => !ignored.has(f));
+  const { read, resolve } = sourceReader(root);
+  return {
+    allTestFiles: all,
+    ignoredFiles: disk.filter((f) => ignored.has(f)),
+    mockFiles: all.filter((f) => MOCK_MODULE_CALL.test(read(f))),
+    ownProcessFiles: ownProcessFiles(all, read),
+    dbFiles: dbTestFiles(all, read, resolve),
+  };
+}
+
+/** A JSON file of the repo; a parse error names the file, as after a merge that left its conflict marks in. */
+function readJson<T>(file: string): T {
+  const text = readFileSync(file, "utf8");
+  try {
+    return JSON.parse(text) as T;
+  } catch (e) {
+    throw new Error(`${path.relative(ROOT, file)}: ${(e as Error).message}`);
+  }
 }
 
 export function readTable(): ShardTable {
-  return JSON.parse(readFileSync(SHARDS_PATH, "utf8")) as ShardTable;
+  return readJson<ShardTable>(SHARDS_PATH);
 }
 
 export function readTimings(): Record<string, number> {
   if (!existsSync(TIMINGS_PATH)) return {};
-  return (JSON.parse(readFileSync(TIMINGS_PATH, "utf8")) as { seconds: Record<string, number> }).seconds;
+  return readJson<{ seconds: Record<string, number> }>(TIMINGS_PATH).seconds;
 }
 
-function readPackage(): { pkg: { scripts: Record<string, string> }; text: string } {
-  const text = readFileSync(path.join(ROOT, "package.json"), "utf8");
-  return { pkg: JSON.parse(text), text };
+function packageScripts(): Record<string, string> {
+  return readJson<{ scripts: Record<string, string> }>(path.join(ROOT, "package.json")).scripts;
 }
 
-/** The generated links, refusing when package.json's `test` is not them. */
-export function loadChain(): { tree: Tree; table: ShardTable; links: ChainLink[] } {
+/** What is wrong with the scripts that run the chain: each must be its `RUN_SCRIPTS` constant. */
+export function scriptProblems(scripts: Record<string, string>): string[] {
+  return Object.entries(RUN_SCRIPTS)
+    .filter(([name, want]) => scripts[name] !== want)
+    .map(([name, want]) => `package.json's \`${name}\` must be \`${want}\`: the links are worked out when it runs (scripts/test-chain.ts)`);
+}
+
+/** The links, refusing when package.json's scripts do not run them or the stored table is wrong, and the table with each link on a shard. */
+export function loadChain(): { tree: Tree; table: ShardTable; links: ChainLink[]; warnings: string[] } {
   const tree = readTree();
-  const table = readTable();
-  const { links, problems } = generate(tree, table);
+  const stored = readTable();
+  const timings = readTimings();
+  const generated = generate(tree, stored);
+  const { links } = generated;
+  const ofTable = storedTableProblems(generated, stored, timings);
+  const problems = [...generated.problems, ...ofTable.problems, ...scriptProblems(packageScripts())];
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  if (readPackage().pkg.scripts.test !== chainScript(links)) {
-    throw new Error("package.json's `test` is not the generated chain: run `bun scripts/test-chain.ts write`");
-  }
-  return { tree, table, links };
+  return { tree, table: placeLinks(links, stored, tree, timings), links, warnings: ofTable.warnings };
 }
 
-function parseShard(arg: string | undefined): { index: number; total: number } {
-  const m = arg?.match(/^(\d+)\/(\d+)$/);
+/** package.json's scripts with the chain's four written out as the `bun test` links they run, for the readers of the `test*` chains. */
+export function expandedScripts({ tree, links } = loadChain()): Record<string, string> {
+  const of = (g: ChainGroup) => chainScript(links.filter((l) => chainGroup(l, tree) === g));
+  return { ...packageScripts(), test: chainScript(links), "test:unit": of("unit"), "test:db": of("db"), "test:handlers": of("handlers") };
+}
+
+function parseShard(arg: string): { index: number; total: number } {
+  const m = arg.match(/^(\d+)\/(\d+)$/);
   if (!m) throw new Error(`--shard takes <i>/<n>, got ${arg}`);
   const index = Number(m[1]);
   const total = Number(m[2]);
@@ -570,11 +772,23 @@ function parseShard(arg: string | undefined): { index: number; total: number } {
   return { index, total };
 }
 
-function flag(argv: string[], name: string): string[] {
-  const out: string[] = [];
-  argv.forEach((a, i) => {
-    if (a === name && argv[i + 1] !== undefined) out.push(argv[i + 1]!);
-  });
+/**
+ * A command's `<flag> <value>` arguments. Refused, with what the command takes: any other
+ * argument, a flag with no value, and one given twice unless it is in `many`.
+ */
+export function parseFlags(takes: string, argv: readonly string[], once: readonly string[], many: readonly string[] = []): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const refuse = (why: string): never => {
+    throw new Error(`${takes}, got "${argv.join(" ")}": ${why}`);
+  };
+  for (let i = 0; i < argv.length; i += 2) {
+    const name = argv[i]!;
+    const value = argv[i + 1];
+    if (!once.includes(name) && !many.includes(name)) refuse(`it does not take ${name || "an empty argument"}`);
+    if (value === undefined || value.startsWith("--")) refuse(`${name} has no value`);
+    if (out[name] && !many.includes(name)) refuse(`${name} is given twice`);
+    (out[name] ??= []).push(value!);
+  }
   return out;
 }
 
@@ -670,29 +884,55 @@ function tail(text: string, n = 40): string {
   return text.trimEnd().split("\n").slice(-n).join("\n");
 }
 
-async function cmdWrite(): Promise<number> {
-  const tree = readTree();
-  const table = readTable();
-  const { links, problems } = generate(tree, table);
-  if (problems.length > 0) {
-    for (const p of problems) console.error(`✗ ${p}`);
-    return 1;
+/** One link as its own `bun test` process on this terminal; its exit code. */
+async function runLink(args: readonly string[], flags: readonly string[] = [], cwd = ROOT): Promise<number> {
+  return await Bun.spawn(["bun", "test", ...flags, ...args], { cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
+}
+
+/** The links one after another; the first failing link's exit code, and nothing after it runs. `cwd` is for tests. */
+export async function runSerial(links: readonly ChainLink[], cwd?: string): Promise<number> {
+  for (const [i, l] of links.entries()) {
+    console.error(`\n▶ [${i + 1}/${links.length}] ${l.key}`);
+    const code = await runLink(l.args, [], cwd);
+    if (code !== 0) {
+      console.error(`\n✗ link ${l.key} exited ${code}; ${links.length - i - 1} link(s) after it did not run`);
+      return code;
+    }
   }
-  const { pkg, text } = readPackage();
-  pkg.scripts.test = chainScript(links);
-  const next = JSON.stringify(pkg, null, 2) + "\n";
-  if (next !== text) writeFileSync(path.join(ROOT, "package.json"), next);
-  const normalized = normalizeTable(links, table, tree, readTimings());
-  const tableText = JSON.stringify(normalized, null, 2) + "\n";
-  if (tableText !== readFileSync(SHARDS_PATH, "utf8")) writeFileSync(SHARDS_PATH, tableText);
-  console.log(`test: ${links.length} links (${links.filter((l) => l.kind === "group").length} groups, ${links.filter((l) => l.kind === "pinned").length} pinned, ${links.filter((l) => l.kind === "mock").length} mock, ${links.filter((l) => l.kind === "own").length} own-process)`);
   return 0;
 }
 
+/** `run`'s arguments without `--shard`: nothing for the whole chain, or `--group <g>`. Anything else is refused, so a file name is never ignored. */
+export function parseGroup(argv: readonly string[]): ChainGroup | undefined {
+  if (argv.length === 0) return undefined;
+  const group = CHAIN_GROUPS.find((g) => g === argv[1]);
+  if (argv[0] !== "--group" || argv.length !== 2 || !group) {
+    throw new Error(`run takes --group ${CHAIN_GROUPS.join("|")} or --shard <i>/<n>, got "${argv.join(" ")}"; run one file with \`bun test ./<file>\``);
+  }
+  return group;
+}
+
+/** What a run says before it starts: the files git ignores, and the stored table's warnings. */
+export function sayNotes({ tree, warnings }: { tree: Tree; warnings: readonly string[] }): void {
+  const note = ignoredNote(tree);
+  if (note) console.error(note);
+  for (const w of warnings) console.error(`::warning::${w}`);
+}
+
 async function cmdRun(argv: string[]): Promise<number> {
-  const { index, total } = parseShard(flag(argv, "--shard")[0]);
-  const junitDir = path.resolve(ROOT, flag(argv, "--junit")[0] ?? DEFAULT_JUNIT_DIR);
-  const { tree, table, links } = loadChain();
+  if (!argv.includes("--shard")) {
+    const group = parseGroup(argv);
+    const chain = loadChain();
+    const { tree, links } = chain;
+    sayNotes(chain);
+    return await runSerial(group ? links.filter((l) => chainGroup(l, tree) === group) : links);
+  }
+  const flags = parseFlags("run --shard <i>/<n> takes only --junit <dir> beside it", argv, ["--shard", "--junit"]);
+  const { index, total } = parseShard(flags["--shard"]![0]!);
+  const junitDir = path.resolve(ROOT, flags["--junit"]?.[0] ?? DEFAULT_JUNIT_DIR);
+  const chain = loadChain();
+  const { tree, table, links } = chain;
+  sayNotes(chain);
   const tp = tableProblems(links, table, total);
   if (tp.length > 0) throw new Error(tp.join("\n"));
   mkdirSync(junitDir, { recursive: true });
@@ -705,8 +945,7 @@ async function cmdRun(argv: string[]): Promise<number> {
     rmSync(out, { force: true });
     console.log(`\n▶ ${l.key}`);
     const t0 = performance.now();
-    const proc = Bun.spawn(["bun", "test", "--reporter=junit", `--reporter-outfile=${out}`, ...l.args], { cwd: ROOT, stdout: "inherit", stderr: "inherit" });
-    const code = await proc.exited;
+    const code = await runLink(l.args, ["--reporter=junit", `--reporter-outfile=${out}`]);
     rows.push({ key: l.key, seconds: (performance.now() - t0) / 1000, code, junit: existsSync(out) });
   }
   console.log(`\nshard ${index}/${total}, by link:`);
@@ -718,24 +957,25 @@ async function cmdRun(argv: string[]): Promise<number> {
 }
 
 async function cmdCheck(argv: string[]): Promise<number> {
-  const junitDir = path.resolve(ROOT, flag(argv, "--junit")[0] ?? DEFAULT_JUNIT_DIR);
-  const shardArg = flag(argv, "--shard")[0];
-  const shards = shardArg ? [parseShard(shardArg).index] : Array.from({ length: SHARD_TOTAL }, (_, i) => i + 1);
-  const { tree, table, links } = loadChain();
+  const flags = parseFlags("check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", argv, ["--junit", "--shard"], ["--result"]);
+  const junitDir = path.resolve(ROOT, flags["--junit"]?.[0] ?? DEFAULT_JUNIT_DIR);
+  const shardArg = flags["--shard"]?.[0];
+  const shards = shardArg !== undefined ? [parseShard(shardArg).index] : Array.from({ length: SHARD_TOTAL }, (_, i) => i + 1);
+  const { tree, table, links, warnings: ofTable } = loadChain();
   const junit = new Map<string, string>();
   if (existsSync(junitDir)) {
     for (const f of new Bun.Glob("*.xml").scanSync({ cwd: junitDir })) junit.set(f, readFileSync(path.join(junitDir, f), "utf8"));
   }
-  const { problems, warnings, ran } = check({ links, table, tree, junit, shards, results: flag(argv, "--result"), timings: readTimings() });
+  const { problems, warnings, ran } = check({ links, table, tree, junit, shards, results: flags["--result"] ?? [], timings: readTimings() });
   console.log(`${ran} files ran once across shard(s) ${shards.join(", ")} (${junit.size} junit files)`);
-  for (const w of warnings) console.log(`::warning::${w}`);
+  for (const w of [...ofTable, ...warnings]) console.log(`::warning::${w}`);
   for (const p of problems) console.log(`::error::${p}`);
   return problems.length === 0 ? 0 : 1;
 }
 
 async function cmdChanged(argv: string[]): Promise<number> {
   const base = argv[0];
-  if (!base) throw new Error("changed takes a base ref, e.g. origin/main");
+  if (!base || base.startsWith("-") || argv.length > 1) throw new Error(`changed takes one base ref, e.g. origin/main, got "${argv.join(" ")}"`);
   const { tree, links } = loadChain();
   const chainFiles = new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)));
   const diff = Bun.spawnSync(["git", "diff", "--name-only", "--diff-filter=d", `${base}...HEAD`], { cwd: ROOT });
@@ -799,7 +1039,8 @@ export async function timeRefreshFiles(files: readonly string[], time: (f: strin
   return runs;
 }
 
-async function cmdRefresh(): Promise<number> {
+async function cmdRefresh(argv: string[]): Promise<number> {
+  parseFlags("refresh takes no argument", argv, []);
   const { tree, links } = loadChain();
   const files = [...new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)))].sort();
   const { seconds, failed, timedOut } = refreshTimings(await timeRefreshFiles(files));
@@ -812,28 +1053,40 @@ async function cmdRefresh(): Promise<number> {
   return failed.length + timedOut.length === 0 ? 0 : 1;
 }
 
-async function cmdRebalance(): Promise<number> {
-  const tree = readTree();
-  const { table, loads } = rebalance(tree, readTable(), readTimings());
+async function cmdRebalance(argv: string[]): Promise<number> {
+  parseFlags("rebalance takes no argument", argv, []);
+  // Without the ignored files: a copy of the repo among them makes twins that no other checkout has.
+  const tree: Tree = { ...readTree(), ignoredFiles: [] };
+  const stored = readTable();
+  const { table, loads } = rebalance(tree, stored, readTimings());
+  const after = generate(tree, table);
+  const problems = [...after.problems, ...pinsGone(after)];
+  if (problems.length > 0) throw new Error(`${problems.join("\n")}\n\`rebalance\` wrote nothing`);
   writeFileSync(SHARDS_PATH, JSON.stringify(table, null, 2) + "\n");
   loads.forEach((s, i) => console.log(`shard ${i + 1}: ~${s.toFixed(0)} s by the table`));
-  return cmdWrite();
+  const unlisted = (ls: readonly ChainLink[]) => ls.filter((l) => l.kind === "unlisted").map((l) => l.key);
+  const stillAlone = new Set(unlisted(after.links));
+  const moved = unlisted(generate(tree, stored).links).filter((f) => !stillAlone.has(f));
+  if (moved.length > 0) {
+    console.log(`moved ${moved.length} file(s) that ran alone into a group, where they share a process:\n${moved.map((f) => `  ${f}`).join("\n")}`);
+    console.log(`if one of them must run alone, take it out of its group in ${TABLE} and add it to \`PINNED\` in scripts/test-chain.ts`);
+  }
+  return 0;
 }
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   try {
-    if (cmd === "write") return await cmdWrite();
     if (cmd === "run") return await cmdRun(rest);
     if (cmd === "check") return await cmdCheck(rest);
     if (cmd === "changed") return await cmdChanged(rest);
-    if (cmd === "refresh") return await cmdRefresh();
-    if (cmd === "rebalance") return await cmdRebalance();
+    if (cmd === "refresh") return await cmdRefresh(rest);
+    if (cmd === "rebalance") return await cmdRebalance(rest);
   } catch (e) {
     console.error(`::error::${(e as Error).message}`);
     return 1;
   }
-  console.error("usage: bun scripts/test-chain.ts write | run --shard <i>/<n> [--junit <dir>] | check [--junit <dir>] [--result <r>]… [--shard <i>/<n>] | changed <base-ref> | refresh | rebalance");
+  console.error("usage: bun scripts/test-chain.ts run [--group unit|db|handlers] | run --shard <i>/<n> [--junit <dir>] | check [--junit <dir>] [--result <r>]… [--shard <i>/<n>] | changed <base-ref> | refresh | rebalance");
   return 2;
 }
 

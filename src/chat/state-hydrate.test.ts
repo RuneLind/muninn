@@ -4,7 +4,7 @@
  * Per the repo's `mock.module` rule (CLAUDE.md): mocking a module invalidates it
  * for the whole `bun test` process graph, so any other already-loaded file that
  * transitively imports `db/messages.ts` would fail export resolution. This file
- * therefore gets its OWN `&& bun test <file>` link in the `test` / `test:unit`
+ * therefore gets its OWN `bun test <file>` link in the `test` / `test:handlers`
  * chains, and the placement is load-bearing — it is invisible from the file
  * itself, which is why it is written down here.
  */

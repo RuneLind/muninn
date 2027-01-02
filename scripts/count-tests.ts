@@ -2,7 +2,7 @@
 /**
  * Count this repo's tests, grouped unit / integration / e2e. `--help` lists the modes.
  *
- * Grouping follows the `test*` chains in package.json, parsed with the same
+ * Grouping follows the `test*` chains (`expandedScripts`), parsed with the same
  * `bunTestLinks`/`expandLink` the mock-isolation guard uses, because a chain is
  * where the repo decides what a test needs in order to run. The directory tree
  * cannot say it: `db/postgres-connection.test.ts` runs in `test:unit` and opens no
@@ -17,10 +17,10 @@ import { join } from "node:path";
 import {
   SINGLE_PROCESS_SCRIPTS,
   bunTestLinks,
-  discoverTestFiles,
   expandLink,
   isPlaywrightSpec,
 } from "../src/test/mock-isolation.ts";
+import { expandedScripts, loadChain } from "./test-chain.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -28,11 +28,11 @@ type Group = "unit" | "integration" | "e2e" | "ungrouped";
 const GROUPS: readonly Group[] = ["unit", "integration", "e2e", "ungrouped"];
 
 /**
- * A chain is *integration* when running it needs something outside its own process —
- * the Postgres container or a live server — and *unit* otherwise. The chain is the
- * unit of grouping, so a chain that mixes both counts as the kind that needs the
- * service: `test:hivemind` is integration because most of its files open the test
- * database. `test:handlers` is unit because it mocks every dependency it touches.
+ * A chain is *integration* when most of its files need something outside their own
+ * process (the Postgres container or a live server) and *unit* otherwise. The chain is
+ * the unit of grouping, so a few files count with the rest of theirs: `test:unit` is
+ * unit although some files of the shard groups open the test database.
+ * `test:handlers` is unit because its links need a process of their own, not a service.
  * `test:e2e` is absent because it runs Playwright, not bun; its files are the
  * `e2e/*.spec.ts` glob.
  */
@@ -44,7 +44,7 @@ const GROUP_OF_SCRIPT: Record<string, Group> = {
   "test:integration": "integration",
 };
 
-/** The chain CI runs. It is not the union of the grouped chains, so it grades membership rather than defining it. */
+/** The chain CI runs. Not every grouped chain is part of it, so it grades membership rather than defining it. */
 const CI_SCRIPT = "test";
 
 /**
@@ -264,10 +264,9 @@ interface FileRow extends FileCount {
 const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 const n = (v: number) => v.toLocaleString("en-US");
 
-function staticReport() {
-  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
-  const discovered = discoverTestFiles(ROOT);
-  const c = classify(pkg.scripts, discovered.filter((f) => !isPlaywrightSpec(f)), discovered.filter(isPlaywrightSpec));
+function staticReport(chain: ReturnType<typeof loadChain>) {
+  const discovered = chain.tree.allTestFiles;
+  const c = classify(expandedScripts(chain), discovered.filter((f) => !isPlaywrightSpec(f)), discovered.filter(isPlaywrightSpec));
   const counts = new Map<string, FileCount>();
   const count = (path: string) => {
     let hit = counts.get(path);
@@ -383,7 +382,15 @@ async function main() {
   }
   const json = args.includes("--json");
   const files = args.includes("--files");
-  const report = staticReport();
+  let chain: ReturnType<typeof loadChain>;
+  try {
+    chain = loadChain();
+  } catch (e) {
+    // What the chain refuses is a message for the reader, as in `test-chain.ts`, not a crash.
+    console.error(`::error::${(e as Error).message}`);
+    return 1;
+  }
+  const report = staticReport(chain);
   const { c, rows } = report;
 
   if (args.includes("--run")) {

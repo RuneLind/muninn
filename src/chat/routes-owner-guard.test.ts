@@ -1,7 +1,7 @@
 /**
  * PR D's resource guard and the replacement event stream, at the CHAT routes.
  *
- * **Its own file, and its own `&&` link in the `test` / `test:unit` chains.**
+ * **Its own file, and its own link in the `test` / `test:handlers` chains.**
  * Not for `mock.module` — this file uses none — but for the same reason those
  * links exist: added to `routes.test.ts` inside the first chunk, the chunk
  * finished with 4275 passing tests and then Bun panicked at teardown

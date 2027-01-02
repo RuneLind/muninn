@@ -3,7 +3,7 @@ import type { BotConfig } from "../bots/config.ts";
 
 // --- Module mocks (registered before the dynamic import below) ---
 // This file is run in an ISOLATED `bun test src/scheduler/profile-refresh.test.ts`
-// process (see the test/test:unit scripts) so these mock.module registrations
+// process (its own link in the test chain) so these mock.module registrations
 // can't leak into the large shared unit-test process.
 
 let owners: string[] = [];

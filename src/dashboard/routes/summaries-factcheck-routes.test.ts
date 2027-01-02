@@ -3,8 +3,8 @@
  * with three seams faked: the Phase-1 extraction Haiku (`mock.module`), the
  * per-claim/compose `oneShot`, and the route's huginn + store deps.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test` and
- * `test:unit` chains): `mock.module` on `ai/haiku-direct.ts` and `db/traces.ts`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test` and
+ * `test:handlers` chains): `mock.module` on `ai/haiku-direct.ts` and `db/traces.ts`
  * invalidates them for every file in the process — see the root CLAUDE.md.
  */
 

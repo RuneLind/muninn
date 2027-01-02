@@ -15,7 +15,7 @@
  *   4. **The archive is a read.** Its query params, its 404 and its never-500
  *      contract are route-level facts.
  *
- * RUNS IN ITS OWN `bun test` PROCESS (its own `&&` link in the `test`/`test:unit`
+ * RUNS IN ITS OWN `bun test` PROCESS (its own link in the `test`/`test:handlers`
  * chains, like `share-routes.test.ts`) — and it MUST stay that way. `mock.module`
  * invalidates the target module for the whole process graph, and this file mocks
  * four of them, including `bots/config.ts` and `db/traces.ts`, which a large share

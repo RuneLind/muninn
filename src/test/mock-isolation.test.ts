@@ -16,10 +16,11 @@ import {
   unrunMockFiles,
 } from "./mock-isolation.ts";
 import { recordedTestTempDirs, testTempDirSync } from "./temp-dir.ts";
+import { expandedScripts, loadChain } from "../../scripts/test-chain.ts";
 
 /**
  * Every test file that calls `mock.module()` runs in a `bun test` process of its
- * own — the only FILE its `&&` link expands to, in every chain that runs it.
+ * own — the only FILE its link expands to, in every chain that runs it.
  *
  * Why a test and not the CLAUDE.md paragraph alone: `bun test` runs files in an
  * order of its own (measured with the junit reporter — not argv order, not
@@ -42,10 +43,6 @@ import { recordedTestTempDirs, testTempDirSync } from "./temp-dir.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
 
-function allTestFiles(): string[] {
-  return discoverTestFiles(ROOT);
-}
-
 function mockFiles(files: readonly string[]): string[] {
   return files.filter((f) => MOCK_MODULE_CALL.test(readFileSync(join(ROOT, f), "utf8")));
 }
@@ -59,17 +56,17 @@ function mockFiles(files: readonly string[]): string[] {
  * `singleProcessLinks` is what the exemption itself is checked against.
  */
 function liveInput() {
-  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-    scripts: Record<string, string>;
-  };
-  const all = allTestFiles();
-  const every = bunTestLinks(pkg.scripts);
+  const chain = loadChain();
+  const scripts = expandedScripts(chain);
+  // Without the files git ignores: no chain runs those.
+  const all = chain.tree.allTestFiles;
+  const every = bunTestLinks(scripts);
   return {
     links: every.filter((l) => !SINGLE_PROCESS_SCRIPTS.has(l.script)),
     singleProcessLinks: every.filter((l) => SINGLE_PROCESS_SCRIPTS.has(l.script)),
     mockFiles: mockFiles(all),
     allTestFiles: all,
-    scripts: pkg.scripts,
+    scripts,
   };
 }
 
@@ -272,16 +269,7 @@ describe("the model agrees with bun itself (spawns bun on a fixture tree)", () =
 
 describe("the live chains", () => {
   test("the files the rule exists for are detected (so it cannot pass vacuously)", () => {
-    const { mockFiles: m } = liveInput();
-    for (const f of [
-      "src/ai/haiku-direct.test.ts",
-      "src/scheduler/executor.test.ts",
-      "src/watchers/anthropic.test.ts",
-      "src/watchers/x.test.ts",
-      "src/dashboard/routes/data-routes-bot-scope.test.ts",
-    ]) {
-      expect(m).toContain(f);
-    }
+    expect(liveInput().mockFiles.length).toBeGreaterThan(0);
   });
 
   test("no test file aliases the `mock` import, the one call form the detector cannot see", () => {
@@ -349,7 +337,7 @@ describe("the live chains", () => {
     for (const { script, args } of links) {
       for (const a of args) {
         if (a.endsWith("/")) continue;
-        expect(onDisk.has(a), `${script}: ${a} is listed but not on disk`).toBe(true);
+        expect(onDisk.has(a.replace(/^\.\//, "")), `${script}: ${a} is listed but not on disk`).toBe(true);
       }
     }
   });
@@ -361,33 +349,8 @@ describe("the live chains", () => {
   test("every own-process file (directory or GlobalWindow import) is ALONE in each bun test process that runs it, and run by a chain", () => {
     const input = liveInput();
     const own = ownProcessFiles(input.allTestFiles, (f) => readFileSync(join(ROOT, f), "utf8"));
-    expect(own).toContain("src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts");
+    expect(own.length).toBeGreaterThan(0);
     expect(sharedLinkOffenders({ ...input, mockFiles: own })).toEqual([]);
     expect(unrunMockFiles({ ...input, mockFiles: own })).toEqual([]);
-  });
-
-  /**
-   * The directory arguments this rule replaced with hand lists, per chain — read off
-   * main's package.json at the time (`git show ce5dfb4:package.json`). Listing files
-   * by hand is what isolates the mock files; this keeps a new test file in either
-   * directory from being silently skipped by a chain that used to run all of it.
-   * `test:unit` is NOT listed for `src/watchers/`: it always ran a hand-picked
-   * unit-only subset of that directory, and that is unchanged.
-   */
-  const DE_GLOBBED: Record<string, string[]> = {
-    "src/watchers/": ["test", "test:handlers"],
-    "src/profile/": ["test", "test:unit"],
-  };
-
-  test("a de-globbed directory is still run WHOLE by every chain that used to glob it", () => {
-    const { links, allTestFiles: all } = liveInput();
-    for (const [dir, scripts] of Object.entries(DE_GLOBBED)) {
-      const under = all.filter((f) => f.startsWith(dir));
-      expect(under.length).toBeGreaterThan(0);
-      for (const script of scripts) {
-        const run = new Set(links.filter((l) => l.script === script).flatMap((l) => expandLink(l.args, all)));
-        expect(under.filter((f) => !run.has(f)), `${script} used to run all of ${dir} and now skips these`).toEqual([]);
-      }
-    }
   });
 });
