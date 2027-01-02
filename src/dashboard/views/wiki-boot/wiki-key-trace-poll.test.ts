@@ -14,8 +14,9 @@
  * refusal ends at once with the route's message, a transient one retries
  * under the bound, counted since the last read that worked or the last send;
  * the card ends on «Summarize», the follow-up box, or a running turn that is
- * still being read. Not covered (deferred): a held card that stops being live
- * under an Ask view and comes back on Back stays «Still running».
+ * still being read, also after an Ask view took it out of the pane. Not
+ * covered (deferred): mentions that land, or a send that ends or waits, while
+ * it is out are not drawn when it is back.
  *
  * Own process: it installs happy-dom's globals and wires the menu's and the
  * trace's document listeners once, so it is alone in its `bun test` link.
@@ -40,7 +41,7 @@ const REL = "plans/ferry.mdx";
 const KEY = "MEL-12";
 const NIGHT = "The night route for MEL-12 is unchanged.";
 const OTHER_LINE = "The morning route adds a stop.";
-let menuRel = REL;
+let menuRel: string | null = REL;
 
 // ── Fake poll timers ────────────────────────────────────────────────────────
 
@@ -474,10 +475,11 @@ test("B4 a read a send aborted does not count: 5 failures, a read in flight, «S
 
 // ── C. Read ordering × send state (defect 1) ────────────────────────────────
 
-/** The first read held; «Summarize» clicked: the stale read and the send. */
+/** The first read failed and the next one is held; «Summarize» clicked: the stale read and the send. */
 async function sendOverStaleRead(): Promise<{ card: HTMLElement; stale: HeldRead; post: HeldPost }> {
   const card = await openCard();
-  const stale = reads[0]!;
+  await reads[0]!.answer("throw");
+  const stale = await nextRead();
   summarize(card).click();
   await settle();
   expect(posts.length).toBe(1);
@@ -538,7 +540,7 @@ for (const end of SEND_ENDS) {
       expect(answers(card).at(-1)).toContain(end.answer!);
       expect(note(card)).toBeNull();
       expect(pending()).toEqual([]);
-      expect(reads.length).toBe(1);
+      expect(reads.length).toBe(2);
       expect(actionable(card)).toBe("follow");
       expect(stale.signal?.aborted).toBe(true);
     });
@@ -566,10 +568,10 @@ for (const sa of STALE_ANSWERS) {
 test("C3 a send refused 409 busy: the stale read is superseded, the read after the send applies", async () => {
   const { card, stale, post } = await sendOverStaleRead();
   await post.refuse(409, { error: "busy", reason: "busy" });
-  expect(reads.length).toBe(2);
+  expect(reads.length).toBe(3);
   await stale.answer(gone());
   expect(note(card)).toBeNull();
-  await reads[1]!.answer(running());
+  await reads[2]!.answer(running());
   expect(states(card)).toEqual(["running"]);
   expect(pending()).toEqual([1500]);
   await (await nextRead()).answer(done());
@@ -591,6 +593,116 @@ test("C4 a send while a retry is pending: the timer is cleared, no read runs dur
   expect(reads.length).toBe(1);
   expect(pending()).toEqual([]);
   expect(states(card)).toEqual(["done"]);
+});
+
+// ── C5–C7. «Summarize» before the card knows whether the key has a thread ───
+
+test("C5 a click before the first read is back sends nothing; the read shows the finished thread, and no summary is paid for", async () => {
+  const card = await openCard();
+  expect(summarize(card).disabled).toBe(true);
+  summarize(card).click();
+  await settle();
+  await reads[0]!.answer(done());
+  expect(posts.length).toBe(0);
+  expect(states(card)).toEqual(["done"]);
+  expect(actionable(card)).toBe("follow");
+});
+
+test("C6 a first read with no thread gives «Summarize», and its click sends", async () => {
+  const card = await openCard();
+  await reads[0]!.answer(gone());
+  expect(actionable(card)).toBe("summarize");
+  summarize(card).click();
+  await settle();
+  expect(posts.length).toBe(1);
+});
+
+/** A stored Ask answer takes the pane: the card is out of it, and not live. */
+function askViewOver(card: Element): void {
+  menuRel = null;
+  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-ask-view">An answer.</div>`;
+  expect(inlineCardLive(card)).toBe(false);
+}
+/** The reader goes back to the page: its render puts the held card back. */
+async function pageBack(card: Element): Promise<void> {
+  menuRel = REL;
+  renderPage();
+  await settle(true);
+  expect(card.isConnected).toBe(true);
+}
+
+for (const [name, answer, then] of [["no thread", gone, "summarize"], ["a finished thread", done, "follow"], ["a running turn", running, "polling"]] as const) {
+  test(`C7 a first read that lands while an Ask answer has the pane is made again when the page is back · ${name}`, async () => {
+    const card = await openCard();
+    askViewOver(card);
+    await reads[0]!.answer(answer());
+    expect(pending()).toEqual([]);
+    await pageBack(card);
+    expect(summarize(card).disabled).toBe(true);
+    expect(reads.length).toBe(2);
+    await reads[1]!.answer(answer());
+    expect(actionable(card)).toBe(then);
+  });
+}
+
+test("C8 a running turn whose due read found the card out of the pane is read again when the page is back", async () => {
+  const card = await runningCard();
+  askViewOver(card);
+  await fire();
+  expect(reads.length).toBe(1);
+  await pageBack(card);
+  expect(reads.length).toBe(2);
+  await reads[1]!.answer(done());
+  expect(states(card)).toEqual(["done"]);
+  expect(actionable(card)).toBe("follow");
+});
+
+test("C9 a page render starts no read of its own: not beside a poll, and not for a card that has its answer", async () => {
+  const card = await runningCard();
+  await pageBack(card);
+  expect(reads.length).toBe(1);
+  await (await nextRead()).answer(done());
+  await pageBack(card);
+  expect(reads.length).toBe(2);
+  expect(pending()).toEqual([]);
+});
+
+test("C9b a page render starts no read beside one in flight, during a send, or for a card with no agent", async () => {
+  const card = await openCard();
+  await pageBack(card);
+  expect(reads.length).toBe(1);
+  await reads[0]!.answer(gone());
+  summarize(card).click();
+  await settle();
+  const s = await posts[0]!.stream();
+  await s.push("delta", { text: "STREAMING " });
+  await pageBack(card);
+  expect(reads.length).toBe(1);
+  await s.push("done", { answer: "STREAMED." });
+  await s.end();
+  expect(states(card)).toEqual(["done"]);
+
+  setDiscussAgentEnabled(false);
+  const plain = openTrace(KEY, rangeOf(NIGHT))!;
+  await settle();
+  expect(summarize(plain)).toBeNull();
+  await pageBack(plain);
+  expect(reads.length).toBe(1);
+});
+
+test("C10 a send refused 409 busy: «Summarize» is off until the read after it is back, and a second click sends nothing", async () => {
+  const card = await openCard();
+  await reads[0]!.answer(gone());
+  summarize(card).click();
+  await settle();
+  await posts[0]!.refuse(409, { error: "busy", reason: "busy" });
+  expect(reads.length).toBe(2);
+  expect(summarize(card).disabled).toBe(true);
+  summarize(card).click();
+  await settle();
+  expect(posts.length).toBe(1);
+  await reads[1]!.answer(done());
+  expect(actionable(card)).toBe("follow");
 });
 
 // ── D. Card state ───────────────────────────────────────────────────────────
@@ -775,6 +887,16 @@ test("R3 a pick in the who box resets a Trace card of the same bot: its old thre
     expect(states(card)).toEqual([]);
     expect(reads.length).toBe(2);
     expect(readUrls.at(-1)!.searchParams.get("userId")).toBe("rune");
+    // Whether the picked user has a thread is not known until that read is back.
+    expect(summarize(card).disabled).toBe(true);
+    // Another pick while it is out: the read it stopped, ending late, says nothing.
+    expect(pickDiscussUser("popp")).toEqual({ ok: true });
+    await settle(true);
+    expect(reads.length).toBe(3);
+    await reads[1]!.answer("abort-error");
+    expect(summarize(card).disabled).toBe(true);
+    await reads[2]!.answer(gone());
+    expect(actionable(card)).toBe("summarize");
   } finally {
     pageRead = null;
     localStorage.clear();

@@ -134,13 +134,20 @@ test("a live turn whose snapshots outlast the stale bound still blocks its discu
   expect((await listDiscussTurns(discussionId)).map((t) => `${t.seq}:${t.endState}`)).toEqual(["1:done", "2:done"]);
 });
 
-test("a running turn whose heartbeat stopped is closed as abandoned by the next turn, whose prompt says so", async () => {
+test("a running turn whose heartbeat stopped is closed as abandoned by the next turn, whose prompt says so; /chat is told of it first", async () => {
   const page = { wiki: "harbour", relPath: "notes/harbour.md" };
   const discussionId = await firstTurn();
   // The first turn's process "died": its row is running again and its beats stopped.
   await getDb()`UPDATE wiki_discuss_turns SET end_state = 'running', finished_at = NULL, created_at = now() - interval '8 minutes' WHERE discussion_id = ${discussionId}`;
   await Bun.sleep(400);
   const prompts: string[] = [];
+  const told: string[] = [];
+  const mirror = async (ctx: Parameters<ReturnType<typeof chatWikiMirror>>[0]) => {
+    const real = await chatWikiMirror()(ctx);
+    return { ...real, abandoned: async (ids: string[]) => void (await real.abandoned!(ids), told.push(...ids)) };
+  };
+  const conv = await chatState.findOrCreateBotConversation({ userId: "kari", botName: "ivar" });
+  const before = chatState.getConversation(conv.id)!.messages.length;
   const a = new Hono();
   registerWikiDiscussRoute(a, config, {
     store: real,
@@ -153,7 +160,7 @@ test("a running turn whose heartbeat stopped is closed as abandoned by the next 
     surfaceBlocker: async () => null,
     log: quiet,
     defaultUser: async () => "kari",
-    mirror: null,
+    mirror,
   });
   const res = await post(a, { ...page, discussionId, question: "After the crash?" });
   expect(res.status).toBe(200);
@@ -161,6 +168,8 @@ test("a running turn whose heartbeat stopped is closed as abandoned by the next 
   const rows = await listDiscussTurns(discussionId);
   expect(rows.map((t) => `${t.seq}:${t.endState}`)).toEqual(["1:abandoned", "2:done"]);
   expect(rows[0]!.finishedAt).not.toBeNull();
+  expect(told).toEqual([rows[0]!.id]);
+  expect(chatState.getConversation(conv.id)!.messages.slice(before).map((m) => m.text)).toEqual(["It opens at six.", "After the crash?", "At six."]);
   expect(prompts[0]).toContain("(abandoned, unfinished)");
   expect(prompts[0]).not.toContain("(running, unfinished)");
 });

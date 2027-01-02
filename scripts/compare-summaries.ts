@@ -6,7 +6,7 @@
  *
  *   bun scripts/compare-summaries.ts --since 2026-12-18 --dry-run
  *   bun scripts/compare-summaries.ts --since 2026-12-18 [--until DAY] [--collection NAME]
- *     [--only ID]… [--limit N] [--again] [--backend cli|anthropic|copilot|vertex] [--at-once N] [--out FILE]
+ *     [--only ID]… [--limit N] [--again] [--backend cli|anthropic|copilot] [--at-once N] [--out FILE]
  *
  * The days are the days the summaries were saved, both ends with them. Newest first;
  * a summary with a finished comparison is left out unless `--again` is there.
@@ -14,22 +14,25 @@
  * writes every verdict with its texts to a JSON file. The job's daily limit does not
  * count what is judged here.
  *
- * Exit 0 when all of them were judged, 2 on a wrong argument, 1 otherwise.
+ * Exit 0 when all of them were judged, or were already; 2 on a wrong argument or an `--out`
+ * that cannot be written; 1 otherwise, also when nothing matches the choice.
  */
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import type { HaikuBackend } from "../src/ai/haiku-direct.ts";
 import { discoverAllBots, resolveSummarizerBot } from "../src/bots/config.ts";
 import { loadConfig } from "../src/config.ts";
 import { closeDb, initDb } from "../src/db/client.ts";
 import { summariesSavedBetween, summaryToJudge } from "../src/db/summary-verdicts.ts";
-import { judgeSummary, pointsToJudge, routerAsk, type Comparison } from "../src/summaries/compare/judge.ts";
-import { isAsked, sumTold, type LookReport } from "../src/summaries/compare/looks.ts";
+import { askRefusal, judgeSummary, pointsToJudge, routerAsk, type Comparison } from "../src/summaries/compare/judge.ts";
+import { isAsked, LOOKS, sumTold, type LookReport } from "../src/summaries/compare/looks.ts";
 import { todayOslo } from "../src/utils/date-hash.ts";
 
-const BACKENDS: readonly HaikuBackend[] = ["cli", "anthropic", "copilot", "vertex"];
-/** All three looks, for each point the first one is asked about: $0.99 for 266 points on the CLI
- *  backend, which sends about 11,000 tokens of its own with each call. */
-const USD_PER_ASKED_POINT = 0.0037;
+const BACKENDS: readonly HaikuBackend[] = ["cli", "anthropic", "copilot"];
+/** One call of each look, the mean of 25 calls for ten summaries on the CLI backend. Most of it is
+ *  fixed: about 11,000 tokens of its own go with each call. */
+const USD_PER_CALL = { 1: 0.0083, 2: 0.058, 3: 0.103 };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -55,7 +58,7 @@ function args() {
       },
     });
     const day = (name: string, text: string | undefined) => {
-      if (text !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(text)))) throw new Error(`--${name} takes a day as YYYY-MM-DD`);
+      if (text !== undefined && new Date(text).toJSON()?.slice(0, 10) !== text) throw new Error(`--${name} takes a day as YYYY-MM-DD`);
       return text;
     };
     const number = (name: string, text: string | undefined) => {
@@ -65,9 +68,11 @@ function args() {
     if (v.backend !== undefined && !BACKENDS.includes(v.backend as HaikuBackend)) throw new Error(`--backend is one of ${BACKENDS.join(", ")}`);
     const since = day("since", v.since);
     if (since === undefined) throw new Error("--since is needed");
+    const until = day("until", v.until);
+    if (until !== undefined && until < since) throw new Error("--until is before --since");
     return {
       since,
-      until: day("until", v.until),
+      until,
       collection: v.collection,
       only: v.only && new Set(v.only),
       limit: number("limit", v.limit),
@@ -88,14 +93,21 @@ type Chosen = Awaited<ReturnType<typeof summariesSavedBetween>>;
 async function dryRun(chosen: Chosen): Promise<number> {
   let all = 0;
   let asked = 0;
+  let firstCalls = 0;
+  let summariesAsked = 0;
   for (const key of chosen) {
     const summary = (await summaryToJudge(key))!;
     const n = (await pointsToJudge(summary)).filter(isAsked).length;
     all += summary.points.length;
     asked += n;
+    firstCalls += Math.ceil(n / LOOKS[1].batch);
+    if (n > 0) summariesAsked++;
     console.log(`${todayOslo(summary.savedAt)}  ${n} of ${summary.points.length} points  ${key.collection}/${key.docId}`);
   }
-  console.log(`Would judge ${chosen.length} summaries: ${asked} of ${all} points, about $${(asked * USD_PER_ASKED_POINT).toFixed(2)}`);
+  // The second look is nearly always one call for a summary, and the third one call or none.
+  const twoLooks = firstCalls * USD_PER_CALL[1] + summariesAsked * USD_PER_CALL[2];
+  const price = `about $${twoLooks.toFixed(2)}, or $${(twoLooks + summariesAsked * USD_PER_CALL[3]).toFixed(2)} when each needs the third look`;
+  console.log(`Would judge ${chosen.length} summaries: ${asked} of ${all} points, ${price}`);
   return 0;
 }
 
@@ -112,7 +124,7 @@ function lookLine(look: number, reports: LookReport[]): string {
   const tokens = (told: (l: LookReport) => number | undefined) => sumTold(reports.map(told)) ?? "an unknown number of";
   return [
     `Look ${look}: ${sum((l) => l.points)} points in ${sum((l) => l.calls)} calls, ${price}`,
-    `${tokens((l) => l.inputTokens)} tokens in, ${tokens((l) => l.outputTokens)} out, largest answer ${Math.max(...reports.map((l) => l.largestAnswer))}`,
+    `${tokens((l) => l.inputTokens)} tokens in, ${tokens((l) => l.outputTokens)} tokens out, largest answer ${Math.max(...reports.map((l) => l.largestAnswer))}`,
     `slowest call ${(Math.max(...reports.map((l) => l.slowestMs)) / 1000).toFixed(1)} s`,
     `stops: ${countsOf(reports.flatMap((l) => l.stops))}`,
     `models: ${countsOf(reports.flatMap((l) => l.models))}`,
@@ -121,10 +133,23 @@ function lookLine(look: number, reports: LookReport[]): string {
   ].join("; ");
 }
 
+/** Opened to append, so that what an earlier run wrote is still there if this one writes nothing. */
+function checkWritable(file: string): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    closeSync(openSync(file, "a"));
+  } catch (err) {
+    die(`--out cannot be written: ${message(err)}`, 2);
+  }
+}
+
 async function judge(chosen: Chosen, a: Args): Promise<number> {
+  const bot = resolveSummarizerBot(discoverAllBots());
+  const refusal = askRefusal(bot, { backend: a.backend });
+  if (refusal) throw new Error(refusal);
+  if (a.out !== undefined) checkWritable(a.out);
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort(new Error("stopped")));
-  const bot = resolveSummarizerBot(discoverAllBots());
   const deps = { ask: routerAsk(bot, { backend: a.backend }), now: Date.now, botName: bot?.name };
   const start = Date.now();
   const done: Comparison[] = [];
@@ -150,14 +175,23 @@ async function judge(chosen: Chosen, a: Args): Promise<number> {
   }
   const judged = done.filter((r) => r.outcome === "done").length;
   console.log(`${judged} of ${chosen.length} summaries judged in ${Math.round((Date.now() - start) / 1000)} s`);
-  return judged === chosen.length ? 0 : 1;
+  return judged === chosen.length && ended.every((e) => e.status === "fulfilled") ? 0 : 1;
 }
 
 async function main(a: Args): Promise<number> {
   initDb(loadConfig());
-  const chosen = (await summariesSavedBetween({ since: a.since, until: a.until, collection: a.collection, judgedToo: a.again }))
-    .filter((key) => !a.only || a.only.has(key.docId))
-    .slice(0, a.limit);
+  const find = async (judgedToo: boolean) =>
+    (await summariesSavedBetween({ since: a.since, until: a.until, collection: a.collection, judgedToo })).filter((key) => !a.only || a.only.has(key.docId));
+  const saved = await find(true);
+  const where = `saved ${a.until ? `from ${a.since} to ${a.until}` : `since ${a.since}`}${a.collection === undefined ? "" : ` in «${a.collection}»`}`;
+  const unknown = [...(a.only ?? [])].filter((id) => !saved.some((key) => key.docId === id));
+  if (unknown.length > 0) throw new Error(`no summary ${where} has the id ${unknown.join(", ")}`);
+  if (saved.length === 0) throw new Error(`no summary was ${where}`);
+  const chosen = (a.again ? saved : await find(false)).slice(0, a.limit);
+  if (chosen.length === 0) {
+    console.log(`Nothing left to judge: ${saved.length} of ${saved.length} summaries have a finished comparison (--again judges them once more)`);
+    return 0;
+  }
   return a.dryRun ? dryRun(chosen) : judge(chosen, a);
 }
 

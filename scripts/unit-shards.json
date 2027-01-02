@@ -280,6 +280,7 @@
       "src/chat/page-order-db.test.ts",
       "src/chat/page-start-question-db.test.ts",
       "src/chat/page-turns-db.test.ts",
+      "src/chat/page-abandoned-turn-db.test.ts",
       "src/chat/source-check-page-db.test.ts",
       "src/chat/turn-failure-db.test.ts",
       "src/chat/turn-over-cli-db.test.ts",

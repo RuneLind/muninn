@@ -570,6 +570,7 @@ function reattachCard(): void {
     h.el.style.display = "";
   }
   if (key) paintTurnCard(h.el);
+  backHooks.get(h.el)?.();
   // Folded while Apply ran: the outcome is in the body a fold hides.
   if (justApplied && h.el.hasAttribute("data-sel-collapsed")) setCollapsed(h.el, false);
   if (justApplied && found) {
@@ -893,8 +894,8 @@ function restoreHandoffItem(): void {
  *  Trace view's place (`wiki-key-trace.ts`), the same as every other card's.
  *  Held like an Explain card, so a render of its page puts it back
  *  (fix round 1 K1); `onDrop` runs once when it leaves for good (closed,
- *  replaced, another page). */
-export function placeInlineCard(range: Range | null, html: string, onDrop?: () => void): HTMLElement | null {
+ *  replaced, another page), `onBack` each time a render has put it back. */
+export function placeInlineCard(range: Range | null, html: string, onDrop?: () => void, onBack?: () => void): HTMLElement | null {
   const s: Shown = { text: "", heading: "", range, explainer: range === null, items: [] };
   const card = placeCard(s, html);
   if (!card) return null;
@@ -902,6 +903,7 @@ export function placeInlineCard(range: Range | null, html: string, onDrop?: () =
     dropHooks.set(card, onDrop);
     inlineCards.add(card);
   }
+  if (onBack) backHooks.set(card, onBack);
   holdCard(card, s);
   return card;
 }
@@ -918,6 +920,9 @@ function sweepInlineCards(): void {
 export function inlineCardLive(card: Element): boolean {
   return card.isConnected || cardHeld(card);
 }
+
+/** What runs when a render has put a card back (`placeInlineCard`'s `onBack`). */
+const backHooks = new WeakMap<Element, () => void>();
 
 /** What runs when a card leaves for good (`placeInlineCard`'s `onDrop`). */
 const dropHooks = new WeakMap<Element, () => void>();

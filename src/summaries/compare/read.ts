@@ -168,7 +168,7 @@ export interface ReadMemory {
   failures: Map<string, number>;
   /** What the log has been told already, until it is over. */
   told: Set<string>;
-  /** By collection, from its last listing that answered: how many are unread and were not tried either. */
+  /** By collection, from its last listing that was believed: how many are unread and were not tried either. */
   untried: Map<string, number>;
 }
 
@@ -180,10 +180,11 @@ function tellOnce(memory: ReadMemory, what: string, tell: () => void): void {
   tell();
 }
 
-/** The read documents huginn no longer lists, of the collections whose listing can be believed. */
-function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[], memory: ReadMemory): ReadSummary[] {
+/** The read documents huginn no longer lists, of the collections whose listing can be believed, and the collections where it cannot. */
+function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[], memory: ReadMemory): { gone: ReadSummary[]; doubted: Set<string> } {
   const failed = new Set(listings.errors.map((e) => e.collection));
-  return Object.entries(listings.byCollection).flatMap(([collection, docs]) => {
+  const doubted = new Set<string>();
+  const all = Object.entries(listings.byCollection).flatMap(([collection, docs]) => {
     const listed = new Set(docs.map((d) => d?.id));
     const known = read.filter((r) => r.collection === collection);
     const gone = known.filter((r) => !listed.has(r.docId));
@@ -194,6 +195,7 @@ function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[
         : gone.length > LOST_MAX && gone.length > known.length * LOST_MAX_SHARE
           ? "too many at once to be believed"
           : null;
+    if (doubt !== null) doubted.add(collection);
     if (doubt === null || gone.length === 0) {
       for (const what of memory.told) if (what.startsWith(`gone:${collection}:`)) memory.told.delete(what);
       return gone;
@@ -208,6 +210,7 @@ function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[
     );
     return [];
   });
+  return { gone: all, doubted };
 }
 
 export interface ReadRun {
@@ -218,8 +221,10 @@ export interface ReadRun {
   removed: number;
   /** huginn gives no vectors now: no route, or a call past its time limit, which may still run there. */
   noVectors: boolean;
-  /** Summaries still to be tried for the first time; null when no listing has answered yet, or this run looked at a few only. */
+  /** Summaries still to be tried for the first time; null when no listing has been believed yet, or this run looked at a few only. */
   left: number | null;
+  /** The collections those are in. */
+  unreadIn: string[];
 }
 
 /** One run over all six collections, or over the documents in `only` and with nothing removed. A stop rejects until the listing and the known rows are in; after that it ends the run with what was done. */
@@ -228,7 +233,7 @@ export async function readSummaries(
   memory: ReadMemory,
   opts: { limit: number; only?: readonly SummaryDocKey[]; signal?: AbortSignal },
 ): Promise<ReadRun> {
-  const run: ReadRun = { read: [], stored: 0, failed: 0, removed: 0, noVectors: false, left: null };
+  const run: ReadRun = { read: [], stored: 0, failed: 0, removed: 0, noVectors: false, left: null, unreadIn: [] };
   const only = opts.only && new Set(opts.only.map(keyOf));
   const listings = await deps.list(
     SUMMARY_SOURCES.map((s) => s.collection).filter((c) => !opts.only || opts.only.some((d) => d.collection === c)),
@@ -236,7 +241,8 @@ export async function readSummaries(
   );
   const known = await listReadSummaries();
   opts.signal?.throwIfAborted();
-  if (!only) run.removed = await deleteSummaries(goneSummaries(listings, known, memory));
+  const { gone, doubted } = only ? { gone: [], doubted: new Set() } : goneSummaries(listings, known, memory);
+  run.removed = await deleteSummaries(gone);
   const times = (d: SummaryDocKey) => memory.failures.get(keyOf(d)) ?? 0;
   const todo = summariesToRead(listedSummaries(listings.byCollection), known)
     .filter((d) => !only || only.has(keyOf(d)))
@@ -272,12 +278,13 @@ export async function readSummaries(
   }
   if (!only) {
     for (const collection of Object.keys(listings.byCollection)) {
-      // What a failed listing left unread is still unread.
-      if (listings.errors.some((e) => e.collection === collection)) continue;
+      // What was unread before a listing that is not believed is still unread.
+      if (doubted.has(collection)) continue;
       const isUntried = (d: ListedSummary) => d.collection === collection && !run.read.includes(keyOf(d)) && !memory.failures.has(keyOf(d));
       memory.untried.set(collection, todo.filter(isUntried).length);
     }
     if (memory.untried.size > 0) run.left = [...memory.untried.values()].reduce((a, b) => a + b);
+    run.unreadIn = [...memory.untried].filter(([, n]) => n > 0).map(([collection]) => collection);
   }
   if (run.stored > 0) memory.told.delete("route");
   if (run.stored || run.removed) {

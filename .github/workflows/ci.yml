@@ -17,7 +17,9 @@ on:
   workflow_dispatch:
 
 # A new push supersedes the old run on the same ref. `main` is excluded from the
-# cancel so a merge always gets a complete result.
+# cancel, so a run that has started on it finishes. A merge can still lose its own
+# run: by default (`queue: single`) a group has one waiting run, and a newer one
+# takes its place.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

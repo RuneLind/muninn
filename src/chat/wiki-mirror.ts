@@ -14,6 +14,7 @@
 import { getLog } from "../logging.ts";
 import { toolLineText } from "../wiki/discuss-tool-line.ts";
 import { getThreadById, type Thread } from "../db/threads.ts";
+import { listAbandonedTurnMessages } from "../db/wiki-discuss-turns.ts";
 import { parseDiscussBody, type DiscussEngine, type DiscussMirrorFactory, type DiscussRefusal } from "../wiki/discuss-engine.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import { chatState } from "./state.ts";
@@ -27,6 +28,36 @@ export async function chatUsersFor(botName: string): Promise<{ id: string; name:
   return ((await loadChatConfig(botName))?.users ?? []).map((u) => ({ id: u.id, name: u.name }));
 }
 
+/** The turns this process mirrors and has not ended, by their question's message id. */
+const mirrored = new Set<string>();
+
+export function __forgetMirroredTurnsForTest(): void {
+  mirrored.clear();
+}
+
+/**
+ * Show the stored message of each turn that was closed as abandoned, as the
+ * turn's own end would have: its process died, so no mirror does it. Left out:
+ * a turn this process still runs (the machine slept past the bound) and ends
+ * itself, one whose end the conversation holds (under its stored id, or its
+ * turn when it could not be stored), and one whose thread has a later question
+ * that is already told: the message would stand below that question. The next
+ * read has it.
+ */
+export async function publishAbandonedTurns(turnIds: string[]): Promise<void> {
+  for (const m of await listAbandonedTurnMessages(turnIds)) {
+    const turnId = m.userMessageId;
+    if (!turnId || mirrored.has(turnId)) continue;
+    const convId = await chatState.botConversationId(m.userId, m.botName);
+    if (chatState.conversationOwner(convId) !== m.userId) continue;
+    const { messages } = chatState.getConversation(convId)!;
+    if (messages.some((held) => held.id === m.id || held.turnId === turnId)) continue;
+    if (messages.some((held) => m.laterQuestionIds.includes(held.id))) continue;
+    chatState.publishStreamClear(convId, m.threadId, turnId);
+    chatState.addMessage(convId, { id: m.id, timestamp: Date.now(), sender: "bot", text: formatAnswerHtml(m.content), threadId: m.threadId, model: m.model, turnId });
+  }
+}
+
 /** The mirror factory both entry points pass the engine. */
 export function chatWikiMirror(): DiscussMirrorFactory {
   return async ({ userId, botName, threadId }) => {
@@ -36,8 +67,10 @@ export function chatWikiMirror(): DiscussMirrorFactory {
     // nothing would take that text off the page again.
     let over = false;
     return {
+      abandoned: publishAbandonedTurns,
       userMessage: (m) => {
         turnId = m.id;
+        mirrored.add(m.id);
         chatState.addMessage(conv.id, { id: m.id, timestamp: m.createdAt, sender: "user", text: m.text, threadId });
       },
       delta: (text) => {
@@ -49,6 +82,7 @@ export function chatWikiMirror(): DiscussMirrorFactory {
       },
       answer: (m) => {
         over = true;
+        if (turnId) mirrored.delete(turnId);
         chatState.publishStreamClear(conv.id, threadId, turnId);
         chatState.addMessage(conv.id, {
           id: m.id ?? crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: formatAnswerHtml(m.text), threadId, model: m.model, turnId,

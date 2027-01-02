@@ -29,6 +29,7 @@ import { hivemindManager } from "./hivemind/manager.ts";
 import { researchMcpServer } from "./research/mcp-server.ts";
 import { inputScanBootLine } from "./chat/input-scan.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
+import { publishAbandonedTurns } from "./chat/wiki-mirror.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
 import { warnUnservedStartPages } from "./dashboard/routes/wiki-start-search.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
@@ -37,7 +38,7 @@ import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confir
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
 import { startStatusSweepLoop, stopStatusSweepLoop } from "./wiki/status-sweep/loop.ts";
 import { startSummaryPointsJob, stopSummaryPointsJob } from "./summaries/compare/job.ts";
-import { createSummaryJudge, routerAsk } from "./summaries/compare/judge.ts";
+import { askRefusal, createSummaryJudge, routerAsk } from "./summaries/compare/judge.ts";
 import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
@@ -209,7 +210,7 @@ if (wikiToolsRegistered(config.profile ?? resolveServingProfile())) {
 // now and every minute; the route lives in the `wiki` group, so only where it
 // is served (`src/dashboard/routes/wiki-discuss.ts`).
 if (wikiToolsRegistered(config.profile ?? resolveServingProfile())) {
-  startDiscussTurnSweep();
+  startDiscussTurnSweep(publishAbandonedTurns);
 }
 
 // GCS bucket mirrors feeding read-only wiki roots (fire-and-forget; every
@@ -414,7 +415,7 @@ if (statusSweepWikis.length) {
 // The points of every saved summary, and which of them the reader had before
 // (`src/summaries/compare/`): off unless the summarizer bot has `"summaryCompare": true`.
 const summarizerBot = resolveSummarizerBot(allBotConfigs);
-const judge = createSummaryJudge({ ask: routerAsk(summarizerBot), now: Date.now, botName: summarizerBot?.name });
+const judge = createSummaryJudge({ ask: routerAsk(summarizerBot), refusal: () => askRefusal(summarizerBot), now: Date.now, botName: summarizerBot?.name });
 if (startSummaryPointsJob(config, summarizerBot, { judge })) {
   log.info("Summary points job on (hourly, and within minutes of a save)");
 }
