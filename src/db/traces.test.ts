@@ -1050,7 +1050,7 @@ describe("traces", () => {
     test("includes scheduler_tick work-unit names alongside root names", async () => {
       const root = makeRootSpan({ name: "scheduler_tick", botName: "jarvis" });
       await saveSpan(root);
-      for (const name of ["watcher:email", "task:briefing", "goal_checkins"]) {
+      for (const name of ["watcher:email", "task:briefing", "goal_checkins", "failure_alerts"]) {
         await saveSpan({
           id: crypto.randomUUID(),
           traceId: root.traceId,
@@ -1073,6 +1073,7 @@ describe("traces", () => {
 
       const options = await getTraceFilterOptions();
       expect(options.types.sort()).toEqual([
+        "failure_alerts",
         "goal_checkins",
         "scheduler_tick",
         "task:briefing",

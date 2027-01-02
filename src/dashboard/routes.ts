@@ -23,7 +23,7 @@ import { firstWikiHasMap } from "./routes/wiki-page-map.ts";
 import { renderDayPage } from "./views/day-page.ts";
 import { getBotDefaultUser } from "../db/chat-preferences.ts";
 import { alertRefOf, setAlertDone } from "../db/done-alerts.ts";
-import { assembleDay, daySources } from "../today/day.ts";
+import { assembleDay, daySources, sharedWhileRunning } from "../today/day.ts";
 import { createShelf, wikiSearch } from "../today/shelf.ts";
 import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
 import { getAllWatchers } from "../db/watchers.ts";
@@ -98,6 +98,7 @@ export function createDashboardRoutes(config: Config): Hono {
   setHomeShowsDay(() => dayBot() !== null);
   setPageMapShown(firstWikiHasMap());
   const shelf = createShelf({ ...daySources, search: wikiSearch(config.knowledgeApiUrl) });
+  const lateWatchers = sharedWhileRunning(async () => (await getAllWatchers()).filter((w) => isWatcherStale(w, Date.now())).length);
   app.get("/", async (c) => {
     if (sessionRole(c) === "user") return c.redirect(startWikiHref(profile) ?? userLanding, 302);
     const asked = c.req.query("bot");
@@ -108,7 +109,7 @@ export function createDashboardRoutes(config: Config): Hono {
     const collection = (entry && !isReadonlyWikiRoot(entry.root) && entry.collections?.[0]) || null;
     const day = await assembleDay(
       { bot, collection, wanted: c.req.query("day"), now: Date.now(), newsDays: heldAlertDays(config) },
-      { ...daySources, shelf, lateWatchers: async () => (await getAllWatchers()).filter((w) => isWatcherStale(w, Date.now())).length },
+      { ...daySources, shelf, lateWatchers },
     );
     const { first, rest } = renderDayPage(day, { wiki: entry?.name ?? bot.name, owner: bot.name, bot: bot.name === asked ? asked : undefined });
     // Drawn before the first byte is sent, so an error in what needs no shelf is an ordinary error page.

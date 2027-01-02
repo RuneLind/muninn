@@ -2,7 +2,7 @@ import type { Api } from "grammy";
 import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { ScheduledTask } from "../types.ts";
-import { updateTaskLastRun } from "../db/scheduled-tasks.ts";
+import { computeNextRun, updateTaskLastRun } from "../db/scheduled-tasks.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { agentStatus, createProgressCallback, setConnectorInfo } from "../observability/agent-status.ts";
 import { backendConnector, callHaikuMessageWithFallback } from "../ai/haiku-direct.ts";
@@ -10,6 +10,7 @@ import { resolveConnector } from "../ai/connector.ts";
 import { buildBriefingPrompt } from "./briefing-prompt.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
+import { showsNothing } from "../bot/telegram-format.ts";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { attachToolSpans } from "../core/tool-spans.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
@@ -19,9 +20,49 @@ import { loggedError, loggedTitle } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "task-executor");
 
-export async function runScheduledTasksFromList(api: Api, config: Config, botConfig: BotConfig, dueTasks: ScheduledTask[], traceContext?: TraceContext): Promise<void> {
+/** A message that is out: its task as it was read, when it was sent, and the next time after it. */
+interface Sent { task: ScheduledTask; at: number; nextAt?: number }
+
+/** Messages whose next time could not be written. Until that time the next tick writes it and sends nothing. */
+const unstamped = new Map<string, Sent>();
+
+/** What the owner can change, and the time the task was due. */
+const asRead = (t: ScheduledTask) =>
+  JSON.stringify([t.nextRunAt, t.title, t.taskType, t.prompt, t.scheduleHour, t.scheduleMinute, t.scheduleDays, t.scheduleIntervalMs, t.timezone]);
+
+/** Whether this due message is out already. Then its next time is written again. */
+async function sentBefore(task: ScheduledTask, tag: string): Promise<boolean> {
+  const before = unstamped.get(task.id);
+  if (!before) return false;
+  if (asRead(before.task) !== asRead(task) || Date.now() >= (before.nextAt ?? Infinity)) {
+    unstamped.delete(task.id);
+    return false;
+  }
+  await stampSent(before, tag);
+  return true;
+}
+
+/** Never throws: Telegram has the message, so an error here must not lead to a second one. Returns it as text. */
+async function stampSent(sent: Sent, tag: string): Promise<string | undefined> {
+  const { task, at } = sent;
+  unstamped.set(task.id, sent);
+  try {
+    sent.nextAt ??= computeNextRun(task).getTime(); // throws on a time zone that is none
+    await updateTaskLastRun(task, { at, nextAt: sent.nextAt });
+    unstamped.delete(task.id);
+  } catch (err) {
+    log.error("Scheduled task {taskId} sent, but its next time could not be written, will try again: {error}", { botName: tag, taskId: task.id, error: loggedError(err) });
+    return `sent, but its next time is not written: ${errText(err)}`;
+  }
+}
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** `byHand`: the owner pressed Run, so each task is sent, also one whose last message is out. */
+export async function runScheduledTasksFromList(api: Api, config: Config, botConfig: BotConfig, dueTasks: ScheduledTask[], traceContext?: TraceContext, { byHand = false } = {}): Promise<void> {
   const tag = botConfig.name;
   for (const task of dueTasks) {
+    if (!byHand && (await sentBefore(task, tag))) continue;
     let requestId: string | undefined;
     // Per-task child tracer under the scheduler_tick trace — mirrors the watcher
     // runner's `watcher:<type>` span (child of the tick root). Absent when the
@@ -50,16 +91,22 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       agentStatus.set("sending_telegram", task.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
       const telegramMessageId = await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: loggedTitle(task.title, task.id) });
-      const threadId = await getActiveThreadId(task.userId, tag);
-      await saveMessage({
-        userId: task.userId, botName: tag, role: "assistant", content: markdown,
-        source: `task:${task.taskType}`, platform: "telegram", threadId,
-        telegramChatId: task.userId, telegramMessageId,
-      });
-      await updateTaskLastRun(task);
+      const failures = [await stampSent({ task, at: Date.now() }, tag)].filter((text) => text !== undefined);
+      try {
+        const threadId = await getActiveThreadId(task.userId, tag);
+        await saveMessage({
+          userId: task.userId, botName: tag, role: "assistant", content: markdown,
+          source: `task:${task.taskType}`, platform: "telegram", threadId,
+          telegramChatId: task.userId, telegramMessageId,
+        });
+      } catch (err) {
+        log.error("Scheduled task {taskId} sent, but not saved: {error}", { botName: tag, taskId: task.id, error: loggedError(err) });
+        failures.push(`sent, but not saved: ${errText(err)}`);
+      }
+      const status = failures.length > 0 ? "error" : "ok";
       // traceId gives the ring-sourced Recent card its trace click-through,
       // same as the watcher runner's completeRequest.
-      agentStatus.completeRequest(requestId, { traceId: tt?.traceId, ...meta });
+      agentStatus.completeRequest(requestId, { status, traceId: tt?.traceId, ...meta });
       agentStatus.set("idle");
       activityLog.push(
         "system",
@@ -72,15 +119,17 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       // `claude`/haiku token attrs land on this span for /traces. task:% is
       // deliberately NOT added to getRecentAgentTraces, whose rows have no way to
       // dedupe against the ring.
-      if (tt) finishAgentRunTrace(tt, run, "ok", { taskType: task.taskType, ...meta });
+      if (tt) finishAgentRunTrace(tt, run, status, { taskType: task.taskType, ...meta, ...(failures.length > 0 && { error: failures.join("\n") }) });
     } catch (err) {
       if (requestId) agentStatus.clearRequest(requestId);
       agentStatus.set("idle");
       // Settle the task span on failure so it never leaks unfinished.
-      if (tt) finishAgentRunTrace(tt, run, "error", { ...spent, error: err instanceof Error ? err.message : String(err) });
+      if (tt) finishAgentRunTrace(tt, run, "error", { ...spent, error: errText(err) });
       log.error("Failed to execute scheduled task {taskId}: {error}", { botName: tag, taskId: task.id, error: loggedError(err) });
 
-      // Still advance schedule to prevent infinite retry storms (same pattern as watchers)
+      // Still advance schedule to prevent infinite retry storms (same pattern as watchers), except
+      // when the next time after an earlier message waits to be written: the next tick does that.
+      if (unstamped.has(task.id)) continue;
       try {
         await updateTaskLastRun(task);
       } catch (updateErr) {
@@ -180,6 +229,8 @@ async function runHaikuTask(
   };
 }
 
+const BLANK_BRIEFING = "the model gave a blank answer";
+
 async function generateBriefing(task: ScheduledTask, config: Config, botConfig: BotConfig, requestId: string, tracer?: Tracer): Promise<TaskResult> {
   const t0 = performance.now();
   const connectorType = botConfig.connector ?? "claude-cli";
@@ -187,6 +238,7 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
   // BEFORE the span is opened, ending an unstarted span throws (Timing.end), which
   // would swallow the fallback path. Only end what we started.
   let claudeStarted = false;
+  let spent: TaskResult["meta"] = {};
 
   try {
     const { systemPrompt, userPrompt, meta } = await buildBriefingPrompt(
@@ -207,6 +259,19 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
     claudeStarted = true;
     const result = await resolveConnector(botConfig)(userPrompt, config, botConfig, systemPrompt, createProgressCallback(requestId, "running_task"));
     const toolCount = result.toolCalls?.length ?? 0;
+    const blank = showsNothing(result.result);
+    // NB: do NOT add `connector` to this briefing task-span meta — the nested
+    // `claude` child span owns it. Stamping it here too would make the
+    // read-side walk's connector-bearing token sum double-count briefing
+    // tokens (parent + child both counted).
+    spent = {
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      numTurns: result.numTurns,
+      toolCount,
+      model: result.model,
+      costUsd: result.costUsd,
+    };
     tracer?.end("claude", {
       model: result.model,
       inputTokens: result.inputTokens,
@@ -214,9 +279,11 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
       numTurns: result.numTurns,
       costUsd: result.costUsd,
       toolCount,
-    });
+      ...(blank && { error: BLANK_BRIEFING }),
+    }, blank ? "error" : "ok");
     claudeStarted = false;
     if (tracer) await attachToolSpans(tracer, result.toolCalls, !!config.tracingCaptureToolOutputs);
+    if (blank) throw new Error(BLANK_BRIEFING);
 
     const totalMs = Math.round(performance.now() - t0);
     log.info("Briefing generated in {ms}ms (model: {model}, input: {input}, output: {output}, turns: {turns})", {
@@ -226,18 +293,7 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
 
     return {
       markdown: result.result.trim(),
-      // NB: do NOT add `connector` to this briefing task-span meta — the nested
-      // `claude` child span owns it. Stamping it here too would make the
-      // read-side walk's connector-bearing token sum double-count briefing
-      // tokens (parent + child both counted).
-      meta: {
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        numTurns: result.numTurns,
-        toolCount,
-        model: result.model,
-        costUsd: result.costUsd,
-      },
+      meta: spent,
     };
   } catch (err) {
     if (claudeStarted) tracer?.end("claude", { error: err instanceof Error ? err.message : String(err) }, "error");
@@ -245,7 +301,7 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
     const timeOfDay = task.scheduleHour < 12 ? "morning" : task.scheduleHour < 17 ? "afternoon" : "evening";
     return {
       markdown: `**Good ${timeOfDay}!**\nI wasn't able to generate your full briefing this time. Check back later!`,
-      meta: {},
+      meta: spent,
     };
   }
 }

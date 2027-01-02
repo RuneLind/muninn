@@ -27,11 +27,12 @@ describe("getLedgerRuns", () => {
     await span("claude", { parent: watcher });
     await span("task:briefing", { parent: tick, agoMs: 4 * HOUR });
     await span("alert_digests", { parent: tick, agoMs: 3 * HOUR });
+    await span("failure_alerts", { parent: tick, agoMs: 3 * HOUR - 1000 });
     await span("goal_reminders", { parent: tick });
     await span("goal_checkins", { parent: tick });
     await span("goal_reminder", { agoMs: 2 * HOUR });
     await span("task:briefing", { parent: await span("work-map", { agoMs: HOUR }) });
-    expect(await names()).toEqual(["watcher:email", "task:briefing", "alert_digests", "goal_reminder", "work-map"]);
+    expect(await names()).toEqual(["watcher:email", "task:briefing", "alert_digests", "failure_alerts", "goal_reminder", "work-map"]);
   });
 
   test("the window goes by when the job started, also when its round started before", async () => {

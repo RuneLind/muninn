@@ -13,10 +13,11 @@ import { testTempDirSync } from "../test/temp-dir.ts";
 import { fixtureTheme, fixtureThemeMap } from "../test/theme-map-fixture.ts";
 import type { WikiIndex } from "../wiki/store.ts";
 import type { ShelfAsk } from "./shelf.ts";
-import { assembleDay, rememberVectors, type DayRequest, type DaySources } from "./day.ts";
+import { assembleDay, rememberVectors, sharedWhileRunning, type DayRequest, type DaySources } from "./day.ts";
 
 const oslo = (text: string, offset = "+02:00") => Date.parse(`${text}:00${offset}`);
 const NOW = oslo("2026-06-10T14:00");
+const DAY = 24 * 3_600_000;
 
 type Lines = Record<number, string[]>;
 interface World extends Partial<DaySources> {
@@ -64,6 +65,8 @@ const alert = (over: Partial<QueuedAlert>): QueuedAlert => ({
 const VECTORS: Record<string, number[]> = { Cranes: [1, 0, 0], Tides: [0, 1, 0], Lamps: [0, 0, 1] };
 const post = (headline: string, over: Partial<QueuedAlert> = {}) => alert({ headline, url: `https://x.com/keeper${ids}/status/${ids + 100}`, score: 0.5, ...over });
 
+const mailAlert = (sender: string | null, subject: string | null, over: Partial<QueuedAlert> = {}) => alert({ watcherType: "email", sender, subject, ...over });
+
 describe("which day", () => {
   const today = saved("Cranes");
   test("today once something saved today has a page, else yesterday", async () => {
@@ -82,6 +85,72 @@ describe("which day", () => {
     expect(await day({}, { wanted: "2026-06-10" })).toMatchObject({ today: true, previous: "2026-06-09", next: null });
     expect(await day({}, { wanted: "2026-06-09" })).toMatchObject({ today: false, next: { day: "2026-06-10", today: true } });
     expect(await day({}, { wanted: "2026-03-01" })).toMatchObject({ previous: "2026-02-28", next: { day: "2026-03-02", today: false } });
+  });
+});
+
+describe("what came today, on yesterday's page", () => {
+  const at = (time: string) => oslo(`2026-06-10T${time}`);
+  const storm = mailAlert("Ann", "Storm", { urgency: "high", queuedAt: at("08:00") });
+  const came = async (w: World, over: Partial<DayRequest> = {}) => {
+    const { day: shown, cameToday } = await day(w, over);
+    return [shown, cameToday && [cameToday.urgent, cameToday.mails, cameToday.others]];
+  };
+  test("an urgent mail of this morning is counted until a save of today has its page, and only when no day was asked for", async () => {
+    const queued = [storm];
+    expect(await came({ queued }, { now: at("10:00") })).toEqual(["2026-06-09", [1, 0, 0]]);
+    expect(await came({ queued, rows: [saved("Cranes", { status: "draft", addedAt: at("11:00") })] }, { now: at("11:05") })).toEqual(["2026-06-09", [1, 0, 0]]);
+    expect(await came({ queued, rows: [saved("Cranes", { addedAt: at("11:00") })], pages: page("Cranes") }, { now: at("12:05") })).toEqual(["2026-06-10", null]);
+    expect(await came({ queued }, { wanted: "2026-06-09" })).toEqual(["2026-06-09", null]);
+    expect(await came({ queued }, { wanted: "2026-06-10" })).toEqual(["2026-06-10", null]);
+    expect(await came({ queued }, { wanted: "tomorrow" })).toEqual(["2026-06-09", [1, 0, 0]]);
+  });
+  const everyKind: World = {
+    queued: [
+      storm, mailAlert("Ann", "Berth 4"), mailAlert("Bo", "Berth 5", { id: 801 }), alert({ watcherType: "news", watcherName: "News", body: "One." }), alert({ id: 802, watcherType: "news", watcherName: "News", body: "Two." }),
+      mailAlert("GitHub <notifications@github.com>", "[quay/harbour] Run failed: CI - main (abc1234)"), post("Tides: high"), alert({ body: "a block" }), alert({ watcherType: "anthropic", headline: "Overview" }),
+      mailAlert("Cy", "Of yesterday", { queuedAt: NOW - DAY }), post("Cranes: of yesterday", { queuedAt: NOW - DAY }),
+    ],
+    sent: [
+      { id: "m1", watcherType: "email", content: "Mail\n 🔴 **Fra:** Di — Flood\n\n 🔴 **Fra:** Ed — Fire\n\n **Fra:** Fi — Calm", createdAt: at("09:00") }, { id: "m2", watcherType: "x", content: "X\n One", createdAt: at("09:00") },
+      { id: "m3", watcherType: "email", content: "Mail\n **Fra:** Gi — Of yesterday too", createdAt: NOW - DAY },
+    ],
+    doneAlerts: async () => ["held:801", "held:802", "sent:m1:1"],
+  };
+  test("it is what today's own page lists, without what is done, failed test runs and news; and the shown day has none of it", async () => {
+    const { alerts: today } = await day(everyKind, { wanted: "2026-06-10" });
+    expect([today.urgent.length, today.mails.length, today.others.length, today.failedRuns]).toEqual([2, 2, 1, 1]);
+    expect(await came(everyKind)).toEqual(["2026-06-09", [2, 2, 1]]);
+    const { shelf: _a, cameToday: _b, ...shown } = await day(everyKind);
+    const { shelf: _c, cameToday: _d, ...asked } = await day(everyKind, { wanted: "2026-06-09" });
+    expect(shown).toEqual(asked);
+    expect([shown.news!.fresh.map((s) => s.headline), shown.alerts.mails.map((m) => m.text)]).toEqual([["Cranes: of yesterday"], ["Of yesterday", "Of yesterday too"]]);
+  });
+  test("one that is done, only failed test runs, or only news: nothing came", async () => {
+    const nothing: Awaited<ReturnType<typeof came>> = ["2026-06-09", [0, 0, 0]];
+    expect(await came({ queued: [{ ...storm, id: 803 }], doneAlerts: async () => ["held:803"] })).toEqual(nothing);
+    expect(await came({ queued: [everyKind.queued![5]!] })).toEqual(nothing);
+    expect(await came({ queued: everyKind.queued!.slice(6) })).toEqual(nothing);
+  });
+  test("the day changes at the owner's midnight", async () => {
+    const [late, early] = [mailAlert("Ann", "Late", { queuedAt: oslo("2026-06-09T23:55") }), mailAlert("Bo", "Early", { queuedAt: oslo("2026-06-10T00:05") })];
+    const w = { queued: [late, early] };
+    expect(await came(w, { now: oslo("2026-06-10T00:10") })).toEqual(["2026-06-09", [0, 1, 0]]);
+    expect(await came({ queued: [late] }, { now: oslo("2026-06-09T23:58") })).toEqual(["2026-06-08", [0, 1, 0]]);
+    expect(await came(w, { now: oslo("2026-06-10T23:50") })).toEqual(["2026-06-09", [0, 1, 0]]);
+  });
+  test("what could be read is counted, and a bot with no default user has nothing of today", async () => {
+    const broken = async () => { throw new Error("away"); };
+    expect(await came({ ...everyKind, alerts: broken })).toEqual(["2026-06-09", [1, 1, 0]]);
+    expect(await came({ ...everyKind, alerts: broken, sentAtOnce: broken })).toEqual(["2026-06-09", [0, 0, 0]]);
+    expect(await came({ ...everyKind, owner: broken })).toEqual(["2026-06-09", [0, 0, 0]]);
+    expect(await came({ ...everyKind, doneAlerts: broken })).toEqual(["2026-06-09", [3, 3, 2]]);
+    expect(await came({ ...everyKind, owner: async () => ({ userId: null, timeZone: "Europe/Oslo" }) })).toEqual(["2026-06-09", null]);
+  });
+  test("a story of eight days ago is told for yesterday and new today", async () => {
+    const line = post("Cranes: first", { queuedAt: oslo("2026-06-02T12:00"), placement: "line" });
+    const told = async (queuedAt: number, over: World) => (await day({ queued: [line, post("Cranes: again", { queuedAt })], ...over })).news!.told.length;
+    expect(await told(NOW - DAY, {})).toBe(1);
+    expect(await told(NOW, { rows: [saved("Cranes")], pages: page("Cranes") })).toBe(0);
   });
 });
 
@@ -258,8 +327,6 @@ describe("what was saved", () => {
     }
   });
 });
-
-const mailAlert = (sender: string | null, subject: string | null, over: Partial<QueuedAlert> = {}) => alert({ watcherType: "email", sender, subject, ...over });
 
 describe("the news", () => {
   const news = async (queued: QueuedAlert[], over: World = {}) => (await day({ queued, ...over }, { wanted: "2026-06-10" })).news!;
@@ -516,22 +583,115 @@ describe("a source that fails costs its own part", () => {
     expect(log).toContain("could not be read: Error 57014");
     expect(log).not.toContain(SECRET);
   });
-  test.each(cases)("%s, which has not answered after four seconds, and the log says so", async (source, gone) => {
+  /** The day, and after how many ms of a stopped clock it was there. */
+  const timed = async (w: World, over: Partial<DayRequest> = {}, shelf = false) => {
+    jest.useFakeTimers();
+    let done = false;
+    const got = day(w, over).then(async (d) => ({ ...d, older: shelf ? await d.shelf : null })).finally(() => (done = true));
+    const settle = async () => { for (let i = 0; i < 300; i++) await Promise.resolve(); };
+    let ms = 0;
+    for (await settle(); !done && ms < 30_000; ms += 50) {
+      jest.advanceTimersByTime(50);
+      await settle();
+    }
+    if (!done) throw new Error("there is no page after 30 seconds");
+    return { ms, day: await got };
+  };
+  const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+  /** The source `name` of `w` as it is, but `ms` later. */
+  const slow = (w: World, name: keyof DaySources, ms: number): World => {
+    const real = world(w)[name] as (...args: unknown[]) => unknown;
+    return { ...w, [name]: async (...args: unknown[]) => after(ms, await real(...args)) };
+  };
+  const ends = { owner: 3_500, page: 5_000, slides: 5_000, drafts: 5_000, failedRuns: 5_000, lateWatchers: 5_000 } as Record<string, number>;
+
+  test.each(cases)("%s, which never answers: the page goes on without it, and the log says so", async (source, gone) => {
     const log = await loggedOn("default", async () => {
-      jest.useFakeTimers();
-      let done = false;
-      const got = day({ ...full, [source]: never }, { wanted: "2026-06-10" }).finally(() => (done = true));
-      const settle = async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); };
-      await settle();
-      jest.advanceTimersByTime(3_999);
-      await settle();
-      expect(done).toBe(false);
-      jest.advanceTimersByTime(1);
-      await settle();
-      expect(done).toBe(true);
-      expect(unread(await got)).toEqual([...gone]);
+      const got = await timed({ ...full, [source]: never }, { wanted: "2026-06-10" });
+      expect([got.ms, unread(got.day)]).toEqual([ends[source] ?? 4_500, [...gone]]);
     });
     expect(log).toContain("could not be read: Error late");
+  });
+  test("when none of them answers the page is there within five seconds", async () => {
+    const all = Object.fromEntries(["owner", "saves", "alerts", "sentAtOnce", "doneAlerts", "drafts", "failedRuns", "lateWatchers", "themeMap", "page", "slides", "embed"].map((k) => [k, never]));
+    for (const wanted of [undefined, "2026-06-10"]) {
+      const got = await timed(all, { wanted });
+      expect(got.ms).toBe(5_000);
+      expect(unread(got.day)).toHaveLength(8);
+    }
+    // The database answers, and the disk and the model do not.
+    const files = await timed({ ...full, rows: [saved("Cranes"), saved("Tides", { addedAt: NOW - DAY })], queued: [post("Tides: high", { queuedAt: NOW - DAY }), post("Cranes: up", { queuedAt: NOW - DAY })], page: never, slides: never, embed: never });
+    expect(files.ms).toBe(5_000);
+    expect(files.day).toMatchObject({ day: "2026-06-09", news: { compared: false, fresh: { length: 2 } }, saves: { also: [{ noPage: "gone" }] } });
+  });
+  describe("one that takes three seconds loses nothing", () => {
+    const yesterday = { rows: [saved("Lamps", { addedAt: NOW - DAY }), saved("Tides", { status: "draft" })], queued: [post("Tides: high", { queuedAt: NOW - DAY }), mailAlert("Ann", "Berth 4", { queuedAt: NOW - DAY }), mailAlert("Bo", "Storm", { urgency: "high" })], sent: [{ id: "m", watcherType: "email", content: "Mail\n One", createdAt: NOW - DAY }] };
+    const today = { ...yesterday, rows: [saved("Cranes"), ...yesterday.rows] };
+    const pages = { ...page("Cranes"), ...page("Lamps") };
+    const slidesOf = { Cranes_____: { 5: ["Low tide", "one"] }, Lamps______: { 5: ["Low tide", "one"] }, Tides______: { 5: ["Low tide", "one"] } };
+    const names = ["owner", "saves", "page", "slides", "alerts", "sentAtOnce", "doneAlerts", "drafts", "failedRuns", "lateWatchers", "themeMap"] as const;
+    test.each(names)("%s", async (name) => {
+      for (const over of [yesterday, today]) {
+        const w: World = { ...over, pages, slidesOf, waiting: ["a.md"], failedRuns: async () => 2, lateWatchers: async () => 1, doneAlerts: async () => ["sent:m:0"] };
+        const { shelf: _, ...quick } = await day(w);
+        const got = await timed(slow(w, name, 3_000));
+        expect(got.ms).toBe(3_000);
+        expect(got.day).toMatchObject(quick);
+      }
+    });
+  });
+  const ALERTS = ["alerts", "sentAtOnce", "doneAlerts"] as const;
+  const COUNTS = ["drafts", "failedRuns", "lateWatchers"] as const;
+  test("the owner is asked for first, then the saves, the mails and the counts, and what is late holds up the rest only for a time", async () => {
+    /** When each was asked for, in ms, when all take 100 but for the owner, and for `late`, which never answer. */
+    const asked = async (late: readonly string[], ownerMs = 100) => {
+      const at: [string, number][] = [];
+      const w = Object.fromEntries((["owner", "saves", ...ALERTS, ...COUNTS] as const).map((name) => [name, async (...args: unknown[]) => {
+        at.push([name, performance.now()]);
+        return late.includes(name) ? never() : after(name === "owner" ? ownerMs : 100, await (world(full)[name] as (...args: unknown[]) => unknown)(...args));
+      }]));
+      const lost = unread((await timed(w)).day);
+      return { ...Object.fromEntries(at.map(([name, ms]) => [name, Math.round(ms - at[0]![1])])), lost };
+    };
+    const from = (saves: number, alerts: number, counts: number) => ({ owner: 0, saves, ...Object.fromEntries([...ALERTS.map((name) => [name, alerts]), ...COUNTS.map((name) => [name, counts])]) });
+    expect(await asked([])).toEqual({ ...from(100, 200, 300), lost: [] });
+    expect(Object.keys(await asked([]))).toEqual(["owner", "saves", ...ALERTS, "lateWatchers", "drafts", "failedRuns", "lost"]);
+    expect(await asked([], 3_000)).toEqual({ ...from(3_000, 3_100, 3_200), lost: [] });
+    expect(await asked(["owner"])).toEqual({ ...Object.fromEntries([["owner", 0], ["saves", 3_500], ...COUNTS.map((name) => [name, 3_600] as const)]), lost: ["news", "heldUnread", "sentUnread", "doneUnread"] });
+    expect(await asked(["saves"])).toEqual({ ...from(100, 2_400, 2_500), lost: ["saves"] });
+    expect(await asked(["saves"], 3_000)).toEqual({ ...from(3_000, 3_250, 3_350), lost: ["saves"] });
+    expect(await asked(["alerts"])).toEqual({ ...from(100, 200, 450), lost: ["news", "heldUnread"] });
+    expect(await asked(["sentAtOnce"])).toEqual({ ...from(100, 200, 450), lost: ["sentUnread"] });
+    expect(await asked(["doneAlerts"])).toEqual({ ...from(100, 200, 450), lost: ["doneUnread"] });
+  });
+  test("the held alerts, those sent at once and the marks can be slow at the same time", async () => {
+    const got = await timed(ALERTS.reduce((w, name) => slow(w, name, 3_000), full));
+    expect([got.ms, unread(got.day)]).toEqual([3_000, []]);
+  });
+  test("the owner and the saves can be slow at the same time, and the saves are those of the day in the owner's time zone", async () => {
+    const zones = [["Pacific/Kiritimati", "+14:00", "2026-06-10T00:30"], ["Etc/GMT+12", "-12:00", "2026-06-10T23:30"]] as const;
+    for (const [timeZone, offset, now] of zones) {
+      const at = (name: string, time: string) => saved(name, { addedAt: oslo(time, offset) });
+      const names = ["Old", "Before", "First", "Last"];
+      const w: World = {
+        owner: async () => ({ userId: "u1", timeZone }), pages: Object.assign({}, ...names.map((n) => page(n))),
+        rows: [at("Old", "2026-05-20T00:01"), at("Before", "2026-06-08T23:59"), at("First", "2026-06-09T00:01"), at("Last", "2026-06-09T23:59"), at("New", "2026-06-10T00:01")],
+      };
+      for (const [wanted, shown] of [[undefined, ["First", "Last"]], ["2026-06-09", ["First", "Last"]], ["2026-06-08", ["Before"]], ["2026-05-20", ["Old"]], ["2099-01-01", ["New as it was called"]]] as const) {
+        const { saves } = (await timed(slow(slow(w, "owner", 2_000), "saves", 2_000), { wanted, now: oslo(now, offset) })).day;
+        expect([timeZone, wanted, saves && [saves.lead, ...saves.also].flatMap((s) => s?.title ?? []).sort()]).toEqual([timeZone, wanted, [...shown]]);
+      }
+    }
+  });
+  test("the page from the shelf has what is left of the five seconds, and half a second when nothing is", async () => {
+    const found = { relPath: "sources/Old.md", url: "https://example.com/old", saved: "2026-02-01", because: null, page: { text: "Old.", slide: null, title: "Old" } };
+    const shelf = (ms: number) => (() => after(ms, found)) as unknown as DaySources["shelf"];
+    const wanted = { wanted: "2026-06-10" };
+    expect((await timed({ ...full, shelf: shelf(3_000) }, wanted, true)).day.older).toMatchObject({ title: "Old" });
+    expect(await timed({ ...full, shelf: never }, wanted, true)).toMatchObject({ ms: 5_000, day: { older: null } });
+    const late = (ms: number) => timed({ ...full, shelf: shelf(ms), slides: never }, wanted, true);
+    expect(await late(400)).toMatchObject({ ms: 5_400, day: { older: { title: "Old" } } });
+    expect(await late(600)).toMatchObject({ ms: 5_500, day: { older: null } });
   });
   test("all of them, with no day asked for, and the saves are asked for once", async () => {
     let asked = 0;
@@ -664,5 +824,41 @@ describe("a headline's vector", () => {
     fails = false;
     expect((await both()).map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
     expect(asked).toBe(2);
+  });
+});
+
+describe("a count that is shared", () => {
+  afterEach(() => void jest.useRealTimers());
+  test("a count that runs is shared by all who ask, and is made again afterwards, also after an error", async () => {
+    let made = 0;
+    let fails = false;
+    const count = sharedWhileRunning(async () => { const nth = ++made; await Promise.resolve(); if (fails) throw new Error("away"); return nth; });
+    expect(await Promise.all([count(), count()])).toEqual([1, 1]);
+    fails = true;
+    expect((await Promise.allSettled([count(), count()])).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    fails = false;
+    expect(await count()).toBe(3);
+  });
+  test("a count that runs for four seconds is asked for once more, not twice, and its late answer leaves the newer one shared", async () => {
+    jest.useFakeTimers();
+    const answers: ((n: number) => void)[] = [];
+    const count = sharedWhileRunning(() => new Promise<number>((resolve) => answers.push(resolve)));
+    const asked = async (ms: number) => { jest.advanceTimersByTime(ms); const answer = count(); return [answers.length, answer] as const; };
+    const old = [count(), (await asked(3_950))[1]];
+    expect(answers).toHaveLength(1);
+    const [made, newer] = await asked(50);
+    expect(made).toBe(2);
+    const [most, third] = await asked(3_950);
+    expect([most, (await asked(50))[0]]).toEqual([2, 2]);
+    answers[0]!(1);
+    expect(await Promise.all(old)).toEqual([1, 1]);
+    const [again, newest] = await asked(0);
+    expect(again).toBe(3);
+    answers[1]!(2);
+    expect(await Promise.all([newer, third])).toEqual([2, 2]);
+    const [still, same] = await asked(0);
+    expect(still).toBe(3);
+    answers[2]!(3);
+    expect(await Promise.all([newest, same])).toEqual([3, 3]);
   });
 });

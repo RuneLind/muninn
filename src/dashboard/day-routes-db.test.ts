@@ -6,15 +6,18 @@ import path from "node:path";
 import { Hono } from "hono";
 import * as embeddings from "../ai/embeddings.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
+import { discoverAllBots } from "../bots/config.ts";
 import type { Config } from "../config.ts";
-import { setBotDefaultUser } from "../db/chat-preferences.ts";
-import { getDb } from "../db/client.ts";
+import { getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
+import * as client from "../db/client.ts";
 import { saveMessage } from "../db/messages.ts";
 import { _resetSnapshotForTests } from "../db/role-overrides.ts";
 import { saveSpan, updateSpan } from "../db/traces.ts";
-import { saveWatcher } from "../db/watchers.ts";
+import { getUserSettings } from "../db/user-settings.ts";
+import { getAllWatchers, saveWatcher } from "../db/watchers.ts";
 import { insertWikiProposal, type InsertWikiProposalParams } from "../db/wiki-proposals.ts";
 import { makeMessage, makeWatcher } from "../test/fixtures.ts";
+import { holdLock, within } from "../test/held-lock.ts";
 import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -27,9 +30,11 @@ import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
 import { assembleAttention } from "./home-attention.ts";
 import { createDashboardRoutes } from "./routes.ts";
+import { __setBotsForTest } from "./routes/wiki-gardener-routes.ts";
 import { renderNav } from "./views/shared-styles.ts";
 
 setupTestDb();
+const { getDb } = client;
 
 let bots: string;
 const wikis = testTempDirSync(path.join(tmpdir(), "muninn-day-wikis-"));
@@ -395,11 +400,157 @@ describe("the real sources", () => {
     await getDb()`INSERT INTO user_settings (user_id, timezone) VALUES ('u1', 'Pacific/Auckland')`;
     expect(await daySources.owner("harbour")).toEqual({ userId: "u1", timeZone: "Pacific/Auckland" });
   });
+  test("the owner is one query, with what the two queries for the user and for their settings give", async () => {
+    await getDb()`INSERT INTO user_settings (user_id, timezone) VALUES ('u1', 'Pacific/Auckland'), ('u2', 'Harbour/Quay'), ('u3', ''), ('', 'Asia/Kolkata')`;
+    const got: unknown[] = [];
+    for (const pinnedUserId of [null, "u1", "nobody"]) {
+      __setAuthPolicyForTest({ authenticating: pinnedUserId !== null, mode: pinnedUserId === null ? "off" : "local", pinnedUserId });
+      for (const stored of [null, "u1", "u2", "u3", "u4", ""]) {
+        await getDb()`DELETE FROM bot_default_user`;
+        await setBotDefaultUser("meadow", "u1");
+        if (stored !== null) await setBotDefaultUser("harbour", stored);
+        const userId = await getBotDefaultUser("harbour");
+        const two = { userId, timeZone: userId === null ? "Europe/Oslo" : (await getUserSettings(userId)).timezone };
+        const queries = spyOn(client, "getDb");
+        const owner = await daySources.owner("harbour");
+        const asked = queries.mock.calls.length;
+        queries.mockRestore();
+        expect([pinnedUserId, stored, asked, owner]).toEqual([pinnedUserId, stored, 1, two]);
+        got.push(Object.values(owner).join(" "));
+      }
+    }
+    expect(got.slice(0, 7)).toEqual([" Europe/Oslo", "u1 Pacific/Auckland", "u2 Harbour/Quay", "u3 ", "u4 Europe/Oslo", " Europe/Oslo", "u1 Pacific/Auckland"]);
+  });
+  describe("while tables do not answer", () => {
+    const FIRST = ["owner", "saves", "alerts", "sentAtOnce", "doneAlerts"] as const;
+    const lateWatchers = days.sharedWhileRunning(async () => (await getAllWatchers()).length);
+    const load = (over: Partial<days.DaySources> = {}) => {
+      const counting = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()] as const;
+      const real: days.DaySources = {
+        ...daySources, shelf: async () => null,
+        failedRuns: () => (counting[0].resolve(null), daySources.failedRuns()),
+        lateWatchers: () => (counting[1].resolve(null), lateWatchers()),
+        drafts: (bot) => { const answer = daySources.drafts(bot); counting[2].resolve(answer); return answer; },
+        ...over,
+      };
+      const answers = FIRST.map(() => Promise.withResolvers<unknown>());
+      const sources = { ...real, ...Object.fromEntries(FIRST.map((name, i) => [name, (...args: unknown[]) => {
+        const answer = (real[name] as (...args: unknown[]) => Promise<unknown>)(...args);
+        answers[i]!.resolve(answer);
+        return answer;
+      }])) };
+      const page = days.assembleDay({ bot: { name: "harbour", wikiDir: path.join(wikis, "harbour") }, collection: null, now: Date.parse("2026-06-10T12:00:00Z"), newsDays: 90 }, sources);
+      return { page, onlyTheTwoHang: Promise.all(counting.map((c) => c.promise)), answered: async (names: readonly string[] = FIRST, ms = 1_000) => (await Promise.all(answers.map(async ({ promise }, i) => (!names.includes(FIRST[i]!) || (await within(promise, ms)).state === "resolved" ? [] : [FIRST[i]!])))).flat() };
+    };
+    const whole = { saves: { also: [{}] }, news: { fresh: [] }, failedRuns: 0, lateWatchers: 0, alerts: { mails: [{ text: "Berth 4" }], heldUnread: false, sentUnread: false, doneUnread: false } };
+    beforeEach(async () => {
+      await setBotDefaultUser("harbour", "u1");
+      await seed("harbour", "2026-06-09");
+      await getDb()`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, subject, urgency, body, queued_at) VALUES ('harbour', 'u1', 'email', 'Mail', 'm1', 'Berth 4', 'low', '', '2026-06-09T12:00:00Z')`;
+      // Only when all five connections are open does a new query go behind one that hangs.
+      await Promise.all(Array.from({ length: 5 }, () => getDb()`SELECT pg_sleep(0.05)`));
+    });
+    test("two of them cost neither the owner, the saves nor the mails, at three loads within the same silence", async () => {
+      const lock = await holdLock("traces, watchers");
+      const loads: ReturnType<typeof load>[] = [];
+      try {
+        for (const nth of [1, 2, 3]) {
+          const { answered, onlyTheTwoHang } = (loads.push(load()), loads.at(-1)!);
+          // Named are those that had no answer after a second.
+          expect([nth, await answered()]).toEqual([nth, []]);
+          await onlyTheTwoHang;
+        }
+      } finally {
+        await lock.release();
+        for (const { page } of loads) expect(await page).toMatchObject(whole);
+      }
+    });
+    test.each([0, 0.6])("with one free connection the owner, who needs %d seconds, the saves and the held alerts take it one after the other", async (seconds) => {
+      const lock = await holdLock("traces");
+      const others = Array.from({ length: 4 }, () => getDb()`SELECT count(*) FROM traces`.execute());
+      const slowOwner = async () => ({ userId: (await getDb()`SELECT 'u1' AS id, pg_sleep(${seconds})`)[0]!.id, timeZone: "Europe/Oslo" });
+      const { page, answered } = load(seconds > 0 ? { owner: slowOwner } : {});
+      try {
+        expect(await answered(["owner", "saves", "alerts"], 3_000)).toEqual([]);
+      } finally {
+        await lock.release();
+        await Promise.all(others);
+        expect(await page).toMatchObject(whole);
+      }
+    });
+    test.each(["failedRuns", "lateWatchers"] as const)("%s, asked for when the pool is full for a moment and a query on another table hangs, is back at the next load", async (name) => {
+      const lock = await holdLock("memories");
+      const hangs = getDb()`SELECT count(*) FROM memories`.execute();
+      const count = name === "failedRuns" ? daySources.failedRuns : lateWatchers;
+      const stuck = Promise.withResolvers<{ answer: Promise<number> }>();
+      const first = load({ [name]: async () => {
+        // The other counts have answered by now, so these take the four free connections, and the count goes behind the one that hangs.
+        await Bun.sleep(100);
+        const full = Array.from({ length: 4 }, () => getDb()`SELECT pg_sleep(0.1)`.execute());
+        const answer = count();
+        void Promise.all(full).then(() => stuck.resolve({ answer }));
+        return answer;
+      } });
+      const now = performance.now.bind(performance);
+      const clock = spyOn(performance, "now");
+      const pages = [first.page];
+      try {
+        expect((await within((await stuck.promise).answer, 100)).state).toBe("still waiting");
+        // The first page has given up by then.
+        clock.mockImplementation(() => now() + 5_000);
+        pages.push(load().page);
+        expect((await within(pages[1]!, 2_000)).state).toBe("resolved");
+        expect(await pages[1]).toMatchObject(whole);
+      } finally {
+        clock.mockRestore();
+        await lock.release();
+        await Promise.all([hangs, ...pages]);
+      }
+    });
+    test("two pages within the same silence leave one query on each table, not two", async () => {
+      const waiting = async () => (await getDb()`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation IN ('traces'::regclass, 'watchers'::regclass)`)[0]!.n;
+      const counted = spyOn(days.daySources, "drafts");
+      const lock = await holdLock("traces, watchers");
+      const on = app();
+      const pages: Promise<string>[] = [];
+      try {
+        for (const nth of [1, 2]) {
+          pages.push(get("/", on));
+          // The counts are asked for together.
+          while (counted.mock.calls.length < nth) await Bun.sleep(5);
+          await Bun.sleep(100);
+          expect([nth, await waiting()]).toEqual([nth, 2]);
+        }
+      } finally {
+        await lock.release();
+        counted.mockRestore();
+        await Promise.all(pages);
+      }
+    });
+  });
   test("drafts are those that wait, not the pages", async () => {
     await seed("harbour", "2026-06-09", { status: "applied" });
     await seed("harbour", "2026-06-09", { targetPath: "sources/b.md" });
     await seed("meadow", "2026-06-09", { targetPath: "sources/c.md" });
     expect(await daySources.drafts("harbour")).toEqual(["sources/b.md"]);
+  });
+  test("the drafts are those the review page lists as waiting: the bot's own and those of its wiki", async () => {
+    await seed("harbour", "2026-06-07", { targetPath: "sources/own.md" });
+    await seed("harbour", "2026-06-08", { wikiName: "harbour", kind: "synthesis", targetPath: "concepts/wiki.md" });
+    // One that another bot wrote for this wiki, one this bot wrote for another wiki, and one that is answered.
+    await seed("plain", "2026-06-09", { wikiName: "harbour", kind: "synthesis", targetPath: "concepts/by-another.md" });
+    await seed("harbour", "2026-06-09", { wikiName: "field", kind: "synthesis", targetPath: "concepts/elsewhere.md" });
+    await seed("harbour", "2026-06-09", { wikiName: "harbour", kind: "synthesis", targetPath: "concepts/answered.md", status: "rejected" });
+    __setBotsForTest(discoverAllBots());
+    try {
+      const { proposals } = await (await app().request("/api/wiki/proposals?bot=harbour")).json() as { proposals: { status: string; targetPath: string }[] };
+      const listed = proposals.filter((p) => p.status === "draft").map((p) => p.targetPath);
+      expect(listed).toEqual(["concepts/by-another.md", "concepts/wiki.md", "sources/own.md"]);
+      expect(await daySources.drafts("harbour")).toEqual(listed);
+    } finally {
+      __setBotsForTest(null);
+    }
+    expect(await get("/")).toContain("<b>3 wiki drafts to say yes or no to.</b>");
   });
   test("a headline's vector is remembered", async () => {
     const model = spyOn(embeddings, "generateEmbedding").mockResolvedValue([1]);

@@ -34,13 +34,17 @@
  */
 import type { Api } from "grammy";
 import type { Watcher, WatcherAlert } from "../types.ts";
-import { getWatcherSnapshot, setWatcherSnapshot } from "../db/watchers.ts";
+import { getWatcherById, getWatcherSnapshot, setWatcherSnapshot } from "../db/watchers.ts";
+import { getUserSettings } from "../db/user-settings.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { activityLog } from "../observability/activity-log.ts";
+import { knownTimeZone, shortDateTime } from "./digest-slots.ts";
 import { formatAlerts } from "./format-alerts.ts";
+import { inQuietHours } from "./quiet-hours.ts";
 import { setTimeOf } from "./schedule.ts";
+import { MAX_ATTEMPTS, readSendError } from "./send-error.ts";
 import {
   recordOutcome,
   healthLevel,
@@ -113,15 +117,20 @@ function isSourceHealth(v: unknown): v is SourceHealth {
   return !!v && typeof v === "object" && typeof (v as SourceHealth).outcome === "string";
 }
 
-/** Read one watcher's stored run-health record, or undefined. Never throws. */
+/** One watcher's stored run-health record, or undefined when it has none. Throws when it cannot be read. */
+async function readRunHealth(watcherId: string, deps: RunHealthDeps = DEFAULT_HEALTH_DEPS): Promise<SourceHealth | undefined> {
+  const snap = await deps.getSnapshot(watcherId, RUN_HEALTH_KEY);
+  const entry = (snap as Record<string, unknown> | null)?.[RUN_HEALTH_ENTRY];
+  return isSourceHealth(entry) ? entry : undefined;
+}
+
+/** The same, with undefined for a read that failed too. Never throws. */
 export async function loadRunHealth(
   watcherId: string,
   deps: RunHealthDeps = DEFAULT_HEALTH_DEPS,
 ): Promise<SourceHealth | undefined> {
   try {
-    const snap = await deps.getSnapshot(watcherId, RUN_HEALTH_KEY);
-    const entry = (snap as Record<string, unknown> | null)?.[RUN_HEALTH_ENTRY];
-    return isSourceHealth(entry) ? entry : undefined;
+    return await readRunHealth(watcherId, deps);
   } catch (err) {
     log.warn("Could not read run health for watcher {watcherId}: {error}", {
       watcherId,
@@ -133,9 +142,8 @@ export async function loadRunHealth(
 
 /**
  * One alert for a watcher whose runs keep failing, or none. PURE — nothing is
- * committed here, so an alert that is never delivered is simply re-emitted next
- * run (see `shouldEscalate`'s note in source-health.ts: the runner only records an
- * id it managed to send).
+ * committed here: the runner only records an id that was sent, and one that was not
+ * waits in {@link waitingAlerts}.
  *
  * Says something different from a source-health alert on purpose. That one's
  * closing line is "the watcher itself is running fine"; here the watcher itself is
@@ -180,6 +188,9 @@ export function runHealthAlertId(
   return `watcher-health:${watcherName}:${RUN_HEALTH_ENTRY}:${episode}:${bucket}`;
 }
 
+/** The end of every alert's text. {@link lateSummary} takes it off when it is no longer so. */
+const STILL_FAILING = "\nIt is still scheduled and still retrying — but assume anything it watches has gone unreported since then.";
+
 export function buildRunHealthAlert(
   watcherName: string,
   h: SourceHealth,
@@ -205,7 +216,7 @@ export function buildRunHealthAlert(
         `⚠️ **Watcher failing** — \`${watcherName}\` has failed **${runs}** ` +
         `and ${since}.` +
         (h.detail ? `\n${h.detail}` : "") +
-        `\nIt is still scheduled and still retrying — but assume anything it watches has gone unreported since then.`,
+        STILL_FAILING,
       urgency: "high",
     },
   ];
@@ -319,9 +330,15 @@ export interface FailureNotifyDeps extends RunHealthDeps {
   saveMessage: typeof saveMessage;
   getActiveThreadId: typeof getActiveThreadId;
   pushActivity: (type: "error" | "system", text: string, extra: Record<string, unknown>) => void;
+  /** The watcher with the ids known right now: a late send may have ended since the run read its row. */
+  withKnownIds?: (watcher: Watcher) => Watcher;
+  /** This run also sends an alert that waits. Only for a run by hand. */
+  sendsWaiting?: boolean;
+  /** The id of this watcher's alert that the tick has tried already. This run does not try it again. */
+  triedId?: string;
 }
 
-const DEFAULT_NOTIFY_DEPS: FailureNotifyDeps = {
+export const DEFAULT_NOTIFY_DEPS: FailureNotifyDeps = {
   ...DEFAULT_HEALTH_DEPS,
   saveMessage,
   getActiveThreadId,
@@ -333,7 +350,7 @@ export type DeliveryOutcome =
   | "sent"
   /** Already delivered on an earlier run — the user HAS been told. */
   | "deduped"
-  /** Suppressed by the owner's quiet hours; will re-emit. */
+  /** Suppressed by the owner's quiet hours; {@link handleWatcherFailure} keeps it. */
   | "held";
 
 export interface DeliveryResult {
@@ -351,9 +368,8 @@ export interface DeliveryResult {
  * bookkeeping to reconcile. Sharing would mean threading four flags through it.
  *
  * Returns the ids it actually DELIVERED, so the caller records only those: an alert
- * suppressed by quiet hours or lost to a Telegram error stays unrecorded and is
- * re-emitted on the next failed run, which is the property that makes "emit every
- * run, let id-dedup collapse it" safe (see `shouldEscalate` in source-health.ts).
+ * suppressed by quiet hours or lost to a Telegram error stays unrecorded and waits for
+ * {@link retryFailureAlerts}, which passes `late`.
  *
  * The OUTCOME is returned beside the ids because "sent nothing" has three causes and
  * the caller must treat them differently. Collapsing them into `ids.length === 0`
@@ -369,6 +385,7 @@ export async function deliverFailureAlerts(
   alerts: WatcherAlert[],
   quietHours: boolean,
   deps: FailureNotifyDeps = DEFAULT_NOTIFY_DEPS,
+  late = false,
 ): Promise<DeliveryResult> {
   const known = new Set(watcher.lastNotifiedIds);
   const fresh = alerts.filter((a) => !known.has(a.id));
@@ -417,14 +434,257 @@ export async function deliverFailureAlerts(
   try {
     deps.pushActivity(
       "error",
-      `Watcher "${watcher.name}" escalated: ${fresh.length} failure alert(s) sent`,
+      `Watcher "${watcher.name}" escalated${late ? " late" : ""}: ${fresh.length} failure alert(s) sent`,
       { userId: watcher.userId, botName: tag, metadata: { totalMs: 0, watcherName: watcher.name, watcherId: watcher.id } },
     );
   } catch (activityErr) {
     log.error("Failed to log watcher failure escalation: {error}", { botName: tag, name: watcher.name, error: activityErr instanceof Error ? activityErr.message : String(activityErr) });
   }
-  log.info("Watcher \"{name}\" failure escalation sent to user {userId}", { botName: tag, name: watcher.name, userId: watcher.userId });
+  log.info("Watcher \"{name}\" failure escalation sent{late} to user {userId}", { botName: tag, name: watcher.name, late: late ? " late" : "", userId: watcher.userId });
   return { ids: fresh.map((a) => a.id), outcome: "sent" };
+}
+
+/** A failure alert that is not out yet. */
+interface WaitingAlert {
+  botName: string;
+  watcherId: string;
+  userId: string;
+  name: string;
+  alert: WatcherAlert;
+  /** The failure the alert is about. */
+  failedAt: number;
+  tries: number;
+  /** The tries that count towards {@link MAX_ATTEMPTS}. */
+  refusals: number;
+  /** Reads of the watcher's health that failed in a row. */
+  unread: number;
+  sending: boolean;
+}
+
+/** By watcher, so one each. In memory: a restart loses them, and `/status` lists the failure anyway. */
+const waitingAlerts = new Map<string, WaitingAlert>();
+
+/** Only this alert: a newer failure may have put its own in its place during the send. */
+function forget(waiting: WaitingAlert): void {
+  if (waitingAlerts.get(waiting.watcherId) === waiting) waitingAlerts.delete(waiting.watcherId);
+}
+
+/** By bot and owner: a wait that Telegram asked for is for the chat, not for the alert it refused. */
+const chatWaits = new Map<string, { until: number; awakeUntil: number }>();
+const chatKey = (w: { botName: string; userId: string }) => `${w.botName} ${w.userId}`;
+
+/** What is left of the chat's wait, in ms. It is over when either clock says so: one set back must
+ *  not make it longer, nor must a sleep, unless the wall clock was ahead when an earlier wait was kept. */
+function waitLeft(chat: { botName: string; userId: string }): number {
+  const wait = chatWaits.get(chatKey(chat));
+  return wait ? Math.min(wait.until - Date.now(), wait.awakeUntil - performance.now()) : 0;
+}
+
+function keepWait(chat: { botName: string; userId: string }, ms: number): void {
+  // A send that was out meanwhile may bring a shorter one. By each clock the later end counts.
+  const { until, awakeUntil } = chatWaits.get(chatKey(chat)) ?? { until: 0, awakeUntil: 0 };
+  chatWaits.set(chatKey(chat), { until: Math.max(until, Date.now() + ms), awakeUntil: Math.max(awakeUntil, performance.now() + ms) });
+}
+
+type SendResult = DeliveryResult | { ids: string[]; outcome: "failed"; error: string };
+
+/** One send of a waiting alert. Never throws. No answer can mean that Telegram did take it: then it comes twice. */
+async function trySend(waiting: WaitingAlert, send: () => Promise<DeliveryResult>): Promise<SendResult> {
+  const { botName, name } = waiting;
+  waiting.sending = true;
+  try {
+    const result = await send();
+    if (result.outcome !== "held") forget(waiting);
+    return result;
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    const answeredAt = Date.now();
+    const { counts, retryAt } = readSendError(err, answeredAt);
+    waiting.tries++;
+    if (counts) waiting.refusals++;
+    if (retryAt !== null) keepWait(waiting, retryAt - answeredAt);
+    if (waiting.refusals >= MAX_ATTEMPTS) {
+      forget(waiting);
+      log.error("Watcher \"{name}\": failure escalation given up after {count} refusals: {error}", { botName, name, count: waiting.refusals, error });
+    } else if (retryAt !== null) {
+      log.error("Watcher \"{name}\": failure escalation must wait until {until}: {error}", { botName, name, until: new Date(retryAt).toISOString(), error });
+    } else if (waiting.tries % 60 === 1) { // a retry comes every minute
+      log.error("Watcher \"{name}\": failure escalation could not be sent, will try again ({tries} tries): {error}", { botName, name, tries: waiting.tries, error });
+    }
+    return { ids: [], outcome: "failed", error };
+  } finally {
+    waiting.sending = false;
+  }
+}
+
+/** The owner's time zone when this alert may be tried now, else null. */
+async function dueInZone(waiting: WaitingAlert, botName: string): Promise<string | null> {
+  if (waiting.botName !== botName || waiting.sending || waitLeft(waiting) > 0) return null;
+  const settings = await getUserSettings(waiting.userId);
+  const timezone = knownTimeZone(settings.timezone);
+  return inQuietHours({ ...settings, timezone }, new Date()) ? null : timezone;
+}
+
+/** Whether {@link retryFailureAlerts} has work now. Without a waiting alert it asks the database nothing. */
+export async function hasFailureAlertsDue(botName: string): Promise<boolean> {
+  try {
+    for (const waiting of waitingAlerts.values()) {
+      if ((await dueInZone(waiting, botName)) !== null) return true;
+    }
+  } catch (err) {
+    log.error("Could not read whether a failure escalation may go out, will try again: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
+  }
+  return false;
+}
+
+/** How long a tick waits for its late alerts. An answer normally takes under a second, and grammY waits 500 s for one. */
+export const LATE_SEND_WAIT_MS = 5_000;
+
+/** The steps that are not over, each with its bot. */
+const stepsOut = new Set<{ botName: string }>();
+
+/** Bots with a late alert still out, for the shutdown: an answer that comes in time is still recorded. */
+export function botsSendingLateAlerts(): string[] {
+  return [...new Set([...stepsOut].map((s) => s.botName))];
+}
+
+/** What one step did, for its span. */
+export interface RetryResult {
+  alertsSent: number;
+  failed: number;
+  error?: string;
+}
+
+export interface RetryStep {
+  /** When the step is over, its last answer included. Never rejects. */
+  ended: Promise<RetryResult>;
+  /** What the tick waits for, at most {@link LATE_SEND_WAIT_MS}: false when a send is still out. */
+  inTime: Promise<boolean>;
+  /** The ids of the alerts this step has tried to send, by watcher. It grows until the step is over. */
+  tried: ReadonlyMap<string, string>;
+}
+
+/**
+ * Send the bot's waiting failure alerts. A send that outlasts the tick's wait goes on behind it: its
+ * alert stays marked as being sent, so no tick tries it again before it has ended, and no other send
+ * starts in this step. `record` gets what went out; it makes the ids known before its first await and
+ * must not throw.
+ * An alert whose watcher is deleted or switched off is dropped: the owner has dealt with it.
+ */
+export function retryFailureAlerts(
+  api: Api,
+  botName: string,
+  record: (watcherId: string, ids: string[]) => Promise<void>,
+): RetryStep {
+  let waited = false;
+  const step = { botName };
+  stepsOut.add(step);
+  const tried = new Map<string, string>();
+  const ended = sendWaiting(api, botName, record, () => waited, tried).finally(() => stepsOut.delete(step));
+  const inTime = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      waited = true;
+      log.warn("A late failure escalation is not over after {seconds} s, the tick goes on without it", { botName, seconds: LATE_SEND_WAIT_MS / 1000 });
+      resolve(false);
+    }, LATE_SEND_WAIT_MS);
+    void ended.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  return { ended, inTime, tried };
+}
+
+async function sendWaiting(
+  api: Api, botName: string, record: (watcherId: string, ids: string[]) => Promise<void>, tickWentOn: () => boolean, tried: Map<string, string>,
+): Promise<RetryResult> {
+  const result: RetryResult = { alertsSent: 0, failed: 0 };
+  for (const waiting of [...waitingAlerts.values()]) {
+    if (tickWentOn()) break; // the next tick takes the rest
+    try {
+      const timeZone = await dueInZone(waiting, botName); // again: the sends before it take time
+      if (timeZone === null) continue;
+      const watcher = await getWatcherById(waiting.watcherId);
+      if (!watcher?.enabled) {
+        forget(waiting);
+        log.info("Watcher \"{name}\" is {state}: its waiting failure escalation is dropped", { botName, name: waiting.name, state: watcher ? "switched off" : "deleted" });
+        continue;
+      }
+      const { alert, failedAt } = waiting; // one failure's text and time, also when a newer one comes now
+      const late = { ...alert, summary: await lateSummary(waiting, alert.summary, failedAt, timeZone) };
+      const asNamed = { ...watcher, name: waiting.name }; // the text has that name, also after a rename
+      // An overlapping tick, a newer failure or a 429 may have come during the reads above.
+      if (tickWentOn() || waiting.sending || waitLeft(waiting) > 0 || waitingAlerts.get(waiting.watcherId) !== waiting) continue;
+      tried.set(waiting.watcherId, alert.id);
+      let recorded: Promise<void> | undefined;
+      const sent = await trySend(waiting, async () => {
+        const out = await deliverFailureAlerts(api, asNamed, botName, [late], false, DEFAULT_NOTIFY_DEPS, true);
+        // Here, so that its id is known before the alert stops waiting.
+        if (out.ids.length > 0) recorded = record(waiting.watcherId, out.ids);
+        return out;
+      });
+      if (sent.outcome === "failed") {
+        result.failed++;
+        result.error = sent.error;
+      }
+      if (sent.ids.length === 0) continue;
+      result.alertsSent++;
+      await recorded;
+    } catch (err) {
+      result.failed++;
+      result.error = err instanceof Error ? err.message : String(err);
+      log.error("Watcher \"{name}\": its waiting failure escalation could not be tried: {error}", { botName, name: waiting.name, error: result.error });
+    }
+  }
+  return result;
+}
+
+/** Failed reads of a watcher's health before its late alert goes out without it. One comes a minute. */
+const MAX_UNREAD = 5;
+
+/** The text of a late alert: first when it was written, last what has come since. Throws when that
+ *  cannot be read, at most {@link MAX_UNREAD} - 1 times in a row: the alert then waits for the next tick. */
+async function lateSummary(waiting: WaitingAlert, summary: string, failedAt: number, timeZone: string): Promise<string> {
+  const when = shortDateTime(timeZone);
+  const text = `This message is late: it was written on ${when(failedAt)}, when the watcher failed.\n${summary}`;
+  let health: SourceHealth | undefined;
+  try {
+    health = await readRunHealth(waiting.watcherId);
+    waiting.unread = 0;
+  } catch (err) {
+    if (++waiting.unread < MAX_UNREAD) throw err;
+    return `${text}\nWhether it has worked again since could not be read.`;
+  }
+  // A seeded time is that of any run, also a failed one.
+  if (!health?.lastOkAt || health.seeded || health.lastOkAt <= failedAt) return text;
+  const failing = health.outcome === "ok" ? "" : " Its latest run failed again.";
+  return `${text.slice(0, -STILL_FAILING.length)}\nThe watcher has worked again since, on ${when(health.lastOkAt)}.${failing}`;
+}
+
+/** Send the alert of a failed run, or leave it waiting. Nothing is awaited between the look at the known
+ *  ids and the send, or a late send that ends there would be told twice. */
+async function sendOrWait(
+  api: Api, watcher: Watcher, tag: string, alert: WatcherAlert, quietHours: boolean, deps: FailureNotifyDeps, now: number,
+): Promise<DeliveryResult> {
+  if (deps.withKnownIds) watcher = deps.withKnownIds(watcher);
+  if (watcher.lastNotifiedIds.includes(alert.id)) return { ids: [], outcome: "deduped" };
+  const before = waitingAlerts.get(watcher.id);
+  let waiting: WaitingAlert;
+  if (before?.alert.id === alert.id) {
+    // The same episode: the next try sends the newest text.
+    waiting = Object.assign(before, { alert, failedAt: now });
+    if (waiting.sending || !deps.sendsWaiting) return { ids: [], outcome: "held" };
+  } else {
+    waiting = {
+      botName: tag, watcherId: watcher.id, userId: watcher.userId, name: watcher.name,
+      alert, failedAt: now, tries: 0, refusals: 0, unread: 0, sending: false,
+    };
+    waitingAlerts.set(watcher.id, waiting);
+  }
+  // One given up in this tick is new here, and was tried all the same.
+  if (deps.triedId === alert.id || waitLeft(waiting) > 0) return { ids: [], outcome: "held" };
+  const result = await trySend(waiting, () => deliverFailureAlerts(api, watcher, tag, [alert], quietHours, deps));
+  return result.outcome === "failed" ? { ids: [], outcome: "held" } : result;
 }
 
 /**
@@ -459,17 +719,9 @@ export async function handleWatcherFailure(
     // job; only a HOLD or a send failure leaves them uninformed.
     let userInformed = false;
     if (alerts.length > 0) {
-      try {
-        const result = await deliverFailureAlerts(api, watcher, tag, alerts, quietHours, deps);
-        delivered = result.ids;
-        userInformed = result.outcome === "sent" || result.outcome === "deduped";
-      } catch (sendErr) {
-        log.error("Watcher \"{name}\": failure escalation could not be sent: {error}", {
-          botName: tag,
-          name: watcher.name,
-          error: sendErr instanceof Error ? sendErr.message : String(sendErr),
-        });
-      }
+      const result = await sendOrWait(api, watcher, tag, alerts[0]!, quietHours, deps, now);
+      delivered = result.ids;
+      userInformed = result.outcome !== "held";
     }
 
     // The activity row is keyed on whether the user was INFORMED, not on what was

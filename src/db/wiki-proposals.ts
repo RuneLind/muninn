@@ -349,6 +349,18 @@ export async function listAllWikiProposalsByWiki(wikiName: string): Promise<Wiki
   return rows.map(mapRow);
 }
 
+/** The pages of the drafts that the review page shows as waiting for a bot's wiki, newest first: the bot's own
+ *  and those keyed to the wiki, which has the bot's name in the registry. For the day page's count. */
+export async function listDraftPathsInReview(botName: string): Promise<string[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT target_path FROM wiki_proposals
+    WHERE COALESCE(wiki_name, bot_name) = ${botName} AND status = 'draft'
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => r.target_path as string);
+}
+
 /** Count of a standalone wiki's proposals still awaiting review (status `draft`) —
  *  the wiki-keyed gate badge. Wiki-scoped analogue of
  *  {@link countDraftWikiProposals}. */

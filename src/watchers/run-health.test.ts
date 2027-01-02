@@ -36,6 +36,8 @@ let activityRows: { type: string; text: string }[] = [];
 let snapshotGetThrows = false;
 let snapshotSetThrows = false;
 let saveMessageThrows = false;
+/** New for each test: an alert that did not get out waits under its watcher's id. */
+let watcherId = "w0";
 
 function deps(over: Partial<FailureNotifyDeps> = {}): FailureNotifyDeps {
   return {
@@ -59,7 +61,7 @@ function deps(over: Partial<FailureNotifyDeps> = {}): FailureNotifyDeps {
 }
 
 const watcher = (over: Partial<Watcher> = {}): Watcher => ({
-  id: "w1",
+  id: watcherId,
   userId: "u1",
   botName: "jarvis",
   name: "Viktig e-post",
@@ -99,6 +101,7 @@ beforeEach(() => {
   snapshotGetThrows = false;
   snapshotSetThrows = false;
   saveMessageThrows = false;
+  watcherId = `w${Number(watcherId.slice(1)) + 1}`;
 });
 
 // ── markRunHealth ────────────────────────────────────────────────────

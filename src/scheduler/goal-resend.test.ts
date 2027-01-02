@@ -1,31 +1,38 @@
 /**
- * Goal reminders and check-ins over many scheduler ticks on the test database, with a write or a
- * send that fails: how often the owner hears from muninn, and how many model calls it costs.
+ * Goal reminders, check-ins and scheduled tasks over many scheduler ticks on the test database, with a write or a
+ * send that fails, or an answer with nothing to see: how often the owner hears from muninn, and how many model calls
+ * it costs. The Run button goes through its dashboard route.
  *
- * Own `bun test` process: `mock.module` on Haiku and the profile refresh.
+ * Own `bun test` process: `mock.module` on the Haiku spawn and the profile refresh.
  */
 import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import type { Api } from "grammy";
+import { Hono } from "hono";
+import { stripHtml } from "../bot/telegram-format.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
-import { makeGoal } from "../test/fixtures.ts";
+import { makeGoal, makeScheduledTask } from "../test/fixtures.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 
 let modelCalls: string[] = [];
-const haiku = await import("../ai/haiku-direct.ts");
-mock.module("../ai/haiku-direct.ts", () => ({
-  ...haiku,
-  callHaikuMessageWithFallback: async (prompt: string) => {
-    const title = prompt.match(/Goal: "(.*)"/)![1]!;
+/** What the model answers; the goal's or reminder's title when null. */
+let answer: string | null = null;
+const executor = await import("./executor.ts");
+mock.module("./executor.ts", () => ({
+  ...executor,
+  spawnHaiku: async (prompt: string) => {
+    const title = prompt.match(/(?:Goal|Reminder): "(.*)"/)?.[1] ?? "custom";
     modelCalls.push(title);
-    return { text: title, usage: null };
+    return { result: answer ?? title, model: "m", inputTokens: 1, outputTokens: 1, backend: "cli" };
   },
 }));
 mock.module("./profile-refresh.ts", () => ({ maybeRefreshInterestProfile: async () => {} }));
 
-const { runSchedulerTick } = await import("./runner.ts");
+const { runSchedulerTick, startScheduler } = await import("./runner.ts");
+const { registerDataRoutes } = await import("../dashboard/routes/data-routes.ts");
 const { getDb } = await import("../db/client.ts");
 const goalsDb = await import("../db/goals.ts");
+const tasksDb = await import("../db/scheduled-tasks.ts");
 const messagesDb = await import("../db/messages.ts");
 const watchers = await import("../watchers/runner.ts");
 const { agentStatus } = await import("../observability/agent-status.ts");
@@ -33,7 +40,7 @@ const { agentStatus } = await import("../observability/agent-status.ts");
 setupTestDb();
 
 const config = { claudeModel: "m" } as unknown as Config;
-const bot = { name: "harbourbot", dir: "/nonexistent", persona: "" } as unknown as BotConfig;
+const bot = { name: "harbourbot", dir: "/nonexistent", persona: "", haikuBackend: "cli" } as unknown as BotConfig;
 const MINUTE = 60_000;
 
 let sent: string[];
@@ -42,14 +49,24 @@ let refused: Set<string>;
 const api = {
   sendMessage: async (chat: string, text: string) => {
     if (refused.has(chat)) throw new Error("invented refusal");
+    if (!stripHtml(text)) throw new Error("Bad Request: text must be non-empty");
     sent.push(text);
     return { message_id: 700 + sent.length };
   },
 } as unknown as Api;
 
+const dashboard = new Hono();
+registerDataRoutes(dashboard);
+startScheduler(api, { ...config, schedulerEnabled: false }, bot);
+/** The owner presses Run on a task. */
+async function press(id: string): Promise<void> {
+  const res = await dashboard.request(`/api/tasks/${id}/trigger`, { method: "POST" });
+  expect(await res.json()).toEqual({ ok: true });
+}
+
 let now: number;
 beforeEach(() => {
-  [sent, refused, modelCalls] = [[], new Set(), []];
+  [sent, refused, modelCalls, answer] = [[], new Set(), [], null];
   now = Date.now();
 });
 afterEach(() => {
@@ -133,6 +150,191 @@ describe.each([
     refused.clear();
     await ticks(6);
     expect([sent, await stampedNow()]).toEqual([["paint"], true]);
+  });
+});
+
+describe("a scheduled task", () => {
+  const DAY = 24 * 60 * MINUTE;
+  async function dueTask(title: string, over: Parameters<typeof makeScheduledTask>[0] = {}): Promise<string> {
+    const id = await tasksDb.saveScheduledTask(makeScheduledTask({ title, userId: "u-ok", botName: bot.name, scheduleIntervalMs: DAY, ...over }));
+    await getDb()`UPDATE scheduled_tasks SET next_run_at = now() - interval '1 second' WHERE id = ${id}`;
+    return id;
+  }
+  const times = async () => {
+    const [row] = await getDb()`SELECT last_run_at, next_run_at FROM scheduled_tasks`;
+    return { last: row!.last_run_at.getTime(), next: row!.next_run_at.getTime() };
+  };
+  const moved = async () => (await getDb()`SELECT next_run_at > now() AS moved FROM scheduled_tasks`)[0]!.moved;
+  const span = async () => {
+    const spans = () => getDb()`SELECT status, attributes->>'error' AS error FROM traces WHERE name = 'task:reminder' AND duration_ms IS NOT NULL`;
+    for (let i = 0; i < 100 && (await spans()).length === 0; i++) await Bun.sleep(20);
+    return [...(await spans())];
+  };
+
+  test("whose save and next time both fail is sent once, and has its next time at the next tick", async () => {
+    await dueTask("paint");
+    failing(messagesDb, "saveMessage", 1);
+    failing(tasksDb, "updateTaskLastRun", 2);
+    await ticks(2);
+    expect([sent, modelCalls.length, await moved()]).toEqual([["paint"], 1, false]);
+    expect(await span()).toEqual([{ status: "error", error: "sent, but its next time is not written: invented: updateTaskLastRun\nsent, but not saved: invented: saveMessage" }]);
+    await ticks(2);
+    expect([sent, await moved()]).toEqual([["paint"], true]);
+  });
+
+  test("whose message cannot be saved still has its next time at once", async () => {
+    await dueTask("paint");
+    const order: string[] = [];
+    const real = tasksDb.updateTaskLastRun;
+    spyOn(tasksDb, "updateTaskLastRun").mockImplementation(async (task) => (order.push("next time"), real(task)));
+    spyOn(messagesDb, "saveMessage").mockImplementation(async () => { order.push("save"); throw new Error("invented"); });
+    await ticks(3);
+    expect([sent, order, await moved()]).toEqual([["paint"], ["next time", "save"], true]);
+  });
+
+  test("whose next time is never written is sent once, and again when that time has come", async () => {
+    await dueTask("paint");
+    spyOn(tasksDb, "updateTaskLastRun").mockRejectedValue(new Error("invented"));
+    await ticks(20);
+    expect(sent).toEqual(["paint"]);
+    now += DAY;
+    await ticks(2);
+    expect(sent).toEqual(["paint", "paint"]);
+  });
+
+  test("in a time zone that does not exist is sent once", async () => {
+    await dueTask("paint");
+    await getDb()`UPDATE scheduled_tasks SET schedule_interval_ms = NULL, timezone = 'Nowhere/None'`;
+    await ticks(5);
+    expect(sent).toEqual(["paint"]);
+  });
+
+  test("that the owner edits meanwhile is not held back", async () => {
+    const id = await dueTask("paint");
+    failing(tasksDb, "updateTaskLastRun", 2);
+    await ticks(2);
+    await tasksDb.updateScheduledTask(id, { title: "sail" });
+    await ticks(2);
+    expect(sent).toEqual(["paint", "sail"]);
+  });
+
+  test("that the owner edits meanwhile, and that Telegram then refuses, costs one model call and has a next time", async () => {
+    const id = await dueTask("paint", { userId: "u-later" });
+    failing(tasksDb, "updateTaskLastRun", 1);
+    await ticks(1);
+    await tasksDb.updateScheduledTask(id, { title: "sail" });
+    refused.add("u-later");
+    await ticks(4);
+    expect([sent, modelCalls, await moved()]).toEqual([["paint"], ["paint", "sail"], true]);
+  });
+
+  test("whose write took effect without an answer is sent at its next time", async () => {
+    const id = await dueTask("paint");
+    const real = tasksDb.updateTaskLastRun;
+    spyOn(tasksDb, "updateTaskLastRun").mockImplementationOnce(async (task) => {
+      await real(task);
+      throw new Error("invented: the connection closed");
+    });
+    await ticks(1);
+    await getDb()`UPDATE scheduled_tasks SET next_run_at = now() - interval '1 second' WHERE id = ${id}`;
+    await ticks(1);
+    expect(sent).toEqual(["paint", "paint"]);
+  });
+
+  test("that its owner runs by hand before it is due is sent, although its last next time is not written", async () => {
+    const id = await tasksDb.saveScheduledTask(makeScheduledTask({ title: "paint", userId: "u-ok", botName: bot.name }));
+    failing(tasksDb, "updateTaskLastRun", 2);
+    await press(id);
+    await press(id);
+    expect(sent).toEqual(["paint", "paint"]);
+  });
+
+  test("that its owner runs by hand while its next time waits is sent, and the next tick writes the time after that run", async () => {
+    const id = await dueTask("paint");
+    failing(tasksDb, "updateTaskLastRun", 3);
+    await ticks(2);
+    now += 60 * MINUTE;
+    setSystemTime(new Date(now));
+    const pressedAt = now;
+    await press(id);
+    expect(sent).toEqual(["paint", "paint"]);
+    await ticks(3);
+    expect(sent).toEqual(["paint", "paint"]);
+    expect(await times()).toEqual({ last: pressedAt, next: pressedAt + DAY });
+  });
+
+  test("whose run by hand does not get out keeps the next time of the message before it", async () => {
+    const id = await dueTask("paint", { userId: "u-later" });
+    failing(tasksDb, "updateTaskLastRun", 1);
+    await ticks(1);
+    const sentAt = now;
+    refused.add("u-later");
+    await press(id);
+    await ticks(1);
+    expect([sent, await times()]).toEqual([["paint"], { last: sentAt, next: sentAt + DAY }]);
+  });
+
+  test("in a time zone that does not exist is sent each time its owner runs it by hand", async () => {
+    const id = await dueTask("paint");
+    await getDb()`UPDATE scheduled_tasks SET schedule_interval_ms = NULL, timezone = 'Nowhere/None'`;
+    await ticks(2);
+    await press(id);
+    await ticks(2);
+    expect(sent).toEqual(["paint", "paint"]);
+  });
+
+  test("with an interval keeps its rhythm when the write of its next time comes hours late", async () => {
+    await dueTask("paint");
+    const write = spyOn(tasksDb, "updateTaskLastRun").mockRejectedValue(new Error("invented"));
+    await ticks(1);
+    const sentAt = now;
+    await ticks(1);
+    now += 180 * MINUTE;
+    await ticks(1);
+    write.mockRestore();
+    await ticks(1);
+    expect([sent, await times()]).toEqual([["paint"], { last: sentAt, next: sentAt + DAY }]);
+  });
+
+  test("with an interval is sent at each next time although that time is never written", async () => {
+    await dueTask("paint", { scheduleIntervalMs: 10 * MINUTE });
+    spyOn(tasksDb, "updateTaskLastRun").mockRejectedValue(new Error("invented"));
+    await ticks(25);
+    expect(sent).toEqual(["paint", "paint", "paint"]);
+  });
+});
+
+describe("an answer in which Telegram shows nothing", () => {
+  const BLANKS = ["---", "** **", "` `", "```\n```\n```\n```", "**\u200b**", "---\n\u200b", "\u2800", "```"];
+  const KINDS = {
+    "goal reminder": [dueReminder, "<b>Deadline approaching:</b> paint"],
+    "goal check-in": [(title: string) => stale(title, 5), "<b>Goal check-in:</b> paint"],
+    reminder: [(title: string) => dueNow(title, "reminder"), "<b>Reminder:</b> paint"],
+    "custom task": [(title: string) => dueNow(title, "custom"), "<b>paint</b>"],
+  } as const;
+  async function dueNow(title: string, taskType: "reminder" | "custom") {
+    const id = await tasksDb.saveScheduledTask(makeScheduledTask({ title, taskType, prompt: "say a thing", userId: "u-ok", botName: bot.name }));
+    await getDb()`UPDATE scheduled_tasks SET next_run_at = now() - interval '1 second' WHERE id = ${id}`;
+  }
+
+  test.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("gives the ready text of a %s, once and for one model call", async (kind) => {
+    const [due, ready] = KINDS[kind];
+    const got: unknown[] = [];
+    for (const blank of BLANKS) {
+      await getDb()`TRUNCATE goals, scheduled_tasks CASCADE`;
+      [sent, modelCalls, answer] = [[], [], blank];
+      await due("paint");
+      await ticks(3);
+      got.push([blank, sent.length, sent[0]?.startsWith(ready), modelCalls.length]);
+    }
+    expect(got).toEqual(BLANKS.map((blank) => [blank, 1, true, 1]));
+  });
+
+  test("is not one whose fence never closes: its text goes out", async () => {
+    answer = "```Call mum at 5";
+    await dueNow("paint", "reminder");
+    await ticks(2);
+    expect(sent).toEqual([answer]);
   });
 });
 

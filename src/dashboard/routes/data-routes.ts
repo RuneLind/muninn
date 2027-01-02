@@ -527,7 +527,7 @@ export function registerDataRoutes(app: Hono): void {
       if (!task) return c.json({ error: "Task not found" }, 404);
       const ctx = getSchedulerContext(task.botName);
       if (!ctx) return c.json({ error: "No scheduler context for bot " + task.botName }, 500);
-      await runScheduledTasksFromList(ctx.api, ctx.config, ctx.botConfig, [task]);
+      await runScheduledTasksFromList(ctx.api, ctx.config, ctx.botConfig, [task], undefined, { byHand: true });
       return c.json({ ok: true });
     } catch (err) {
       log.error("Failed to trigger task: {error}", { error: loggedError(err) });

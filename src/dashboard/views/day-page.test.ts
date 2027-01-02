@@ -1,6 +1,6 @@
 /** The day as HTML: what each part says, what is left out, and that nothing in it is read as markup. */
 import { describe, expect, test } from "bun:test";
-import type { Day, DayAlerts, DaySave, DayShelf, DayStory } from "../../today/day.ts";
+import type { CameToday, Day, DayAlerts, DaySave, DayShelf, DayStory } from "../../today/day.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
 import { renderDayPage, type DayPlace } from "./day-page.ts";
 
@@ -11,7 +11,7 @@ const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unl
 const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
   day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
-  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, follows: null, needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
+  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, cameToday: null, drafts: [], failedRuns: 0, lateWatchers: 0, follows: null, needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
 });
 const drafts = (...names: string[]) => names.map((name) => ({ name, drafts: 1 }));
 const save = (title: string, over: Partial<DaySave> = {}): DaySave => ({
@@ -167,13 +167,55 @@ describe("the news", () => {
 });
 
 describe("what waits", () => {
-  const waits = (over: Partial<Day>) => [...(/<ul class="day-waits">([^]*?)<\/ul>/.exec(html(over))?.[1] ?? "").matchAll(/<li[^>]*>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<button[^]*?<\/button>/, "").replace(/<\/?bdi>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.)])/g, "").trim());
+  /** Its lines, and the small label between them as «# …». */
+  const waits = (over: Partial<Day>, place = PLACE) => [...(/<h2>Waits for you<\/h2>([^]*?)<\/section>/.exec(html(over, place))?.[1] ?? "").matchAll(/<(li|h3)[^>]*>([^]*?)<\/\1>/g)].map((m) => (m[1] === "h3" ? "# " : "") + m[2]!.replace(/<button[^]*?<\/button>/, "").replace(/<\/?bdi>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.,)])/g, "").trim());
 
   test("the urgent mails first, then the drafts, the other mails, other watchers and the failed test runs", () => {
     expect(waits({
       drafts: drafts("Page"),
       ...alerts({ urgent: [{ sender: "Harbour Office", text: "Storm", ref: "held:1" }], mails: [{ sender: "Ann", text: "Berth 4", ref: "held:1" }, { sender: "", text: "No name", ref: "held:1" }], others: [{ from: "Page check", text: "Two pages have no links.", ref: "held:1" }], failedRuns: 3 }),
     })).toEqual(["Urgent. Harbour Office. Storm", "1 wiki draft to say yes or no to. «Page». Open the drafts", "Ann. Berth 4", "No name", "Page check. Two pages have no links.", "3 mails about failed test runs."]);
+  });
+  describe("yesterday's page tells what waits from today", () => {
+    const came = (over: Partial<CameToday>) => ({ cameToday: { urgent: 0, mails: 0, others: 0, ...over } });
+    const ann = { sender: "Ann", text: "Storm", ref: "held:1" as const };
+    const yesterday = { urgent: [ann], mails: [{ ...ann, text: "Berth 4" }], others: [{ from: "Page check", text: "Two pages.", ref: "held:2" as const }], failedRuns: 2 };
+    const [urgent, mail, other, runs] = ["Urgent. Ann. Storm", "Ann. Berth 4", "Page check. Two pages.", "2 mails about failed test runs."];
+    const draft = "1 wiki draft to say yes or no to. «Page». Open the drafts";
+    const marks = "What you have marked as done could not be read, so it stands here too.";
+    test.each<[string, Partial<CameToday>]>([
+      ["2 urgent mails, 2 other mails and 1 alert from today.", { urgent: 2, mails: 2, others: 1 }],
+      ["1 urgent mail and 1 other mail from today.", { urgent: 1, mails: 1 }],
+      ["1 urgent mail and 2 alerts from today.", { urgent: 1, others: 2 }],
+      ["1 urgent mail from today.", { urgent: 1 }],
+      ["1 mail from today.", { mails: 1 }],
+      ["3 mails and 1 alert from today.", { mails: 3, others: 1 }],
+      ["1 alert from today.", { others: 1 }],
+    ])("%s", (said, over) => expect(waits(came(over))).toEqual([said]));
+    test("the whole line leads to today's page and keeps the bot, and only the urgent ones are marked", () => {
+      expect(html(came({ urgent: 2, mails: 3 }), { ...PLACE, bot: "Quay & co" })).toContain(`<li><a href="/?day=${YEAR}-06-10&amp;bot=Quay%20%26%20co"><b class="day-urgent">2 urgent mails</b> and 3 other mails from today.</a></li>`);
+      expect(html(came({ mails: 1 }))).toContain(`<li><a href="/?day=${YEAR}-06-10">1 mail from today.</a></li>`);
+    });
+    test("today's line and the drafts stand first, and what is of yesterday under its own label", () => {
+      const today = came({ urgent: 1 });
+      expect(waits({ ...today, drafts: drafts("Page"), ...alerts(yesterday) })).toEqual(["1 urgent mail from today.", draft, "# From yesterday", urgent, mail, other, runs]);
+      expect(waits({ ...today, drafts: null, ...alerts({ failedRuns: 2 }) })).toEqual(["1 urgent mail from today.", "The drafts that wait could not be read.", "# From yesterday", runs]);
+      expect(waits({ ...today, drafts: drafts("Page") })).toEqual(["1 urgent mail from today.", draft]);
+    });
+    test("nothing waits from today: the page as it is for a day asked for, and no section when nothing else waits", () => {
+      for (const over of [{ drafts: drafts("Page"), ...alerts(yesterday) }, { drafts: null, ...alerts({ ...yesterday, doneUnread: true }) }]) expect(html({ ...over, ...came({}) })).toBe(html(over));
+      for (const over of [came({}), { ...came({}), ...alerts({ doneUnread: true }) }]) expect(html(over)).not.toContain("Waits for you");
+    });
+    test("what could not be read is said once for both days", () => {
+      const [some, all] = ["Some of the mails of yesterday and today could not be read.", "The mails of yesterday and today could not be read."];
+      const both = { heldUnread: true, sentUnread: true, doneUnread: true };
+      expect(waits({ ...came({ urgent: 1 }), ...alerts({ ...yesterday, sentUnread: true, doneUnread: true }) })).toEqual(["1 urgent mail from today.", some, marks, "# From yesterday", urgent, mail, other, runs]);
+      expect(waits({ ...came({ mails: 2 }), ...alerts({ doneUnread: true }) })).toEqual(["2 mails from today.", marks]);
+      expect(waits({ ...came({}), drafts: drafts("Page"), ...alerts({ heldUnread: true, urgent: [ann] }) })).toEqual([some, draft, "# From yesterday", urgent]);
+      expect(waits({ ...came({}), ...alerts(both) })).toEqual([all]);
+      // A bot with no default user: no line about today could stand.
+      expect(waits({ cameToday: null, ...alerts(both) })).toEqual(["The mails of this day could not be read."]);
+    });
   });
   test("at most eight drafts by name, a name that stands twice once, and a link to the bot's own", () => {
     const many = [{ name: "Twice", drafts: 2 }, ...drafts(...Array.from({ length: 9 }, (_, i) => `Page ${i}`))];

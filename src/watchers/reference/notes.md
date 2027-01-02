@@ -426,7 +426,7 @@ The dashboard "Run" button sets `force_next_run = true` in the DB. The next sche
 
 ### What is written after a send
 
-Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A Slack failure is only logged. A failed save also lets the run go on, so the activity row, the ids and the coverage are written and the alert is not sent again, and then ends it as failed: run health, the "Watcher failing" alert and the trace see it. The exception is a run that sent nothing because of quiet hours: its `messages` row is all the user gets, so a failed save fails it at once and its ids stay off the row. A goal message works the same way: its stamp is written after the send, and a failed stamp or save makes its trace an error.
+Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A Slack failure is only logged. A failed save also lets the run go on, so the activity row, the ids and the coverage are written and the alert is not sent again, and then ends it as failed: run health, the "Watcher failing" alert and the trace see it. The exception is a run that sent nothing because of quiet hours: its `messages` row is all the user gets, so a failed save fails it at once and its ids stay off the row. A goal message and a scheduled task work the same way: the stamp, or the task's next time, is written right after the send, and a failed write or save makes the trace an error. A write that failed is tried again at the next tick without a send (`unstamped` in `goal-runner.ts` and `task-executor.ts`), unless the owner has edited the row or the task's next time has come. For a task that write carries the time of the send and the next time worked out then, so an interval keeps its rhythm. Run on the dashboard (`byHand`) always sends, and the next time is then the one after that run.
 
 `doneIds` is what the run would have on the row at any moment; every write starts from it, the one in the failure path too. When a write fails, `unwrittenIds` keeps the ids in this process, and the watcher's next run counts them as known and writes them. A restart in between loses them, and then the alert goes out once more.
 
@@ -892,7 +892,7 @@ under **`source:health`**, so there is no migration.
     `withWatcherTimeout` rejection or a transient Telegram error after that write swallows
     the alert **and** the record of it, silencing the source for another full window. The
     runner writes `last_notified_ids` only *after* a successful send or a hold, so an undelivered
-    alert is simply re-emitted next run.
+    alert is simply re-emitted next run. (A run that failed as a whole: see Run-level health.)
   - **The id (`healthAlertId`) must be stable within an episode and distinct across
     episodes**: `watcher-health:<watcher>:<key>:<lastOkAt|never>:<nagBucket>`. Keying on
     `consecutive` alone (the first cut) produced a **byte-identical id for a second wedge**
@@ -984,11 +984,47 @@ type, off the runner's `catch`:
   watcher still writes one row per failure; each failure resets the streak, so each
   is genuinely a new episode.
 - **Delivery** (`deliverFailureAlerts`) is Telegram-only, records only the ids it
-  actually SENT (a quiet-hours hold or a Telegram error leaves the id unrecorded, so
-  it re-emits next run), goes through `sendTelegramMarkdown`, so a long error text is split and never refused
+  actually SENT, goes through `sendTelegramMarkdown`, so a long error text is split and never refused
   for its length, and saves the message under source **`watcher:health`** —
   still inside `PROACTIVE_SOURCE_PREFIXES`, but no longer indistinguishable from a
   real email digest inside the prompt's bounded alerts block.
+- **An alert that did not get out waits** (`waitingAlerts`, `retryFailureAlerts`): after a
+  Telegram error or a quiet-hours hold it is kept in memory, one per watcher, and every
+  scheduler tick tries it, in a step `failure_alerts` before the watchers. It follows no
+  digest slot. Before, a daily row waited a day and an hourly row that worked again never told.
+  - The tick waits five seconds for the whole step (`LATE_SEND_WAIT_MS`), since grammY can wait
+    500 s for an answer. A send that is still out goes on behind the tick and ends as it would have in
+    time; until then no tick tries its alert again, and the step starts no other send. Its span stays
+    open and reads as unfinished, then gets the result, with `outlastedTick`. A shutdown waits
+    for it as for a tick.
+  - It is sent outside the owner's quiet hours, and after the time a 429 asks for. That wait
+    (`chatWaits`) is the chat's: it holds every failure alert of the bot to that owner, also a new
+    one, and it is over when the wall clock or the process's own clock says so. Of two waits the later
+    end counts, by each clock, so none of them is lost. No answer,
+    429 and 5xx are tried without a limit; any other error counts, and the fifth gives the alert
+    up with one error line (`readSendError` in `send-error.ts`, the digests' rule too). No
+    answer can mean that Telegram did take it, so it can come twice. A watcher that fails again
+    after its alert was given up starts a new one; in the tick of the fifth refusal that one waits
+    for the next tick, so a tick tries no alert twice. Only a run that outlives its tick (ten minutes)
+    can add a try beside a later tick's.
+  - The late message (`lateSummary`) begins with when it was written, since its own text speaks from
+    that time. When the watcher has worked later, it ends with that time in place of «It is still
+    scheduled …». It has the name the watcher had then, in the heading, the activity row and the log
+    too, also after a rename. The activity row says «escalated late». When it cannot be read whether the
+    watcher has worked, the alert waits for the next tick; the fifth failed read in a row sends it with
+    «Whether it has worked again since could not be read.»
+  - When the watcher fails again meanwhile, the waiting alert takes the newest text and the next try
+    sends it. A run by hand sends it itself, at once and not as a late message, also in the quiet
+    hours. It leaves it waiting when this tick has tried it already, when a send of it is still out,
+    or when the chat must wait. Its send holds the tick until Telegram answers. An ordinary run never
+    sends it, also not when the step could not try it (the watcher's state could not be read): it then
+    waits for the next tick. A new episode's alert replaces it and is tried at once, also in a tick that
+    has tried the old one, unless the chat must wait.
+  - The failure path looks up the known ids right before its send (`withKnownIds`): a late send
+    can have ended after the run read its row.
+  - Dropped when the watcher is deleted or switched off, and by a restart.
+  - The id goes on the row with `addNotifiedIds`, which appends in one statement, and stays in
+    `unwrittenIds` until a run has written it: a run under way read the row without it.
 - **`handleWatcherFailure` is the whole path in one call and NEVER throws** — the run
   already failed and the catch must still advance `last_run_at`.
 - **Every DB seam is a parameter, not a module mock.** A `mock.module` test here

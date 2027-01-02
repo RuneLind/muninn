@@ -6,8 +6,9 @@ import {
   getGoalsNeedingCheckin,
 } from "../db/goals.ts";
 import { getTasksDueNow } from "../db/scheduled-tasks.ts";
-import { runWatchers, getDueWatchers } from "../watchers/runner.ts";
+import { runWatchers, getDueWatchers, sendWaitingFailureAlerts } from "../watchers/runner.ts";
 import { hasDigestWork, sendDueDigests } from "../watchers/digest-sender.ts";
+import { botsSendingLateAlerts, hasFailureAlertsDue } from "../watchers/run-health.ts";
 import { TICK_TIMEOUT_MS } from "../watchers/timeout.ts";
 import { Tracer } from "../tracing/index.ts";
 import { runScheduledTasksFromList } from "./task-executor.ts";
@@ -84,14 +85,19 @@ export function stopScheduler(): void {
   intervals.clear();
 }
 
+/** A late failure alert can outlive its tick. */
+function pendingBots(): string[] {
+  const ticking = [...tickRunning.entries()].filter(([, v]) => v).map(([k]) => k);
+  return [...new Set([...ticking, ...botsSendingLateAlerts()])];
+}
+
 export async function waitForPendingTicks(timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const anyRunning = [...tickRunning.values()].some(Boolean);
-    if (!anyRunning) return;
+    if (pendingBots().length === 0) return;
     await Bun.sleep(200);
   }
-  const running = [...tickRunning.entries()].filter(([, v]) => v).map(([k]) => k);
+  const running = pendingBots();
   if (running.length > 0) {
     log.warn("Shutdown: timed out waiting for scheduler ticks: {bots}", { bots: running.join(", ") });
   }
@@ -116,8 +122,9 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   const staleGoals = await getGoalsNeedingCheckin(3, botName, waitingCheckins());
   const dueWatchers = await getDueWatchers(botName);
   const digestWork = await hasDigestWork(botConfig);
+  const failureAlerts = await hasFailureAlertsDue(botName);
   const hasWork =
-    dueTasks.length > 0 || goalReminders.length > 0 || staleGoals.length > 0 || dueWatchers.length > 0 || digestWork;
+    dueTasks.length > 0 || goalReminders.length > 0 || staleGoals.length > 0 || dueWatchers.length > 0 || digestWork || failureAlerts;
 
   // Only create a trace if something will actually run
   let t: Tracer | undefined;
@@ -159,11 +166,23 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
       t?.end("alert_digests", { ...result }, result.failed > 0 ? "error" : "ok");
     }
 
-    // 5. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after a
-    //    digest step: it can take minutes, and a later tick may have run those watchers meanwhile.
-    await runWatchers(api, botConfig, t?.context, digestWork ? await getDueWatchers(botName) : dueWatchers);
+    // 5. Alerts that a watcher failed and that did not get out. They follow no slot. Before the
+    //    watchers, so that one failing again now finds its alert sent.
+    let alertsTried: ReadonlyMap<string, string> | undefined;
+    if (failureAlerts) {
+      t?.start("failure_alerts");
+      const step = sendWaitingFailureAlerts(api, botName);
+      alertsTried = step.tried;
+      // The span ends with the step, which can be after this tick: until then it reads as unfinished.
+      void step.ended.then((result) => t?.end("failure_alerts", { ...result }, result.failed > 0 ? "error" : "ok"));
+      if (!(await step.inTime)) t?.annotate("failure_alerts", { outlastedTick: true });
+    }
 
-    // 6. Interest-profile refresh (fire-and-forget). Keeps the profile that
+    // 6. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after step 4
+    //    or 5: step 4 can take minutes and step 5 seconds, and a later tick may have run those watchers meanwhile.
+    await runWatchers(api, botConfig, t?.context, digestWork || failureAlerts ? await getDueWatchers(botName) : dueWatchers, alertsTried);
+
+    // 7. Interest-profile refresh (fire-and-forget). Keeps the profile that
     //    personalizes the watcher gate prompts in sync with the user's goals +
     //    memories. Gated by a "stale > 7 days" DB predicate so it only spends a
     //    Haiku call about weekly, not every tick.
