@@ -672,6 +672,7 @@ export async function summarizeVimeo(
     const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: "/api/vimeo/ingest",
+      collection: VIMEO_COLLECTION,
       body: {
         title: meta.title,
         url: canonicalVimeoUrl(meta.videoId),

@@ -104,6 +104,7 @@ export async function summarizeArticle(
     const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: "/api/articles/ingest",
+      collection: "article-summaries",
       body: {
         title,
         summary,

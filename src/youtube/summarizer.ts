@@ -1236,6 +1236,7 @@ export async function summarizeVideo(
     const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: "/api/youtube/ingest",
+      collection: "youtube-summaries",
       body: {
         title,
         url: videoUrl,

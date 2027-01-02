@@ -12,6 +12,7 @@ import { getConnectorLabel } from "../observability/agent-status.ts";
 import type { RunMeta, SimilarArticle, SummaryNotSaved } from "./job-store.ts";
 import { groundTakeaway, splitClosingTakeaway, type GroundTakeawayOptions } from "./takeaway-check.ts";
 import { demoteLinksHeadings } from "./links-section.ts";
+import { notifySummaryDocumentStored } from "./document-stored.ts";
 import {
   joinPromptPieces,
   summarySystemPromptPieces,
@@ -665,6 +666,8 @@ export async function ingestSummary(opts: {
   knowledgeApiUrl: string;
   /** Ingest path, e.g. "/api/youtube/ingest". */
   ingestPath: string;
+  /** The huginn collection that path writes to. */
+  collection: string;
   /** JSON body — the caller assembles title/url/summary/category/date (+author). */
   body: Record<string, unknown>;
   /** Called with the returned similar articles when the ingest succeeds. */
@@ -703,6 +706,7 @@ export async function ingestSummary(opts: {
     });
     return notSaved(true);
   }
+  notifySummaryDocumentStored({ collection: opts.collection, id: filePath });
   // The callbacks run inside the try, so a throw never reaches the capture job:
   // best-effort means nothing here can fail it.
   try {
