@@ -23,7 +23,7 @@ import { loadConfig } from "../src/config.ts";
 import { closeDb, initDb } from "../src/db/client.ts";
 import { summariesSavedBetween, summaryToJudge } from "../src/db/summary-verdicts.ts";
 import { judgeSummary, pointsToJudge, routerAsk, type Comparison } from "../src/summaries/compare/judge.ts";
-import { isAsked, type LookReport } from "../src/summaries/compare/looks.ts";
+import { isAsked, sumTold, type LookReport } from "../src/summaries/compare/looks.ts";
 import { todayOslo } from "../src/utils/date-hash.ts";
 
 const BACKENDS: readonly HaikuBackend[] = ["cli", "anthropic", "copilot", "vertex"];
@@ -107,10 +107,12 @@ function countsOf(names: string[]): string {
 
 function lookLine(look: number, reports: LookReport[]): string {
   const sum = (f: (l: LookReport) => number) => reports.reduce((n, l) => n + f(l), 0);
-  const price = reports.every((l) => l.costUsd !== undefined) ? `$${sum((l) => l.costUsd!).toFixed(3)}` : "no price given";
+  const usd = sumTold(reports.map((l) => l.costUsd));
+  const price = usd === undefined ? "price not known" : `$${usd.toFixed(3)}`;
+  const tokens = (told: (l: LookReport) => number | undefined) => sumTold(reports.map(told)) ?? "an unknown number of";
   return [
     `Look ${look}: ${sum((l) => l.points)} points in ${sum((l) => l.calls)} calls, ${price}`,
-    `${sum((l) => l.inputTokens)} tokens in, ${sum((l) => l.outputTokens)} out, largest answer ${Math.max(...reports.map((l) => l.largestAnswer))}`,
+    `${tokens((l) => l.inputTokens)} tokens in, ${tokens((l) => l.outputTokens)} out, largest answer ${Math.max(...reports.map((l) => l.largestAnswer))}`,
     `slowest call ${(Math.max(...reports.map((l) => l.slowestMs)) / 1000).toFixed(1)} s`,
     `stops: ${countsOf(reports.flatMap((l) => l.stops))}`,
     `models: ${countsOf(reports.flatMap((l) => l.models))}`,

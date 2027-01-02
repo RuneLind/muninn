@@ -111,13 +111,14 @@ export interface LookReport {
   /** As the answers name them. */
   models: string[];
   backends: string[];
-  inputTokens: number;
-  outputTokens: number;
+  /** Undefined, as the price is, when a call failed: nobody says what it used. */
+  inputTokens?: number;
+  outputTokens?: number;
   /** The largest single answer, its thinking with it. */
   largestAnswer: number;
   /** The slowest call. */
   slowestMs: number;
-  /** Undefined when a backend named no price. */
+  /** Undefined, too, when a backend named no price. */
   costUsd?: number;
   stops: AnswerStop[];
 }
@@ -244,12 +245,13 @@ async function runLook<T>(
         const start = performance.now();
         report.calls++;
         const result = await ask({ ...question, prompt, signal: opts.signal }).catch((err: unknown): HaikuResult => {
+          // It can be paid for all the same, and the error does not say how much.
+          report.inputTokens = report.outputTokens = report.costUsd = undefined;
           if (!endedCut(err)) throw err;
-          // Paid for, and the error does not say how much: no price, and no tokens counted.
           return { result: "", stop: "cut", model: question.model, backend: "cli", inputTokens: 0, outputTokens: 0 };
         });
-        opts.signal?.throwIfAborted();
         addToReport(report, result, performance.now() - start);
+        opts.signal?.throwIfAborted();
         const answers = readAnswers(result, batch.length, how.key, (a, i) => how.isRight(a, batch[i]!));
         if (typeof answers === "string") report.wrong.push(answers);
         return answers;
@@ -266,14 +268,18 @@ async function runLook<T>(
   }
 }
 
+/** Undefined when one of them is: a sum without it would be read as the whole. */
+export const sumTold = (numbers: readonly (number | undefined)[]): number | undefined =>
+  numbers.reduce((sum, n) => (sum === undefined || n === undefined ? undefined : sum + n), 0);
+
 function addToReport(report: LookReport, r: HaikuResult, ms: number): void {
   if (!report.models.includes(r.model)) report.models.push(r.model);
   if (r.backend && !report.backends.includes(r.backend)) report.backends.push(r.backend);
-  report.inputTokens += r.inputTokens;
-  report.outputTokens += r.outputTokens;
+  report.inputTokens = sumTold([report.inputTokens, r.inputTokens]);
+  report.outputTokens = sumTold([report.outputTokens, r.outputTokens]);
   report.largestAnswer = Math.max(report.largestAnswer, r.outputTokens);
   report.slowestMs = Math.max(report.slowestMs, Math.round(ms));
-  report.costUsd = r.costUsd === undefined || report.costUsd === undefined ? undefined : report.costUsd + r.costUsd;
+  report.costUsd = sumTold([report.costUsd, r.costUsd]);
   report.stops.push(r.stop ?? answerStop(undefined));
 }
 

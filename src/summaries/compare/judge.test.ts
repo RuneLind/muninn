@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import type { TransactionSql } from "postgres";
-import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
+import { ModelCallError, ModelConnectionError, ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
+import { FAILURE_SENTENCES } from "../../ai/failure-text.ts";
 import { getDb } from "../../db/client.ts";
 import { deleteSummaries, forgetSummary, nearestOlderPoints, storeSummaryPoints, touchSummary, type SummaryDocKey } from "../../db/summary-points.ts";
 import { storeVerdicts, summariesSavedBetween, summaryToJudge } from "../../db/summary-verdicts.ts";
@@ -150,6 +151,22 @@ describe("one summary", () => {
     await judgeSummary(key("new"), deps);
     expect(await row("new")).toMatchObject({ code: "late", text: "Haiku timed out after 180000ms", attempts: 2 });
   });
+
+  for (const [what, err, text] of [
+    ["an overloaded service", new Error('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"secret"}}'), FAILURE_SENTENCES.busy.en],
+    ["a used-up limit", new ModelCallError("You've hit your weekly limit · secret", undefined, "rate_limit"), FAILURE_SENTENCES.limit.en],
+    ["no connection", new ModelConnectionError("secret"), FAILURE_SENTENCES.down.en],
+    ["a login that ended", new Error("OAuth token has expired: secret"), FAILURE_SENTENCES.login.en],
+  ] as const) {
+    test(`${what} is told in the words a chat uses for it`, async () => {
+      await save("old", "2026-12-01", ["ferns"]);
+      await save("new", "2026-12-20", ["ferns"]);
+      const { w, deps } = world();
+      w.before = async () => { throw err; };
+      expect(await judgeSummary(key("new"), deps)).toMatchObject({ error: { code: "error", text } });
+      expect(await row("new")).toMatchObject({ code: "error", text });
+    });
+  }
 });
 
 describe("what happens under way", () => {
@@ -227,6 +244,31 @@ describe("what happens under way", () => {
       expect(await points("new")).toMatchObject([{ verdict: null, older_text: null, older_doc_id: null }]);
     });
   }
+
+  test("a failed new try leaves the finished comparison of the same points as it was", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    await judgeSummary(key("new"), world().deps);
+    const before = [await points("new"), await row("new")];
+    const { deps } = world(() => "no json");
+    const told = await logs(async () => expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "failed", error: { code: "not-json" } }));
+    expect([await points("new"), await row("new")]).toEqual(before);
+    expect(told.filter((l) => l.startsWith("A summary"))).toEqual([
+      "A summary could not be compared with what was saved before (not-json, its finished comparison stands): Look 1: an answer for 1 points was wrong twice (not-json, then not-json)",
+    ]);
+  });
+
+  test("two at once, and the one that ends last fails: the finished one stands", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    const { w, deps } = world(() => "no json");
+    w.before = async () => {
+      w.before = async () => {};
+      expect(await judgeSummary(key("new"), world().deps)).toMatchObject({ outcome: "done" });
+    };
+    expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "failed" });
+    expect(await row("new")).toMatchObject({ state: "done", attempts: 0, next: null, code: null, counted: 1, had: 1 });
+  });
 
   test("a stop stores nothing, not even a failure", async () => {
     await save("old", "2026-12-01", ["ferns"]);
@@ -483,7 +525,40 @@ describe("whose turn it is", () => {
     expect(told.filter((l) => l.includes("which is the limit"))).toHaveLength(2);
     w.now = NOW + 24 * HOUR;
     expect(await judge(0)).toMatchObject({ outcome: "done" });
-    expect((await getDb()`SELECT cardinality(compare_tries) AS n FROM summary_compares WHERE doc_id = 'new'`)[0]!.n).toBe(COMPARISONS_A_DAY);
+    expect((await getDb()`SELECT count(*)::int AS n FROM summary_compare_tries`)[0]!.n).toBe(COMPARISONS_A_DAY);
+  });
+
+  test("summaries that are removed and come back do not lift the limit", async () => {
+    const { w, judge } = world();
+    const come = () => save("new", "2026-12-20", ["ferns"]);
+    for (let i = 0; i < COMPARISONS_A_DAY; i++) {
+      await come();
+      expect(await judge(0)).toMatchObject({ outcome: "done" });
+      await (i % 2 ? deleteSummaries([key("new")]) : forgetSummary(key("new")));
+      w.now += MINUTE;
+    }
+    await come();
+    expect(await judge(0)).toBeNull();
+    w.now = NOW + 24 * HOUR;
+    expect(await judge(0)).toMatchObject({ outcome: "done" });
+  });
+
+  test("how many were given up is a warning once a day, also while it waits for something else", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    for (const id of ["a", "b"]) await save(id, "2026-12-20", ["ferns"]);
+    const { w, deps, judge } = world(() => "no json");
+    const given = async (run: () => Promise<unknown>) => (await logs(run)).filter((l) => l.includes("given up"));
+    const warning = (n: number) => `Summaries given up after 5 failed tries: ${n}. scripts/compare-summaries.ts tries them again`;
+    const failFive = async (id: string) => { for (let i = 0; i < 5; i++) await judgeSummary(key(id), deps); };
+    for (let i = 0; i < 4; i++) await judgeSummary(key("a"), deps);
+    expect(await given(() => judge(1))).toEqual([]);
+    await judgeSummary(key("a"), deps);
+    expect(await given(() => judge(1))).toEqual([warning(1)]);
+    await failFive("b");
+    w.now += 24 * HOUR - 1;
+    expect(await given(() => judge(1))).toEqual([]);
+    w.now += 1;
+    expect(await given(() => judge(1))).toEqual([warning(2)]);
   });
 });
 
@@ -512,6 +587,22 @@ test("a comparison is one trace with a span for each look, and failed when it fa
   });
   expect(first).toMatchObject({ name: "look-1", status: "ok", a: { model: "claude-haiku-5-5", calls: 1, points: 1, outputTokens: 10, connector: "claude-cli" } });
   expect(second).toMatchObject({ name: "look-2", status: "error", a: { model: "claude-sonnet-5-6", calls: 2, wrong: ["not-json", "not-json"] } });
+});
+
+test("two backends in one look, and a look whose call failed: the trace names both, and no price or tokens it does not know", async () => {
+  await save("old", "2026-12-01", ["ferns"]);
+  await save("new", "2026-12-20", Array.from({ length: 31 }, (_, i) => `ferns ${i}`));
+  const { w, deps } = world((q, count) => (q.look === 1 ? [{ i: 1, v: "same", o: "a" }, ...Array.from({ length: count - 1 }, (_, i) => ({ i: i + 2, v: "new" }))] : ""));
+  w.before = async (q) => { if (q.look === 2) throw new Error("no answer"); };
+  await judgeSummary(key("new"), { ...deps, ask: async (q) => ({ ...(await deps.ask(q)), backend: w.asked.length === 1 ? "anthropic" : "cli" }) });
+  const spans = async () => await getDb()`SELECT name, attributes AS a FROM traces ORDER BY parent_id NULLS FIRST, name`;
+  const end = Date.now() + 5000;
+  while (((await spans()).length < 3 || (await spans()).some((s) => s.a.calls === undefined && s.a.outcome === undefined)) && Date.now() < end) await Bun.sleep(10);
+  const [root, first, second] = await spans();
+  expect(first!.a).toMatchObject({ calls: 2, connector: "mixed", backends: ["anthropic", "cli"], inputTokens: 200, costUsd: 0.02 });
+  expect(second!.a).toMatchObject({ calls: 1, backends: [] });
+  for (const a of [root!.a, second!.a]) for (const name of ["inputTokens", "outputTokens", "costUsd"]) expect(a).not.toHaveProperty(name);
+  expect(second!.a).not.toHaveProperty("connector");
 });
 
 describe("what it waits for, with the reader", () => {
