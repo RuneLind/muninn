@@ -7,14 +7,16 @@
  * doubled, unknown, cut or no JSON is asked for once more and then fails the whole
  * comparison. It never becomes a verdict.
  */
-import { answerStop, type AnswerStop } from "../../ai/answer-stop.ts";
+import { answerStop, endedCut, type AnswerStop } from "../../ai/answer-stop.ts";
 import type { HaikuResult } from "../../scheduler/executor.ts";
 import type { OlderPoint } from "../../db/summary-points.ts";
 import type { PointVerdict } from "../../db/summary-verdicts.ts";
 import { todayOslo } from "../../utils/date-hash.ts";
 import { toPromptLine } from "../../utils/prompt-fence.ts";
 
-// Word for word the prompts the measured prototype used. Changing one means measuring again.
+// Word for word the prompts the measured prototype used, but for the line in the third that begins «A fact about one version».
+// Measured twice on all 81 folded points of 141 saves, that line only shows more: 65 of the 71 hidden before stay hidden.
+// Changing a prompt means measuring again.
 const FIRST = `You compare the points of a NEW summary with points from OLDER summaries in the same person's library. The person wants to know which points they already have.
 For each NEW point you get up to four OLD points (a, b, c, d), each with the day it was saved. Decide:
 - "same": everything the new point says that is worth knowing stands in ONE old point: the same fact about the same thing, with the same numbers, names and direction. Other words, and detail that does not matter, are fine.
@@ -36,6 +38,7 @@ const THIRD = `A page hides a LATER text from a reader when the reader already h
 hide: every piece worth knowing stands in EARLIER. Other words, a rounded number or a throwaway aside do not matter.
 part: EARLIER makes the same claim, but at least one piece worth knowing is missing there.
 new: the main thing LATER says is not in EARLIER, even when both are about the same subject.
+A fact about one version, model or release of a product is only in EARLIER when EARLIER is about that same one. If it is about another one, or the titles do not tell which, do not hide. General advice and remarks about the recording itself need no such match.
 Name the missing piece before you decide. When in doubt, do not hide.
 Answer with JSON only: [{"n":1,"missing":"what would be lost, or empty","v":"hide|part|new","add":["exact words copied from LATER that are missing in EARLIER"]}]. "add" only for part: one or two pieces of 2 to 12 words each, copied letter for letter.`;
 
@@ -95,7 +98,7 @@ export interface ModelQuestion extends Omit<Look, "batch"> {
 }
 export type AskModel = (question: ModelQuestion) => Promise<HaikuResult>;
 
-export type WrongAnswer = "cut" | "not-json" | "missing" | "doubled" | "no-such-point" | "no-such-verdict" | "no-such-letter";
+export type WrongAnswer = "cut" | "not-json" | "missing" | "doubled" | "no-such-point" | "no-such-verdict" | "no-such-letter" | "no-shared-claim";
 
 /** What one look did, also when it failed under way. */
 export interface LookReport {
@@ -181,7 +184,7 @@ export function readAnswers(
   if (result.stop === "cut") return "cut";
   let list: unknown;
   try {
-    list = JSON.parse(/\[[\s\S]*\]/.exec(result.result)?.[0] ?? "");
+    list = JSON.parse(/\[\s*(\{[\s\S]*\}\s*)?\]/.exec(result.result)?.[0] ?? "");
   } catch {
     return "not-json";
   }
@@ -206,11 +209,16 @@ export function readAnswers(
 const oneOf = (words: readonly string[]) => (answer: Answer): WrongAnswer | null =>
   words.includes(answer.v as string) ? null : "no-such-verdict";
 
-/** The model's pieces that stand letter for letter in the point. */
-const newsIn = (answer: Answer, point: PointToJudge): string[] =>
-  (Array.isArray(answer.add) ? answer.add : []).filter(
-    (w): w is string => typeof w === "string" && w.trim() !== "" && w.isWellFormed() && point.text.includes(w),
-  );
+const isBlank = (said: unknown): boolean => String(said ?? "").trim() === "";
+
+/** The model's pieces that stand letter for letter in the point and not in the older one, each once. */
+const newsIn = (answer: Answer, { point, older }: Marked): string[] => [
+  ...new Set(
+    (Array.isArray(answer.add) ? answer.add : []).filter(
+      (w): w is string => typeof w === "string" && !isBlank(w) && w.isWellFormed() && point.text.includes(w) && !older?.text.includes(w),
+    ),
+  ),
+];
 
 /** One look over its points. `put` gets each point's answer once the whole batch is right. */
 async function runLook<T>(
@@ -235,7 +243,11 @@ async function runLook<T>(
         opts.signal?.throwIfAborted();
         const start = performance.now();
         report.calls++;
-        const result = await ask({ ...question, prompt, signal: opts.signal });
+        const result = await ask({ ...question, prompt, signal: opts.signal }).catch((err: unknown): HaikuResult => {
+          if (!endedCut(err)) throw err;
+          // Paid for, and the error does not say how much: no price, and no tokens counted.
+          return { result: "", stop: "cut", model: question.model, backend: "cli", inputTokens: 0, outputTokens: 0 };
+        });
         opts.signal?.throwIfAborted();
         addToReport(report, result, performance.now() - start);
         const answers = readAnswers(result, batch.length, how.key, (a, i) => how.isRight(a, batch[i]!));
@@ -285,17 +297,17 @@ export async function judgePoints(
     put(m, a) {
       m.verdict = a.v as Marked["verdict"];
       if (m.verdict === "same" || m.verdict === "part") m.older = letterOf(a, m.point);
-      if (m.verdict === "part") m.news = newsIn(a, m.point);
+      if (m.verdict === "part") m.news = newsIn(a, m);
     },
   });
 
   const pairs = { prompt: (batch: readonly Marked[]) => pairsPrompt(summary, batch), key: "n" } as const;
   const second = await runLook(LOOKS[2], marked.filter((m) => m.older), ask, opts, {
     ...pairs,
-    isRight: oneOf(["same", "part", "new"]),
+    isRight: (a) => oneOf(["same", "part", "new"])(a) ?? (a.v !== "new" && isBlank(a.both) ? "no-shared-claim" : null),
     put(m, a) {
       m.verdict = a.v as Marked["verdict"];
-      const news = newsIn(a, m.point);
+      const news = newsIn(a, m);
       // The first look's words stand when this one names none that are in the text.
       if (news.length) m.news = news;
     },
@@ -305,8 +317,10 @@ export async function judgePoints(
     ...pairs,
     isRight: oneOf(["hide", "part", "new"]),
     put(m, a) {
-      m.verdict = a.v === "hide" ? "same" : (a.v as "part" | "new");
-      m.news = newsIn(a, m.point);
+      m.news = newsIn(a, m);
+      // «hide» beside words for what would be lost contradicts itself, and folding away news is the worse mistake.
+      if (a.v !== "hide") m.verdict = a.v as "part" | "new";
+      else if (!isBlank(a.missing) || m.news.length) m.verdict = "part";
     },
   });
 
