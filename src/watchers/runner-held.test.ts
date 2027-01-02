@@ -596,6 +596,15 @@ describe("a row with a set hour", () => {
     expect((await due(oslo(11, 23, 10))).sort()).toEqual([sweep, forced].sort());
   });
 
+  test("an owner's time zone that is none fails that owner's row alone", async () => {
+    const other = await watcher("news", { ...WEEKLY, userId: "owner-2" });
+    await upsertUserSettings("owner-2", { quietStart: 23, quietEnd: 7, timezone: "Oslo" });
+    const id = await watcher("news", WEEKLY);
+    for (const w of [other, id]) await ranAt(w, oslo(4, 10, 5));
+    expect((await due(oslo(11, 10))).sort()).toEqual([other, id].sort());
+    expect((await run(other, OFF)).lastRunAt).not.toBe(oslo(4, 10, 5).getTime());
+  });
+
   test("a row with no set hour is still marked when the quiet hours skip it", async () => {
     await quiet(23, 7);
     const id = await watcher("news", { intervalMs: 3_600_000 });

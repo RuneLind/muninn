@@ -41,10 +41,17 @@ export function osloSlotMs(baseMs: number, hour: number, minute: number, addDays
   return wall - (Date.UTC(shown.year, shown.month - 1, shown.day, shown.hour, shown.minute) - wall);
 }
 
-/** The hour and minute a row is set to, or null when it runs on its interval alone. */
+/** A whole number from 0 to `max`, also when it is stored as text; null for anything else. */
+function upTo(max: number, value: unknown): number | null {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max ? n : null;
+}
+
+/** The hour and minute a row is set to, or null when it runs on its interval alone. The config is free
+ *  JSON, so an hour that is none (`"abc"`, 24) counts as no hour. */
 export function setTimeOf(w: Pick<Watcher, "config">): { hour: number; minute: number } | null {
-  const config = (w.config ?? {}) as { hour?: number | null; minute?: number | null };
-  return config.hour == null ? null : { hour: config.hour, minute: config.minute ?? 0 };
+  const hour = upTo(23, w.config?.hour);
+  return hour === null ? null : { hour, minute: upTo(59, w.config.minute) ?? 0 };
 }
 
 /** Oslo days left before a row with a set hour may run again; 0 from that day on. At least one day
@@ -55,11 +62,12 @@ function daysLeft(w: Pick<Watcher, "lastRunAt" | "intervalMs">, now: number): nu
   return Math.max(0, between - (osloDayNumber(now) - osloDayNumber(w.lastRunAt)));
 }
 
-/** True when the set time has passed today and enough days have gone since the last run. A row with
- *  no set hour passes: the database query has already held it to its interval. */
+/** True when the set time has passed today and enough days have gone since the last run; without a set
+ *  hour, when the interval has passed. The query brings every row with something in `hour`, so the
+ *  interval is checked here too. */
 export function isScheduledTimeDue(w: Pick<Watcher, "config" | "lastRunAt" | "intervalMs">, now: number): boolean {
   const at = setTimeOf(w);
-  if (!at) return true;
+  if (!at) return w.lastRunAt == null || now - w.lastRunAt >= w.intervalMs;
   const { hour, minute } = osloWallParts(now);
   const passed = hour > at.hour || (hour === at.hour && minute >= at.minute);
   return passed && daysLeft(w, now) === 0;

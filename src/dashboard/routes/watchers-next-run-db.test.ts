@@ -17,6 +17,12 @@ async function ranToday(name: string, config: Record<string, string | number> = 
   return id;
 }
 
+test("a row whose hour is none does not take the list down", async () => {
+  const good = await ranToday("tides");
+  await ranToday("ferns", { hour: "abc" });
+  expect((await listed(good)).nextRunAt).toBeGreaterThan(Date.now());
+});
+
 async function listed(id: string): Promise<{ nextRunAt: number }> {
   const res = await app().request("/api/watchers?bot=ferns");
   expect(res.status).toBe(200);

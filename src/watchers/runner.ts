@@ -466,7 +466,9 @@ export function extractProperNouns(text: string): string[] {
 export async function getDueWatchers(botName: string): Promise<Watcher[]> {
   const now = Date.now();
   const due = (await getWatchersDueNow(botName)).filter((w) => w.forceNextRun || isScheduledTimeDue(w, now));
-  const held = await Promise.all(due.map((w) => !w.forceNextRun && waitsOutQuietHours(w, now)));
+  // Settings that cannot be read (a time zone that is none) hold nothing back: the run meets the same
+  // fault and records it on its own row. Thrown here, it would stop the whole tick for every owner.
+  const held = await Promise.all(due.map((w) => !w.forceNextRun && waitsOutQuietHours(w, now).catch(() => false)));
   return due.filter((_, i) => !held[i]);
 }
 
