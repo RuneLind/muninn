@@ -34,9 +34,9 @@
  * with one argument has a `./`, and a file whose path is part of another test file's
  * (`twin`) never stands beside other arguments. `test` stays the serial list of exactly the processes CI runs, so
  * `bun run test` runs CI's file sets one after another and `mock-isolation.test.ts`
- * guards the partition CI really runs. A group changes only through `rebalance`,
- * because bun's file order depends on the set of files in a process
- * (`mock-isolation.test.ts`).
+ * guards the partition CI really runs. `rebalance` moves files between the groups. By
+ * hand a name only leaves a group, when its file is gone or gets a pin: bun's file order
+ * depends on the set of files in a process (`mock-isolation.test.ts`).
  *
  * The table places the links it names on a shard; any other link goes to the
  * least-loaded one (`placeLinks`), worked out from the checkout alone, so every
