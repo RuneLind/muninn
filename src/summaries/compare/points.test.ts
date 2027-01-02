@@ -50,6 +50,36 @@ describe("pointsOf", () => {
     expect(texts(`${upTo(MAX_LINE_CHARS - 1)}y`)).toEqual([`${LONG}y`]);
   });
 
+  const ADDRESS = "https://example.com/a-long-way-to-the-page-about-the-pump";
+  /** `before`, and `construct` with the line's cut after its first `inside` characters, and a tail. */
+  const across = (before: string, construct: string, inside: number) =>
+    `${before}${"*".repeat(MAX_LINE_CHARS - before.length - inside)}${construct} and the rest${"*".repeat(20)}`;
+
+  for (const [name, construct, kept] of [
+    ["a link", `[a seal](${ADDRESS})`, "a seal"],
+    ["a picture", `![a seal](${ADDRESS})`, ""],
+    ["a linked picture", `[![a seal](${ADDRESS})](${ADDRESS})`, ""],
+  ] as const) {
+    test(`${name} that the cut goes through, at any place, leaves no markup and no address in a point or a heading`, () => {
+      for (let inside = 0; inside < construct.length; inside++) {
+        const [first, second] = pointsOf(`## ${across("Pumps ", construct, inside)}\n- ${across(`${LONG} `, construct, inside)}\n\n${OTHER}`);
+        expect(`${LONG} ${kept}`).toStartWith(first!.text);
+        expect(`Pumps ${kept}`).toStartWith(first!.heading);
+        expect(second!.text).toBe(OTHER);
+      }
+    });
+
+    test(`${name} that the cut goes through makes no point of a bullet that is too short`, () => {
+      for (let inside = 0; inside < construct.length; inside++) expect(texts(`- ${across("Too short ", construct, inside)}`)).toEqual([]);
+    });
+  }
+
+  test("a cut line keeps the words of a link it only reaches into, and brackets before it", () => {
+    expect(texts(across(`${LONG} [1] `, "[a new seal before winter](/seal)", 11))).toEqual([`${LONG} [1] a new seal`]);
+    expect(texts(across(`${LONG} `, `[a paper [PDF]](${ADDRESS})`, 25))).toEqual([`${LONG} a paper [PDF`]);
+    expect(texts(`- ${LONG} [and no end`)).toEqual([`${LONG} [and no end`]);
+  });
+
   test("a NUL is taken out, also before a heading and inside a fence", () => {
     expect(pointsOf(`\0## Pu\0mps\n\n- ${LONG}\0\n\`\`\`\n\0${OTHER}\n\`\`\``)).toEqual([{ n: 0, heading: "Pumps", text: LONG }]);
   });
