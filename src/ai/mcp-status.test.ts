@@ -14,6 +14,7 @@ import {
   type McpServerStatus,
 } from "./mcp-status.ts";
 import type { BotConfig } from "../bots/config.ts";
+import { loggedOn } from "../test/logged.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 
 function makeBot(dir: string, opts: Partial<BotConfig> = {}): BotConfig {
@@ -63,6 +64,17 @@ describe("mcp-status", () => {
       } finally {
         rmSync(dir, { recursive: true });
       }
+    });
+
+    test("an address that is not valid is not in the panel's error or the log", async () => {
+      const dir = makeBotDir({ mcpServers: {
+        h: { type: "http", url: "http://mcp.test:nokkelen/a" }, s: { type: "sse", url: "mcp.test/a?key=nokkelen" },
+      } });
+      let result: McpServerStatus[] = [];
+      const log = await loggedOn("default", async () => void (result = await getMcpStatus(makeBot(dir))));
+      expect(result.map((r) => r.errorMessage).sort()).toEqual(["invalid url for http", "invalid url for sse"]);
+      expect(log).toContain("MCP h probe failed for test-bot: invalid url for http");
+      expect(log + JSON.stringify(result)).not.toMatch(/nokkelen|mcp\.test/);
     });
 
     test("uses cache within TTL", async () => {

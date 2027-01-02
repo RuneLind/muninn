@@ -203,7 +203,8 @@ log.error("the newest line");
 const { readdirSync, readFileSync } = await import("node:fs");
 const logs = ${JSON.stringify(path.join(dir, "goes-on-logs"))};
 process.stdout.write("FILE:" + readFileSync(logs + "/" + readdirSync(logs)[0], "utf8"));`);
-    expect(r.stdout).toContain('FILE:{"ts":');
+    expect(r.exitCode).toBe(0);
+    expect(lines(r.stdout.split("FILE:")[1]!).map((l) => JSON.parse(l).message)).toEqual(["the newest line"]);
   });
 
   test("lines in a quick row are all there, in order, when the process is killed after the last", async () => {

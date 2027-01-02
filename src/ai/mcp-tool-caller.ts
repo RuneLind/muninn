@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontex
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
-import { resolveBotCwd } from "./mcp-config-utils.ts";
+import { mcpUrl, resolveBotCwd } from "./mcp-config-utils.ts";
 import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { LOG_CODES, loggedError } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
@@ -134,7 +134,7 @@ async function openConnection(
 
   if (isRemote) {
     if (!serverConfig.url) throw new Error(`MCP server ${serverName} has type ${serverConfig.type} but no url`);
-    transport = new StreamableHTTPClientTransport(new URL(serverConfig.url));
+    transport = new StreamableHTTPClientTransport(mcpUrl(serverConfig));
   } else {
     if (!serverConfig.command) throw new Error(`MCP server ${serverName} has no command`);
     // botDir is optional in this caller (dashboard MCP debug) — fall back to cwd as-is when absent.

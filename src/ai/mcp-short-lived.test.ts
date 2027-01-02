@@ -383,6 +383,31 @@ describe("a server is reached as the bot's connector reaches it", () => {
     }
   });
 
+  test("a header that is not valid is refused by its name alone, and a name that is not valid without it", async () => {
+    process.env.MCP_SHORT_KEY = "nokkelen";
+    try {
+      const wrong: Array<[headers: Record<string, string>, said: string]> = [
+        ...["“${MCP_SHORT_KEY}”", "${MCP_SHORT_KEY}€", "nokkelen\u200b", "nok\nkelen", "nokkelen\r\nx: y"].map((v) => [{ "x-ok": "a", "x-key": v }, "header x-key"] as [Record<string, string>, string]),
+        [{ "x-key: nokkelen": "a" }, "header name"],
+        [{ "nokkelen€": "“x-key”" }, "header name"],
+      ];
+      for (const type of ["http", "sse"]) {
+        for (const [headers, said] of wrong) {
+          const entry = { type, url: url("/open"), headers };
+          for (const c of CONNECTORS) {
+            const err = await pingMcpServer(entry, dir, 2_000, c).catch((e) => e);
+            expect(err.message, `${c} ${JSON.stringify(headers)}`).toBe(`invalid ${said} for ${type}`);
+            expect(err.cause).toBeUndefined();
+            expect(Bun.inspect(err) + err.stack).not.toMatch(/nok\s*kelen/);
+          }
+          expect(await ping(entry, "openai-compat")).toBe("ok"); // it sends none
+        }
+      }
+    } finally {
+      delete process.env.MCP_SHORT_KEY;
+    }
+  });
+
   test("a stdio server's `cwd` is ignored by the Claude connectors and used by the others", async () => {
     const file = join(dir, "p-cwd");
     const entry: RawMcpServerEntry = { ...wrapped(file), cwd: "sub" };
