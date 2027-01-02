@@ -38,16 +38,21 @@ export function __forgetMirroredTurnsForTest(): void {
 /**
  * Show the stored message of each turn that was closed as abandoned, as the
  * turn's own end would have: its process died, so no mirror does it. Left out:
- * a turn this process still runs (the machine slept past the bound), whose own
- * answer comes under the same message id, and a message the conversation holds.
+ * a turn this process still runs (the machine slept past the bound) and ends
+ * itself, one whose end the conversation holds (under its stored id, or its
+ * turn when it could not be stored), and one the thread has a newer question
+ * than: the message would stand below that question. The next read has it.
  */
 export async function publishAbandonedTurns(turnIds: string[]): Promise<void> {
   for (const m of await listAbandonedTurnMessages(turnIds)) {
-    if (m.userMessageId && mirrored.has(m.userMessageId)) continue;
+    const turnId = m.userMessageId;
+    if (!turnId || mirrored.has(turnId)) continue;
     const convId = await chatState.botConversationId(m.userId, m.botName);
     if (chatState.conversationOwner(convId) !== m.userId) continue;
-    if (chatState.getConversation(convId)!.messages.some((held) => held.id === m.id)) continue;
-    const turnId = m.userMessageId ?? undefined;
+    const { messages } = chatState.getConversation(convId)!;
+    if (messages.some((held) => held.id === m.id || held.turnId === turnId)) continue;
+    const asked = messages.findLast((held) => held.sender === "user" && held.threadId === m.threadId);
+    if (asked && asked.id !== turnId) continue;
     chatState.publishStreamClear(convId, m.threadId, turnId);
     chatState.addMessage(convId, { id: m.id, timestamp: Date.now(), sender: "bot", text: formatAnswerHtml(m.content), threadId: m.threadId, model: m.model, turnId });
   }

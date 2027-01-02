@@ -211,7 +211,7 @@ let sweepTimer: ReturnType<typeof setInterval> | null = null;
  *  one sweep, whether or not its discussion is continued. `told` gets the
  *  closed turns' ids, to show their stored messages on open /chat pages. */
 export function startDiscussTurnSweep(
-  told: (turnIds: string[]) => Promise<void> = async () => {},
+  told: (turnIds: string[]) => Promise<void>,
   close: typeof closeAbandonedDiscussTurns = closeAbandonedDiscussTurns,
 ): void {
   if (sweepTimer) return;

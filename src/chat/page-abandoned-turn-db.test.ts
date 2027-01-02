@@ -22,6 +22,13 @@ afterEach(() => stopDiscussTurnSweep());
 const noHeartbeat = (threadId: string) =>
   getDb()`UPDATE wiki_discuss_turns SET heartbeat_at = now() - interval '10 minutes' WHERE thread_id = ${threadId}`;
 
+/** A turn's row and its question's, with nothing told to /chat. */
+const ask = (threadId: string, question: string) =>
+  startDiscussTurn({
+    discussionId: threadId, threadId, wiki: "harbour", relPath: "notes/harbour.md", pageHash: "h", selection: null, question, location: null,
+    userMessage: { userId: USER, botName: BOT, content: question }, botName: BOT, connector: "claude-sdk", model: null, surface: null,
+  }, { staleRunningMs: 60_000 });
+
 /** muninn restarts, and the page connects again while the turn still counts as running. */
 async function restart(page: Page): Promise<void> {
   page.serverUp = false;
@@ -58,10 +65,7 @@ test("a new question that closes the turn shows its message above itself", async
   await (await startTurn("wiki", t.id, "When does it open?")).delta("At half ");
   await restart(page);
   await noHeartbeat(t.id);
-  const started = await startDiscussTurn({
-    discussionId: t.id, threadId: t.id, wiki: "harbour", relPath: "notes/harbour.md", pageHash: "h", selection: null, question: "And in winter?", location: null,
-    userMessage: { userId: USER, botName: BOT, content: "And in winter?" }, botName: BOT, connector: "claude-sdk", model: null, surface: null,
-  }, { staleRunningMs: 60_000 });
+  const started = await ask(t.id, "And in winter?");
   const mirror = await chatWikiMirror()({ userId: USER, botName: BOT, threadId: t.id });
   await mirror.abandoned!(started.abandoned!);
   mirror.userMessage({ id: started.userMessageId!, text: "And in winter?", createdAt: Date.now() });
@@ -89,10 +93,7 @@ test("a turn whose answer was shown but whose row stayed running adds no second 
   const t = await wikiThread();
   const page = await openThread(t.id);
   const mirror = await chatWikiMirror()({ userId: USER, botName: BOT, threadId: t.id });
-  const started = await startDiscussTurn({
-    discussionId: t.id, threadId: t.id, wiki: "harbour", relPath: "notes/harbour.md", pageHash: "h", selection: null, question: "When?", location: null,
-    userMessage: { userId: USER, botName: BOT, content: "When?" }, botName: BOT, connector: "claude-sdk", model: null, surface: null,
-  }, { staleRunningMs: 60_000 });
+  const started = await ask(t.id, "When?");
   mirror.userMessage({ id: started.userMessageId!, text: "When?", createdAt: Date.now() });
   mirror.answer({ id: await storeDiscussAssistantMessage(started.id, "At six."), text: "At six.", model: null, endState: "done" });
   await until("the answer", () => page.bubbles().length === 2);
@@ -100,6 +101,59 @@ test("a turn whose answer was shown but whose row stayed running adds no second 
   await publishAbandonedTurns(await closeAbandonedDiscussTurns(60_000));
   await sleep(30);
   expect(page.bubbles().length).toBe(2);
+});
+
+test("a failed end that could not be stored was shown: its closed row adds no second message", async () => {
+  const t = await wikiThread();
+  const page = await openThread(t.id);
+  const mirror = await chatWikiMirror()({ userId: USER, botName: BOT, threadId: t.id });
+  const started = await ask(t.id, "When?");
+  mirror.userMessage({ id: started.userMessageId!, text: "When?", createdAt: Date.now() });
+  mirror.answer({ id: null, text: "At\n\n(unfinished)", model: null, endState: "error" });
+  await until("the failed end", () => page.bubbles().length === 2);
+  await noHeartbeat(t.id);
+  await publishAbandonedTurns(await closeAbandonedDiscussTurns(60_000));
+  await sleep(30);
+  expect(page.bubbles().length).toBe(2);
+});
+
+test("a message loaded with the conversation after a restart is not told again", async () => {
+  const t = await wikiThread();
+  const page = await openThread(t.id);
+  await startTurn("wiki", t.id, "When does it open?");
+  await noHeartbeat(t.id);
+  const ids = await closeAbandonedDiscussTurns(60_000);
+  await restart(page);
+  expect(page.bubbles().length).toBe(2);
+  await publishAbandonedTurns(ids);
+  await sleep(30);
+  expect(page.bubbles().length).toBe(2);
+  expect(chatState.getConversation(await conversation())!.messages.length).toBe(2);
+});
+
+test("a newer question on another thread does not hold the message back", async () => {
+  const t = await wikiThread();
+  const page = await openThread(t.id);
+  await startTurn("wiki", t.id, "When does it open?");
+  await restart(page);
+  chatState.addMessage(await conversation(), { id: crypto.randomUUID(), timestamp: Date.now(), sender: "user", text: "Elsewhere?", threadId: crypto.randomUUID() });
+  await noHeartbeat(t.id);
+  await publishAbandonedTurns(await closeAbandonedDiscussTurns(60_000));
+  await until("the unfinished message", () => page.bubbles().length === 2);
+});
+
+test("a question asked between the close and the telling: the closed turn's message never stands below it", async () => {
+  const t = await wikiThread();
+  const page = await openThread(t.id);
+  await startTurn("wiki", t.id, "When does it open?");
+  await restart(page);
+  await noHeartbeat(t.id);
+  const ids = await closeAbandonedDiscussTurns(60_000);
+  await (await startTurn("wiki", t.id, "And in winter?")).delta("At ");
+  await publishAbandonedTurns(ids);
+  await sleep(30);
+  expect(page.bubbles()).toEqual(["When does it open?", "And in winter?"]);
+  expect(page.$(".msg-streaming")!.textContent).toBe("At");
 });
 
 test("a turn that came back before it was told, and one in a conversation not in memory, publish nothing", async () => {
