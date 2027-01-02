@@ -36,7 +36,7 @@ async function save(docId: string, day: string, texts: string[], opts: { url?: s
 
 type Say = (q: ModelQuestion, count: number) => unknown[] | string;
 const all = (v: string, extra: object = {}): Say => (q, count) =>
-  Array.from({ length: count }, (_, i) => ({ [q.look === 1 ? "i" : "n"]: i + 1, v: q.look === 3 && v === "same" ? "hide" : v, o: "a", ...extra }));
+  Array.from({ length: count }, (_, i) => ({ [q.look === 1 ? "i" : "n"]: i + 1, v: q.look === 3 && v === "same" ? "hide" : v, o: "a", both: "it grows", ...extra }));
 
 function world(say: Say = all("same")) {
   const w = { now: NOW, asked: [] as ModelQuestion[], say, before: async (_q: ModelQuestion) => {} };
@@ -95,7 +95,7 @@ describe("one summary", () => {
       q.look === 1
         ? [{ i: 1, v: "same", o: "a" }, { i: 2, v: "same", o: "a" }, { i: 3, v: "opens" }, { i: 4, v: "new" }]
         : q.look === 2
-          ? [{ n: 1, v: "same" }, { n: 2, v: "part", add: ["12 metres", "not there"] }]
+          ? [{ n: 1, both: "it grows", v: "same" }, { n: 2, both: "it grows", v: "part", add: ["12 metres", "not there"] }]
           : [{ n: 1, v: "hide" }]);
     const r = await judgeSummary(key("new"), deps);
     expect(r).toMatchObject({ outcome: "done", counts: { counted: 3, had: 1, part: 1 } });

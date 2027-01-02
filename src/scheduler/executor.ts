@@ -50,7 +50,10 @@ export interface HaikuResult {
   numTurns?: number;
   /** Total cost in USD (from the CLI result event). Undefined for direct-SDK backends. */
   costUsd?: number;
-  /** Whether the answer came to its own end or was cut at the token limit. Every backend sets it. */
+  /**
+   * Whether the answer came to its own end or was cut at the token limit. Every backend sets it. On the CLI
+   * `cut` means that `result` holds only the last piece; an answer it gave up throws (`endedCut`).
+   */
   stop?: AnswerStop;
 }
 
@@ -530,7 +533,9 @@ export function claudeResultToHaiku(r: ClaudeResult, effectiveModel: string): Ha
     toolCalls: r.toolCalls ?? [],
     numTurns: r.numTurns,
     costUsd: r.costUsd,
-    stop: answerStop(r.stopReason),
+    // At its token limit the CLI goes on by itself and then reports `end_turn` (2.1.358):
+    // that is what a second turn without a tool is.
+    stop: r.numTurns > 1 && !r.toolCalls?.length ? "cut" : answerStop(r.stopReason),
   };
 }
 
@@ -574,7 +579,8 @@ export function parseLegacyHaikuOutput(stdout: string, effectiveModel: string): 
     backend: "cli",
     numTurns: parsed.num_turns ?? 1,
     costUsd: parsed.total_cost_usd ?? parsed.cost_usd ?? 0,
-    stop: answerStop(parsed.stop_reason),
+    // More than one turn: tools, or an answer that was cut. This output does not tell which.
+    stop: parsed.num_turns > 1 ? "unknown" : answerStop(parsed.stop_reason),
   };
 }
 
