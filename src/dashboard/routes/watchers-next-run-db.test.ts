@@ -4,6 +4,7 @@ import { createDashboardRoutes } from "../index.ts";
 import { getDb } from "../../db/client.ts";
 import { saveWatcher } from "../../db/watchers.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
+import { osloSlotMs } from "../../watchers/schedule.ts";
 import type { Config } from "../../config.ts";
 
 setupTestDb();
@@ -33,7 +34,7 @@ async function listed(id: string): Promise<{ nextRunAt: number }> {
 test("a row that ran today starts next week, and an edit's answer says the same", async () => {
   const id = await ranToday("tides");
   const { nextRunAt } = await listed(id);
-  expect(nextRunAt).toBeGreaterThan(Date.now() + 5 * 86_400_000);
+  expect(nextRunAt).toBe(osloSlotMs(Date.now(), 10, 0, 7));
 
   const res = await app().request(`/api/watchers/${id}`, {
     method: "PUT",

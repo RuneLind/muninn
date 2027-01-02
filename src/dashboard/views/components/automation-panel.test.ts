@@ -19,6 +19,6 @@ test("the card shows the start the server worked out", () => {
 
 test("a row that is switched off has no next start", () => {
   for (const at of [Date.now() - 1, Date.now() + 86_400_000]) {
-    expect(nextRun({ enabled: false, lastRunAt: 1, nextRunAt: at })).toBe("Switched off");
+    for (const lastRunAt of [1, null]) expect(nextRun({ enabled: false, lastRunAt, nextRunAt: at })).toBe("Switched off");
   }
 });
