@@ -6,7 +6,7 @@ import { ModelCallError, ModelConnectionError, ModelTimeoutError } from "../../a
 import { FAILURE_SENTENCES } from "../../ai/failure-text.ts";
 import { getDb } from "../../db/client.ts";
 import { deleteSummaries, forgetSummary, nearestOlderPoints, storeSummaryPoints, touchSummary, type SummaryDocKey } from "../../db/summary-points.ts";
-import { storeVerdicts, summariesSavedBetween, summaryToJudge } from "../../db/summary-verdicts.ts";
+import { lockVerdicts, storeVerdicts, summariesSavedBetween, summaryToJudge } from "../../db/summary-verdicts.ts";
 import type { HaikuResult } from "../../scheduler/executor.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import type { LoopTimers } from "../../utils/loop.ts";
@@ -123,6 +123,15 @@ describe("one summary", () => {
     expect(await judgeSummary(key("empty"), deps)).toMatchObject({ outcome: "done", counts: { counted: 0, had: 0, part: 0 } });
     expect(w.asked).toEqual([]);
     expect(await verdictsOf("new")).toEqual(["new", "new"]);
+  });
+
+  test("one without a url is judged once, and has its turn no more", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"], { url: null });
+    await touch("new", { url: null, copyKey: null });
+    const { judge } = world();
+    expect(await judge(0)).toMatchObject({ outcome: "done", counts: { had: 1 } });
+    expect(await judge(0)).toBeNull();
   });
 
   test("an answer that stays wrong leaves no verdict, and the error says which look and why", async () => {
@@ -400,6 +409,14 @@ describe("new points and deleted summaries", () => {
   });
 });
 
+/** Until `n` calls wait for a lock. */
+async function waiting(n: number) {
+  const end = Date.now() + 3000;
+  const count = async () => (await getDb()`SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.datname = current_database()`)[0]!.n;
+  while ((await count()) < n && Date.now() < end) await Bun.sleep(5);
+  expect(await count()).toBe(n);
+}
+
 describe("two at the same time", () => {
   /** Hold one row of `new` while `run` goes on with it held. */
   async function holding(table: "summary_compares" | "summary_points", run: (held: TransactionSql) => Promise<void>) {
@@ -407,13 +424,6 @@ describe("two at the same time", () => {
       await tx`SELECT 1 FROM ${tx(table)} WHERE doc_id = 'new' FOR UPDATE`;
       await run(tx);
     });
-  }
-  /** Until `n` calls wait for a lock. */
-  async function waiting(n: number) {
-    const end = Date.now() + 3000;
-    const count = async () => (await getDb()`SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.datname = current_database()`)[0]!.n;
-    while ((await count()) < n && Date.now() < end) await Bun.sleep(5);
-    expect(await count()).toBe(n);
   }
 
   test("new points stored while the page they rest on is deleted: each waits, none is given up", async () => {
@@ -450,6 +460,20 @@ describe("two at the same time", () => {
     expect((await Promise.all(all))[0]).toMatchObject({ had: 1 });
     expect(await verdictsOf("new")).toEqual([null]);
   });
+});
+
+test("who stores verdicts waits for its turn before it holds a row", async () => {
+  await save("new", "2026-12-20", ["ferns"]);
+  const summary = (await summaryToJudge(key("new")))!;
+  let stored: Promise<unknown>;
+  await getDb().begin(async (tx) => {
+    await lockVerdicts(tx);
+    stored = storeVerdicts(summary, [{ n: 0, verdict: "new", news: [], older: null }], { now: NOW, models: [] });
+    stored.catch(() => {});
+    await waiting(1);
+    expect(await tx`SELECT 1 FROM summary_compares WHERE doc_id = 'new' FOR UPDATE SKIP LOCKED`).toHaveLength(1);
+  });
+  expect(await stored!).toMatchObject({ counted: 1 });
 });
 
 describe("whose turn it is", () => {
@@ -492,10 +516,10 @@ describe("whose turn it is", () => {
     await save("new", "2026-12-20", ["ferns"]);
     const { w, judge } = world();
     const listing = "No summary is judged: huginn has listed none of the collections since the start";
-    const reading = (n: number) => `No summary is judged: ${n} are still to be read first`;
+    const reading = (n: number) => `No summary is judged: ${n} are still to be read first, in one, two`;
     const turn = (unread: number | null, later = 0) => {
       w.now += later;
-      return logs(async () => expect(await judge(unread)).toBeNull());
+      return logs(async () => expect(await judge(unread, undefined, unread ? ["one", "two"] : [])).toBeNull());
     };
     expect(await turn(null)).toEqual([listing]);
     expect(await turn(null, 24 * HOUR - 1)).toEqual([]);
@@ -545,13 +569,35 @@ describe("whose turn it is", () => {
       expect(await judge(0)).toBeNull();
       expect(await judge(0)).toBeNull();
       // Another process, or this one started again, holds the same limit.
-      expect(await world().judge(0)).toBeNull();
+      const other = world();
+      other.w.now = w.now;
+      expect(await other.judge(0)).toBeNull();
       expect(w.asked.length).toBe(asked);
     });
     expect(told.filter((l) => l.includes("which is the limit"))).toHaveLength(2);
     w.now = NOW + 24 * HOUR;
     expect(await judge(0)).toMatchObject({ outcome: "done" });
     expect((await getDb()`SELECT count(*)::int AS n FROM summary_compare_tries`)[0]!.n).toBe(COMPARISONS_A_DAY);
+  });
+
+  test("tries written down while the clock was ahead do not count until then", async () => {
+    await save("new", "2026-12-20", ["ferns"]);
+    await getDb()`INSERT INTO summary_compare_tries (at) SELECT ${new Date(NOW + MINUTE)}::timestamptz FROM generate_series(1, ${COMPARISONS_A_DAY})`;
+    const { w, judge } = world();
+    w.now = NOW + MINUTE;
+    expect(await judge(0)).toBeNull();
+    w.now = NOW;
+    expect(await judge(0)).toMatchObject({ outcome: "done" });
+  });
+
+  test("a try is written down before the first call", async () => {
+    await save("old", "2026-12-01", ["ferns"]);
+    await save("new", "2026-12-20", ["ferns"]);
+    const { w, judge } = world();
+    const tries: number[] = [];
+    w.before = async () => void tries.push((await getDb()`SELECT count(*)::int AS n FROM summary_compare_tries`)[0]!.n);
+    await judge(0);
+    expect(tries).toEqual([1, 1, 1]);
   });
 
   test("summaries that are removed and come back do not lift the limit", async () => {
@@ -638,13 +684,13 @@ describe("what it waits for, with the reader", () => {
   /** `days` ago each document was saved; «ferns» are alike, all else stands across. */
   function reader() {
     const { w, deps, judge } = world();
-    const h = { down: new Set<string>(), listings: 0, left: null as number | null, docs: [] as { id: string; words: string | null; ago: number; collection: string }[] };
+    const h = { down: new Set<string>(), cut: new Map<string, number>(), listings: 0, left: null as number | null, docs: [] as { id: string; words: string | null; ago: number; collection: string }[] };
     const all = SUMMARY_SOURCES.map((s) => s.collection);
     const job = createSummaryPointsJob({
       now: deps.now,
       async list(names) {
         h.listings++;
-        const of = (c: string) => h.docs.filter((d) => d.collection === c).map((d) => {
+        const of = (c: string) => h.docs.filter((d) => d.collection === c).slice(0, h.cut.get(c)).map((d) => {
           const day = new Date(NOW - d.ago * 24 * HOUR).toISOString().slice(0, 10);
           return { id: d.id, url: `https://example.com/${d.id}`, date: day, modifiedTime: `${day}T10:00:00` };
         });
@@ -666,7 +712,7 @@ describe("what it waits for, with the reader", () => {
       for (let i = 0; i < minutes; i++, w.now += MINUTE) {
         const run = await job.tick();
         if (run) h.left = run.left;
-        const c = await judge(run?.left ?? null);
+        const c = await judge(run?.left ?? null, undefined, run?.unreadIn);
         if (c) judged.push(c.docId);
       }
       return judged;
@@ -715,6 +761,33 @@ describe("what it waits for, with the reader", () => {
     expect(await go(60)).toEqual(["new"]);
   });
 
+  for (const [name, rows] of [["empty", 0], ["far too short", 3]] as const) {
+    test(`one that answers, but is ${name}, with some of it unread: they are waited for, and the warning names it`, async () => {
+      const { h, put, go } = reader();
+      put("new", 1, "ferns");
+      for (let i = 0; i < 49; i++) put(`old-${i}`, 10 + i, "stones");
+      expect(await go(1)).toEqual([]);
+      h.cut.set(C, rows);
+      const said = await logs(async () => expect(await go(24 * 60)).toEqual([]));
+      expect(said).toContain(`No summary is judged: 25 are still to be read first, in ${C}`);
+      h.cut.clear();
+      expect(await go(60)).toEqual(["new"]);
+    });
+  }
+
+  test("a first answer after a start that is empty is no answer", async () => {
+    const { h, put, go } = reader();
+    await save("new", "2026-12-20", ["ferns"]);
+    put("new", 1, "ferns");
+    put("old", 100, "ferns");
+    h.cut.set(C, 0);
+    expect(await go(5)).toEqual([]);
+    expect([h.listings, h.left]).toEqual([1, null]);
+    h.cut.clear();
+    expect(await go(1)).toEqual(["new"]);
+    expect(await verdictsOf("new")).toEqual(["had"]);
+  });
+
   test("huginn up after muninn: asked every five minutes until it has answered, then each hour", async () => {
     const { h, all, put, go } = reader();
     await save("read-before", "2026-12-19", ["ferns"]);
@@ -736,7 +809,7 @@ describe("what it waits for, with the reader", () => {
 describe("in the job", () => {
   afterEach(stopSummaryPointsJob);
 
-  test("it runs after the read, and is told how many are left", async () => {
+  test("it runs after the read, and is told how many are left, and where", async () => {
     await save("old", "2026-12-01", ["ferns"]);
     await save("new", "2026-12-20", ["ferns"]);
     let tick = () => {};
@@ -749,12 +822,12 @@ describe("in the job", () => {
       readFile: async () => null,
       embed: async () => [],
     };
-    const turns: (number | null)[] = [];
+    const turns: unknown[] = [];
     const told = Promise.withResolvers<void>();
     startSummaryPointsJob({ knowledgeApiUrl: "", schedulerEnabled: true }, { summaryCompare: true }, {
       deps: read, timers,
-      judge: async (unread, signal) => {
-        turns.push(unread);
+      judge: async (unread, signal, unreadIn) => {
+        turns.push([unread, unreadIn]);
         const r = await judge(unread, signal);
         told.resolve();
         return r;
@@ -762,7 +835,7 @@ describe("in the job", () => {
     });
     tick();
     await told.promise;
-    expect(turns).toEqual([0]);
+    expect(turns).toEqual([[0, []]]);
     expect(w.asked.map((q) => q.look)).toEqual([1, 2, 3]);
     expect(await verdictsOf("new")).toEqual(["had"]);
   });

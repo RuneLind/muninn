@@ -213,10 +213,11 @@ function openRun(summary: SummaryToJudge, botName = "") {
 /**
  * One turn of the job: at most one summary, so that new saves are read between two of them, and none
  * while older ones are still to be read: a finished comparison is not made again.
- * `unread`: `ReadRun.left`, or null when there is nothing new to say of it. `refusal`: {@link askRefusal}.
+ * `unread`: `ReadRun.left`, or null when there is nothing new to say of it, and the collections they are in. `refusal`: {@link askRefusal}.
  */
-export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null }): (unread: number | null, signal?: AbortSignal) => Promise<Comparison | null> {
+export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null }): (unread: number | null, signal?: AbortSignal, unreadIn?: readonly string[]) => Promise<Comparison | null> {
   let lastUnread: number | null = null;
+  let lastUnreadIn: readonly string[] = [];
   const told = new Map<string, number>();
   const toldToday = (why: string) => deps.now() - (told.get(why) ?? -Infinity) < DAY_MS;
   const standsStill = (why: "refused" | "unlisted" | "unread" | "limit", tell: () => void): null => {
@@ -232,17 +233,17 @@ export function createSummaryJudge(deps: JudgeDeps & { refusal(): string | null 
     told.set("given up", deps.now());
     log.warn("Summaries given up after {max} failed tries: {count}. scripts/compare-summaries.ts tries them again", { max: MAX_ATTEMPTS, count });
   };
-  return async (unread, signal) => {
+  return async (unread, signal, unreadIn = []) => {
     await tellGivenUp();
-    lastUnread = unread ?? lastUnread;
+    if (unread !== null) [lastUnread, lastUnreadIn] = [unread, unreadIn];
     const refusal = deps.refusal();
     if (refusal) return standsStill("refused", () => log.warn("No summary is judged: {refusal}", { refusal }));
     if (lastUnread === null) return standsStill("unlisted", () => log.warn("No summary is judged: huginn has listed none of the collections since the start"));
-    if (lastUnread > 0) return standsStill("unread", () => log.warn("No summary is judged: {unread} are still to be read first", { unread: lastUnread }));
+    if (lastUnread > 0) return standsStill("unread", () => log.warn("No summary is judged: {unread} are still to be read first, in {collections}", { unread: lastUnread, collections: lastUnreadIn.join(", ") }));
     const now = deps.now();
     const key = await nextSummaryToJudge({ since: JUDGE_SINCE, model: EMBED_MODEL, now });
     if (!key || signal?.aborted) return null;
-    if ((await countComparisonTries(now - DAY_MS)) >= COMPARISONS_A_DAY) {
+    if ((await countComparisonTries(now - DAY_MS, now)) >= COMPARISONS_A_DAY) {
       return standsStill("limit", () =>
         log.warn("{limit} summaries were judged in 24 hours, which is the limit: the rest wait", { limit: COMPARISONS_A_DAY }),
       );

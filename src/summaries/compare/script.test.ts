@@ -114,6 +114,13 @@ test("vertex as the process's own backend is refused before any call, and the su
   expect((await getDb()`SELECT compare_attempts AS n FROM summary_compares WHERE doc_id = 'new'`)[0]!.n).toBe(0);
 });
 
+test("a call that fails: its tokens are named as unknown, in and out", async () => {
+  claude("exit 1");
+  const r = await script("--since 2026-12-18");
+  expect(r.said).toContain("an unknown number of tokens in, an unknown number of tokens out,");
+  expect(r.code).toBe(1);
+});
+
 test("the dry run's price counts the calls: each has a fixed part, and nothing asked costs nothing", async () => {
   await save("long", "2026-12-21", 31);
   await save("other", "2026-12-22", 0, 1);

@@ -124,7 +124,7 @@ function lookLine(look: number, reports: LookReport[]): string {
   const tokens = (told: (l: LookReport) => number | undefined) => sumTold(reports.map(told)) ?? "an unknown number of";
   return [
     `Look ${look}: ${sum((l) => l.points)} points in ${sum((l) => l.calls)} calls, ${price}`,
-    `${tokens((l) => l.inputTokens)} tokens in, ${tokens((l) => l.outputTokens)} out, largest answer ${Math.max(...reports.map((l) => l.largestAnswer))}`,
+    `${tokens((l) => l.inputTokens)} tokens in, ${tokens((l) => l.outputTokens)} tokens out, largest answer ${Math.max(...reports.map((l) => l.largestAnswer))}`,
     `slowest call ${(Math.max(...reports.map((l) => l.slowestMs)) / 1000).toFixed(1)} s`,
     `stops: ${countsOf(reports.flatMap((l) => l.stops))}`,
     `models: ${countsOf(reports.flatMap((l) => l.models))}`,

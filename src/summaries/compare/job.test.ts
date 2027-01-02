@@ -190,6 +190,21 @@ describe("reading", () => {
     expect(await stored()).toHaveLength(5);
   });
 
+  test("what failed once and was read then goes first again when it is the newest", async () => {
+    const { w, job } = world();
+    w.list("a.md");
+    await job.tick();
+    w.add("a.md", point("one"));
+    w.now += 60 * MINUTE;
+    await job.tick();
+    w.add("a.md", point("two"), "later");
+    for (let i = 0; i < 25; i++) w.add(`${i}.md`, point("old")), w.list(`${i}.md`, undefined, YT, undefined, "2026-10-09");
+    w.readFiles.length = 0;
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(w.readFiles[0]).toBe("a.md");
+  });
+
   test("a huginn without the route: said once, nothing stored, and the next hour tries again", async () => {
     const { w, job } = world();
     for (const id of ["a.md", "b.md"]) w.add(id, point("one"));
@@ -578,6 +593,7 @@ describe("removing", () => {
 describe("told that something was stored", () => {
   async function afterFirstRun() {
     const made = world();
+    made.w.list("../not-read.md", undefined, "x-articles"); // a listing with nothing in it is no answer
     await made.job.tick();
     made.w.listed.length = 0;
     return made;
@@ -781,6 +797,16 @@ describe("startSummaryPointsJob", () => {
       }
     });
   }
+
+  test("a delete that cannot be stored says what stays", async () => {
+    const { deps } = world();
+    startSummaryPointsJob(config, on, { deps, timers: timers().fake });
+    const said = await logs(async () => {
+      notifySummaryDocumentDeleted({ collection: YT, id: "\0" }); // Postgres refuses it
+      await Bun.sleep(100);
+    });
+    expect(said).toEqual([expect.stringContaining("the verdicts that rest on it stay")]);
+  });
 
   test("on: a save is read at the next tick, a delete removes its rows at once, a stop ends both", async () => {
     const { w, deps } = world();

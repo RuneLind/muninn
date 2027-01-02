@@ -68,9 +68,9 @@ export async function summariesSavedBetween(opts: {
   return rows.map((r) => ({ collection: r.collection, docId: r.doc_id }));
 }
 
-/** How many comparisons were started since `after`, epoch ms. */
-export async function countComparisonTries(after: number): Promise<number> {
-  const [row] = await getDb()`SELECT count(*)::int AS tries FROM summary_compare_tries WHERE at > ${new Date(after)}`;
+/** How many comparisons were started since `after`, epoch ms. One stamped later than `now` is from a clock that was ahead. */
+export async function countComparisonTries(after: number, now: number): Promise<number> {
+  const [row] = await getDb()`SELECT count(*)::int AS tries FROM summary_compare_tries WHERE at > ${new Date(after)} AND at <= ${new Date(now)}`;
   return row!.tries;
 }
 

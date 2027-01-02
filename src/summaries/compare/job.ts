@@ -81,7 +81,7 @@ export function startSummaryPointsJob(
     onSummaryDocumentStored(({ collection, id }) => job.stored({ collection, docId: id })),
     onSummaryDocumentDeleted(({ collection, id }) => {
       job.deleted({ collection, docId: id }).catch((err) =>
-        log.warn("The points of a deleted summary stay until the next full run: {error}", { error: err instanceof Error ? err.message : String(err) }),
+        log.warn("A deleted summary could not be forgotten: its points stay until the next full run, and the verdicts that rest on it stay: {error}", { error: err instanceof Error ? err.message : String(err) }),
       );
     }),
   ];
@@ -93,7 +93,7 @@ export function startSummaryPointsJob(
     ...(opts.timers ? { timers: opts.timers } : {}),
     run: async (signal) => {
       const read = await job.tick(signal);
-      if (!signal.aborted) await opts.judge?.(read?.left ?? null, signal);
+      if (!signal.aborted) await opts.judge?.(read?.left ?? null, signal, read?.unreadIn);
     },
   });
   loop.start();
