@@ -1005,7 +1005,8 @@ type, off the runner's `catch`:
     up with one error line (`readSendError` in `send-error.ts`, the digests' rule too). No
     answer can mean that Telegram did take it, so it can come twice. A watcher that fails again
     after its alert was given up starts a new one; in the tick of the fifth refusal that one waits
-    for the next tick, so no alert is tried twice in a tick.
+    for the next tick, so a tick tries no alert twice. Only a run that outlives its tick (ten minutes)
+    can add a try beside a later tick's.
   - The late message (`lateSummary`) begins with when it was written, since its own text speaks from
     that time. When the watcher has worked later, it ends with that time in place of «It is still
     scheduled …». It has the name the watcher had then, in the heading, the activity row and the log

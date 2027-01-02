@@ -474,7 +474,7 @@ const chatWaits = new Map<string, { until: number; awakeUntil: number }>();
 const chatKey = (w: { botName: string; userId: string }) => `${w.botName} ${w.userId}`;
 
 /** What is left of the chat's wait, in ms. It is over when either clock says so: one set back must
- *  not make it longer, nor must a sleep. */
+ *  not make it longer, nor must a sleep, unless the wall clock was ahead when an earlier wait was kept. */
 function waitLeft(chat: { botName: string; userId: string }): number {
   const wait = chatWaits.get(chatKey(chat));
   return wait ? Math.min(wait.until - Date.now(), wait.awakeUntil - performance.now()) : 0;

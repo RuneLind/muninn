@@ -517,7 +517,7 @@ describe("callHaikuMessageWithFallback", () => {
     return callHaikuMessageWithFallback("hi", "Ready text", { source: "test", connector: "copilot-sdk" });
   };
 
-  test.each(["", "  \n", "\u200b", "```\n```", "```markdown\n\n```", "---", "` `", "\u2800", "#", ">", "-", "~~~\n~~~", "***", "_", "\u0007", "- \n- "])("a blank answer (%j) gives the ready text and keeps its usage", async (content) => {
+  test.each(["", "  \n", "\u200b", "```\n```", "```markdown\n\n```", "---", "` `", "\u2800", "#", ">", "-", "~~~\n~~~", "***", "_", "`", "\u0007", "- \n- "])("a blank answer (%j) gives the ready text and keeps its usage", async (content) => {
     expect(await ask(content)).toEqual({ text: "Ready text", usage: expect.objectContaining({ inputTokens: 7, outputTokens: 3, backend: "copilot" }) });
   });
 
