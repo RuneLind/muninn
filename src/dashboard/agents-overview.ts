@@ -7,8 +7,7 @@
  * Sources of truth:
  *   - `running`  — the AgentRun registry (`agentStatus.getAll()`, non-completed).
  *   - `upNext`   — `scheduled_tasks.next_run_at` (precomputed) + watchers, whose
- *                  next fire mirrors `isScheduledTimeDue` (time-of-day slot
- *                  dominates a naive `last_run_at + interval_ms`).
+ *                  next start is `computeWatcherNextRun`, the scheduler's own rule.
  *   - `recent`   — a UNION: chat + watcher trace spans keyed by span NAME (NOT
  *                  `parent_id IS NULL`), extractor `haiku_usage` rows, and the
  *                  ring kinds twice over, from the registry's completed-runs ring
@@ -33,6 +32,7 @@ import {
   type WatcherDurationRow,
 } from "../db/agent-activity.ts";
 import { buildRunEstimates } from "./agent-eta.ts";
+import { computeWatcherNextRun } from "../watchers/schedule.ts";
 import { getLog } from "../logging.ts";
 
 /** Captured at module load (≈ server start). The `/agents` empty state reads this to
@@ -41,7 +41,6 @@ export const PROCESS_STARTED_AT = Date.now();
 
 const log = getLog("dashboard", "agents");
 
-const OSLO = "Europe/Oslo";
 /** Kinds the registry ring lists in Recent, beside their stamped spans. Every other
  *  kind has its own durable trace/usage row and no stamp, so taking it from the ring
  *  too would double-count. */
@@ -128,104 +127,6 @@ export const DEFAULT_AGENTS_OVERVIEW_DEPS: AgentsOverviewDeps = {
 
 const RECENT_LIMIT = 40;
 const UP_NEXT_LIMIT = 25;
-
-// ── Europe/Oslo wall-clock helpers (mirror db/scheduled-tasks.ts arithmetic) ──
-
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-interface OsloParts { year: number; month: number; day: number; hour: number; minute: number; }
-
-function osloWallParts(ms: number): OsloParts {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: OSLO,
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hour12: false,
-  });
-  const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
-  return {
-    year: Number(p.year), month: Number(p.month), day: Number(p.day),
-    hour: Number(p.hour) % 24, minute: Number(p.minute),
-  };
-}
-
-/** Epoch ms of hour:minute in Europe/Oslo on the calendar day `addDays` from the
- *  Oslo day of `baseMs`. Uses the same UTC-offset trick as computeNextCronRun. */
-function osloSlotMs(baseMs: number, hour: number, minute: number, addDays: number): number {
-  const { year, month, day } = osloWallParts(baseMs);
-  const shifted = new Date(year, month - 1, day + addDays);
-  const y = shifted.getFullYear();
-  const mo = shifted.getMonth() + 1;
-  const da = shifted.getDate();
-  const dateStr = `${y}-${pad(mo)}-${pad(da)}T${pad(hour)}:${pad(minute)}:00`;
-  const approx = new Date(dateStr + "Z"); // treat wall-clock as UTC first
-  const utcStr = approx.toLocaleString("en-US", { timeZone: "UTC" });
-  const tzStr = approx.toLocaleString("en-US", { timeZone: OSLO });
-  const offsetMs = new Date(utcStr).getTime() - new Date(tzStr).getTime();
-  return approx.getTime() + offsetMs;
-}
-
-function sameOsloDay(a: number, b: number): boolean {
-  const pa = osloWallParts(a);
-  const pb = osloWallParts(b);
-  return pa.year === pb.year && pa.month === pb.month && pa.day === pb.day;
-}
-
-/**
- * Next expected fire for a watcher — mirrors the AND of the TWO gates a watcher
- * actually passes each tick: the DB **interval** gate (`last_run_at +
- * interval_ms <= now()`, src/db/watchers.ts) AND `isScheduledTimeDue`
- * (src/watchers/runner.ts). A watcher fires at the first tick where BOTH hold.
- *
- * `force_next_run` ⇒ next tick. No `config.hour` ⇒ pure interval
- * (`last_run_at + interval_ms`). With `config.hour` we compute the earliest
- * instant satisfying both gates: first the interval floor
- * (`max(last_run_at + interval_ms, now)`), then advance to the next valid
- * hour:minute slot ≥ that floor whose Oslo day differs from `last_run_at`'s
- * (the "not already run that day" rule). If the floor itself is already past
- * today's slot on an eligible day, both gates hold there ⇒ fires at the floor
- * ("due now" when that floor ≤ now). This is why the seeded weekly gardener
- * (interval 7d + hour 10) reads ~next Sunday 10:00, not "due now" every day —
- * the interval gate dominates until a week has elapsed.
- */
-export function computeWatcherNextRun(
-  w: Pick<Watcher, "config" | "forceNextRun" | "lastRunAt" | "intervalMs">,
-  now: number,
-): { nextRunAt: number; label?: string } {
-  if (w.forceNextRun) return { nextRunAt: now, label: "queued for next tick" };
-  const cfg = (w.config ?? {}) as { hour?: number; minute?: number };
-
-  // Pure-interval watcher (no time-of-day gate).
-  if (cfg.hour == null) {
-    if (w.lastRunAt == null) return { nextRunAt: now, label: "due now" };
-    return { nextRunAt: w.lastRunAt + w.intervalMs };
-  }
-
-  // Combined interval + time-of-day gate.
-  const minute = cfg.minute ?? 0;
-  // Instant from which the interval gate is satisfied, clamped to now.
-  const intervalFloor = w.lastRunAt != null ? w.lastRunAt + w.intervalMs : now;
-  const earliest = Math.max(intervalFloor, now);
-
-  // Is the time-of-day gate ALSO already satisfied at `earliest`? (slot already
-  // passed that Oslo day, and we didn't run that day) → both gates hold there.
-  const parts = osloWallParts(earliest);
-  const pastSlotAtEarliest = parts.hour > cfg.hour || (parts.hour === cfg.hour && parts.minute >= minute);
-  const ranEarliestDay = w.lastRunAt != null && sameOsloDay(earliest, w.lastRunAt);
-  if (pastSlotAtEarliest && !ranEarliestDay) {
-    return earliest <= now ? { nextRunAt: now, label: "due now" } : { nextRunAt: earliest };
-  }
-
-  // Otherwise advance to the first slot ≥ earliest on a day we didn't run.
-  for (let addDays = 0; addDays <= 8; addDays++) {
-    const slot = osloSlotMs(earliest, cfg.hour, minute, addDays);
-    if (slot < earliest) continue; // slot already passed on this day
-    if (w.lastRunAt != null && sameOsloDay(slot, w.lastRunAt)) continue; // already ran that day
-    return { nextRunAt: slot };
-  }
-  return { nextRunAt: earliest }; // unreachable in practice
-}
 
 // ── Recent mappers ────────────────────────────────────────────────────────────
 
@@ -468,5 +369,5 @@ export async function assembleAgentsOverview(
 }
 
 export function _internalsForTest() {
-  return { osloSlotMs, osloWallParts, sameOsloDay, RING_RECENT_KINDS, kindLabel };
+  return { RING_RECENT_KINDS, kindLabel };
 }

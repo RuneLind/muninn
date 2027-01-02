@@ -126,8 +126,9 @@ export interface GardenerDeps {
    * `clusters_dropped_topics` string is capped ~500 chars for the trace; a 26-cluster
    * eviction would lose topics). The backlog drain's hook takes only the first two
    * args and ignores this (fewer-params assignability keeps its signature unchanged).
+   * `unread` names what the model gave no readable answer about; empty on an ordinary run.
    */
-  onTally?: (tally: ClusterDropTally, keptClusters: number, dropped: ClusterDropEntry[]) => void;
+  onTally?: (tally: ClusterDropTally, keptClusters: number, dropped: ClusterDropEntry[], unread: string[]) => void;
 }
 
 /** One progress report emitted by a run (drafts fields present only while drafting). */
@@ -151,7 +152,8 @@ function sourceDocsFor(cluster: Cluster, byKey: Map<string, HarvestedDoc>): Wiki
  * Run one gardener pass. Returns the watcher alerts to surface (at most one),
  * or [] when nothing was drafted. Never throws for a single stage failure that
  * can be logged and skipped — but a hard harvest/cluster failure propagates so
- * the watcher runner records the error span.
+ * the watcher runner records the error span, and so does a run with no draft
+ * whose model answers could not all be read.
  */
 export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   const { botName, tracer, now } = deps;
@@ -210,11 +212,15 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
     existingPages,
   });
   const clusterRaw = await deps.callCluster(clusterPrompt);
+  const parsedClusters = parseClusters(clusterRaw);
+  // What the model gave no readable answer about, in the words the alert and the error use. A call
+  // that failed, an answer cut short and one in the wrong shape are not a quiet week.
+  const unread: string[] = parsedClusters === null ? ["new topics"] : [];
   // Pre-resolve filter: strip hallucinated docIds, drop skip/duplicate. The size
   // floor + run cap moved to the POST-resolve gate below, so a single-doc cluster
   // labeled with an existing page's topic survives until resolve can flip it to an
   // update. `clusters` here is the filter survivor set — a superset of what drafts.
-  const { kept: clusters, dropped: clusterDropped } = filterClusters(parseClusters(clusterRaw), {
+  const { kept: clusters, dropped: clusterDropped } = filterClusters(parsedClusters ?? [], {
     validDocKeys,
     skipTopicKeys: new Set([...liveKeys, ...recentlyRejectedKeys]),
   });
@@ -252,7 +258,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // an append onto an update cluster already targeting that page) so it competes
   // in the gate below like any update. Skipped entirely when the wiki has no
   // concept/entity pages (no candidates ⇒ no call). Best-effort: a map-call error
-  // degrades to "no mappings" and never aborts the run.
+  // degrades to "no mappings" and aborts no run that has something to draft.
   let mapOutcome: MapMergeOutcome = { mapped: 0, synthesized: 0, appended: 0, deduped: 0, collision: 0 };
   let mapSkipDrops: ClusterDropEntry[] = [];
   let mapReservedDrops: ClusterDropEntry[] = [];
@@ -262,6 +268,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
     try {
       const mapRaw = await deps.callDocPageMap(buildDocPageMapPrompt(docs, candidatePages));
       const mappings = parseDocPageMap(mapRaw);
+      if (mappings === null) throw new Error("the answer could not be read");
       const merged = mergeDocPageMappings(resolvedAll, mappings, {
         pages: candidatePages,
         index,
@@ -274,6 +281,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       mapSkipDrops = merged.skipDrops;
       mapReservedDrops = merged.reservedDrops;
     } catch (err) {
+      unread.push("existing pages to update");
       log.warn("Gardener doc→page map failed — proceeding without mappings: {error}", {
         botName,
         error: err instanceof Error ? err.message : String(err),
@@ -352,9 +360,13 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // the weekly path, which passes no hook). Emitted here — after the log line and
   // BEFORE the zero-cluster early return — so a completed-but-all-dropped run still
   // reports its drop reasons.
-  deps.onTally?.(dropTally, resolved.length, allDropped);
+  deps.onTally?.(dropTally, resolved.length, allDropped, unread);
 
+  // A run with something to draft drafts it and names the gap in its alert. A run that ends with
+  // nothing fails instead: `[]` would read as a week with nothing to propose.
+  const gap = unread.length > 0 ? `the model gave no readable answer about ${unread.join(" and ")}` : null;
   if (resolved.length === 0) {
+    if (gap && !deps.shouldAbort?.()) throw new Error(gap);
     return [];
   }
 
@@ -384,6 +396,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // Docs whose cluster already produced a proposal — subtracted from the aborted
   // set so a doc a proposal already covers never returns to the queue on cancel.
   const draftedDocKeys = new Set<string>();
+  let aborted = false;
   for (let i = 0; i < resolved.length; i++) {
     const { cluster, target } = resolved[i]!;
 
@@ -399,6 +412,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
         }
       }
       deps.onAborted?.([...skipped]);
+      aborted = true;
       log.info("Gardener run cancelled after {k}/{n} drafts", {
         botName,
         k: persisted.length,
@@ -549,7 +563,10 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   }
   tracer?.end("draft", { persisted: persisted.length });
 
-  if (persisted.length === 0) return [];
+  if (persisted.length === 0) {
+    if (gap && !aborted) throw new Error(gap);
+    return [];
+  }
 
   // Map cluster labels back onto persisted rows for the notification. Reads the
   // PRE-gate `resolvedAll` set (a superset of drafted topicKeys — resolve/map never
@@ -566,7 +583,9 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
     {
       id: `wiki-gardener:${ids.join(",")}`,
       source: "wiki-gardener",
-      summary: `${persisted.length} wiki draft(s) pending review — ${labels.join(", ")} — /wiki/gardener`,
+      summary:
+        `${persisted.length} wiki draft(s) pending review — ${labels.join(", ")} — /wiki/gardener` +
+        (gap ? ` (not complete: ${gap})` : ""),
       urgency: "low",
     },
   ];

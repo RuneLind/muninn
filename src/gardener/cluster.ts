@@ -171,8 +171,12 @@ export interface FilterClustersResult {
   dropped: ClusterDropEntry[];
 }
 
-/** Parse + validate the cluster model's JSON output into well-formed clusters. */
-export function parseClusters(raw: string): Cluster[] {
+/**
+ * Parse + validate the cluster model's JSON output into well-formed clusters. Null when the answer
+ * could not be read: no JSON, no list, or a list where no entry is usable. An empty list is an
+ * answer: nothing to propose.
+ */
+export function parseClusters(raw: string): Cluster[] | null {
   let parsed: unknown;
   try {
     parsed = extractJson<unknown>(raw);
@@ -180,9 +184,9 @@ export function parseClusters(raw: string): Cluster[] {
     log.warn("Cluster output not parseable as JSON: {error}", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return [];
+    return null;
   }
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) return null;
 
   const clusters: Cluster[] = [];
   for (const item of parsed) {
@@ -207,7 +211,7 @@ export function parseClusters(raw: string): Cluster[] {
       rationale: typeof o.rationale === "string" ? o.rationale.trim() : undefined,
     });
   }
-  return clusters;
+  return clusters.length === 0 && parsed.length > 0 ? null : clusters;
 }
 
 /**

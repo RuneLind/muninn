@@ -71,6 +71,8 @@
       "src/ai/mcp-status.test.ts",
       "src/dashboard/routes/summaries-discover.test.ts",
       "src/watchers/youtube-discovery.test.ts",
+      "src/watchers/schedule.test.ts",
+      "src/watchers/gate-scores.test.ts",
       "src/watchers/alert-digest.test.ts",
       "src/watchers/digest-items.test.ts",
       "src/watchers/digest-stories.test.ts",
@@ -372,7 +374,9 @@
       "src/watchers/digest-sender-stories.test.ts",
       "src/watchers/email.test.ts",
       "src/watchers/urgent-mail-once.test.ts",
-      "src/youtube/summarizer.test.ts"
+      "src/youtube/summarizer.test.ts",
+      "src/dashboard/routes/watchers-next-run-db.test.ts",
+      "src/watchers/wiki-gardener-run.test.ts"
     ],
     [
       "unit-3",

@@ -77,6 +77,7 @@ export const PINNED: readonly PinnedLink[] = [
   { args: ["src/dashboard/routes/wiki-discuss-apply-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/research-chat-wiki-thread-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/day-routes-db.test.ts"], reason: DB_CHAIN },
+  { args: ["src/dashboard/routes/watchers-next-run-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/chat/wiki-thread-read-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/self-check.test.ts"], reason: "stubs `fetch`, caches a fake Google token and rewrites `process.env.OPENAI_API_KEY`; reads the test database" },
   { args: ["src/dashboard/self-check-stop.test.ts"], reason: "stubs `fetch`, caches a fake Google token and rewrites `process.env.PATH`; counts the test process's children" },

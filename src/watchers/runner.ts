@@ -2,7 +2,8 @@ import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
 import { getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess, recordNotifiedIds } from "../db/watchers.ts";
-import { isQuietHours } from "./quiet-hours.ts";
+import { inQuietHours, isQuietHours } from "./quiet-hours.ts";
+import { isScheduledTimeDue, osloSlotMs, setTimeOf } from "./schedule.ts";
 import { computeWatcherTimeoutMs, TICK_TIMEOUT_MS } from "./timeout.ts";
 import { checkEmail, type WatcherCheckResult } from "./email.ts";
 import { checkNews } from "./news.ts";
@@ -31,6 +32,7 @@ import { DEFAULT_MODEL, type HaikuTelemetry, type HaikuUsage } from "../schedule
 import { loadConfig } from "../config.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
+import { getUserSettings } from "../db/user-settings.ts";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { getSlackApp } from "../slack/registry.ts";
@@ -163,6 +165,25 @@ const QUIET_HOURS_RUN_EXEMPT: ReadonlySet<Watcher["type"]> = new Set(["wiki-comm
  *  instead of the whole run being skipped. */
 export function isQuietHoursRunExempt(type: Watcher["type"]): boolean {
   return QUIET_HOURS_RUN_EXEMPT.has(type);
+}
+
+/**
+ * True when a row with a set hour meets its owner's quiet hours and can start later instead. It is
+ * then left alone, not marked as run: a weekly row marked at 23:00 lost its week. It starts the next
+ * time its hour has passed outside the quiet hours.
+ *
+ * Not when every start from its hour to midnight is quiet too. Waiting would never end and nothing
+ * would show it, so that row is skipped and marked as before, which leaves a trace each time.
+ */
+export async function waitsOutQuietHours(w: Watcher, now: number): Promise<boolean> {
+  const at = setTimeOf(w);
+  if (!at || isQuietHoursRunExempt(w.type)) return false;
+  const settings = await getUserSettings(w.userId);
+  if (!inQuietHours(settings, new Date(now))) return false;
+  for (let hour = at.hour; hour < 24; hour++) {
+    if (!inQuietHours(settings, new Date(osloSlotMs(now, hour, hour === at.hour ? at.minute : 0, 0)))) return true;
+  }
+  return false;
 }
 
 /**
@@ -437,66 +458,18 @@ export function extractProperNouns(text: string): string[] {
   return tokens.sort();
 }
 
-// Cached formatter for time-of-day schedule checks (reused every scheduler tick)
-const scheduleFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/Oslo",
-  hour: "numeric",
-  minute: "numeric",
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour12: false,
-});
-
-interface TimeParts { hour: number; minute: number; dayStr: string; }
-
-function getNowParts(): TimeParts {
-  const parts = Object.fromEntries(
-    scheduleFormatter.formatToParts(new Date()).map((p) => [p.type, p.value]),
-  );
-  return { hour: Number(parts.hour), minute: Number(parts.minute), dayStr: `${parts.year}-${parts.month}-${parts.day}` };
-}
-
 /**
- * Check if a watcher with time-of-day config (hour/minute) is due now.
- * Returns false if it's too early or if it already ran today.
- *
- * NB: `computeWatcherNextRun` in src/dashboard/agents-overview.ts mirrors this
- * gate (combined with the DB interval gate) to predict a watcher's next fire
- * for the /agents dashboard — keep the two in sync.
- */
-function isScheduledTimeDue(watcher: Watcher, now: TimeParts): boolean {
-  const config = watcher.config as { hour?: number; minute?: number };
-  if (config.hour == null) return true; // no time-of-day constraint
-
-  // Too early today?
-  if (now.hour < config.hour || (now.hour === config.hour && now.minute < (config.minute ?? 0))) {
-    return false;
-  }
-
-  // Already ran today?
-  if (watcher.lastRunAt) {
-    const lastParts = Object.fromEntries(
-      scheduleFormatter.formatToParts(new Date(watcher.lastRunAt)).map((p) => [p.type, p.value]),
-    );
-    const lastStr = `${lastParts.year}-${lastParts.month}-${lastParts.day}`;
-    if (lastStr === now.dayStr) return false;
-  }
-
-  return true;
-}
-
-/**
- * Resolve the watchers that should fire this tick: interval-due (DB) AND either
- * forced or past their time-of-day gate. Extracted so the scheduler can check
- * for due watchers up front (to decide whether to open a trace) and hand the
- * already-resolved list to `runWatchers`, avoiding a second DB round-trip.
+ * The watchers to start this tick: forced ones, and those whose time has come (schedule.ts) and that
+ * the owner's quiet hours do not hold back. Its own function, so the scheduler can ask before it
+ * opens a trace and hand the list to `runWatchers`.
  */
 export async function getDueWatchers(botName: string): Promise<Watcher[]> {
-  const now = getNowParts();
-  const candidates = await getWatchersDueNow(botName);
-  // Forced watchers skip time-of-day checks; regular ones must pass
-  return candidates.filter((w) => w.forceNextRun || isScheduledTimeDue(w, now));
+  const now = Date.now();
+  const due = (await getWatchersDueNow(botName)).filter((w) => w.forceNextRun || isScheduledTimeDue(w, now));
+  // Settings that cannot be read (a time zone that is none) hold nothing back: the run meets the same
+  // fault and records it on its own row. Thrown here, it would stop the whole tick for every owner.
+  const held = await Promise.all(due.map((w) => !w.forceNextRun && waitsOutQuietHours(w, now).catch(() => false)));
+  return due.filter((_, i) => !held[i]);
 }
 
 /**
@@ -625,7 +598,10 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         const quiet = await isQuietHours(watcher.userId);
         if (quiet) {
           if (!isQuietHoursRunExempt(watcher.type)) {
-            await writeIds(watcher.id, doneIds, (ids) => updateWatcherLastRun(watcher.id, ids));
+            // The quiet hours can begin after `getDueWatchers` looked.
+            if (!(await waitsOutQuietHours(watcher, Date.now()))) {
+              await writeIds(watcher.id, doneIds, (ids) => updateWatcherLastRun(watcher.id, ids));
+            }
             wt?.finish("ok", { type: watcher.type, quietHoursSkipped: true });
             return;
           }

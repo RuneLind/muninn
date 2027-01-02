@@ -195,6 +195,11 @@ describe("effectiveCadenceMs", () => {
     expect(runEscalateAfter(effectiveCadenceMs(daily))).toBe(1);
   });
 
+  test("reads the hour as the scheduler does: text and an hour that is none are daily too", () => {
+    for (const hour of ["12", 24, "abc"]) expect(effectiveCadenceMs({ intervalMs: 300_000, config: { hour } })).toBe(24 * H);
+    for (const config of [undefined, {}, { hour: null }]) expect(effectiveCadenceMs({ intervalMs: 300_000, config })).toBe(300_000);
+  });
+
   test("markRunHealth uses it — an hour-gated row escalates on the first failure", async () => {
     const { alerts } = await markRunHealth(
       watcher({ intervalMs: 300_000, config: { hour: 12 }, lastRunAt: NOW - 24 * H }),

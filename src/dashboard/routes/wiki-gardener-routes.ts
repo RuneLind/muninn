@@ -7,7 +7,7 @@ import { scanUnresolvedBodyLinks } from "../../gardener/draft.ts";
 import { buildIndexEntry, catalogPage, selectWirablePages } from "../../gardener/wire.ts";
 import type { WiringPreview } from "../views/components/wiki-gardener-wiring.ts";
 import type { BacklogWatcherInfo } from "../views/components/wiki-gardener-strip.ts";
-import { computeWatcherNextRun } from "../agents-overview.ts";
+import { computeWatcherNextRun } from "../../watchers/schedule.ts";
 import { lintWiki } from "../../wiki/lint.ts";
 import { findWiki, listWikis, resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import {
@@ -662,8 +662,8 @@ export interface BacklogLiveFields {
   /**
    * The bot's wiki-gardener watcher, projected for the strip's fresh-segment
    * affordance (next-weekly-run time + "Run gardener now"). Null when the bot has
-   * no seeded watcher. `nextRunAt` is `lastRunAt + intervalMs` (null ⇒ never run ⇒
-   * due on the next tick); `forceQueued` reflects a pending manual/external trigger.
+   * no seeded watcher. `nextRunAt` is `computeWatcherNextRun`'s answer (null ⇒ due
+   * on the next tick); `forceQueued` reflects a pending manual/external trigger.
    */
   watcher?: BacklogWatcherInfo | null;
   /** Live progress of an in-flight drain (null when idle — including weekly runs). */

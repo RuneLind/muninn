@@ -222,10 +222,12 @@ describe("model failures", () => {
     let res = await post(app(), { source: "youtube", docId: DOC });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { code: string }).code).toBe("model_failed");
-    rankAnswer = "prose only";
-    res = await post(app(), { source: "youtube", docId: DOC });
-    expect(res.status).toBe(502);
-    expect(((await res.json()) as { code: string }).code).toBe("model_unparseable");
+    for (const answer of ["prose only", '[{"id": 1, "rating": 0.9}]']) {
+      rankAnswer = answer;
+      res = await post(app(), { source: "youtube", docId: DOC });
+      expect(res.status).toBe(502);
+      expect(((await res.json()) as { code: string }).code).toBe("model_unparseable");
+    }
   });
 });
 

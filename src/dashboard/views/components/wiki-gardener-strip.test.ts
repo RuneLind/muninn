@@ -182,6 +182,17 @@ describe("weeklyRunHtml — weekly-run render branch (PR 2, watcher-path parity)
     );
   });
 
+  test("an answer that could not be read is named, alone and beside what was found", () => {
+    const unread = ["new topics"];
+    expect(weeklyRunHtml(run({ unread }))).toContain("last weekly run: no readable answer about new topics<");
+    expect(weeklyRunHtml(run({ unread }))).not.toContain("no clusters found");
+    expect(weeklyRunHtml(run({ clustersFound: 2, kept: 2, unread }))).toContain("all 2 kept; no readable answer about new topics<");
+    expect(weeklyRunHtml(run({ clustersFound: 2, kept: 1, dropped: 1, unread: ["new topics", "existing pages to update"] }))).toContain(
+      "1 dropped; no readable answer about new topics and existing pages to update<",
+    );
+    expect(weeklyRunHtml(run({ unread: ["<b>x</b>"] }))).not.toContain("<b>");
+  });
+
   test("all kept → 'all N kept', no qualifier", () => {
     const html = weeklyRunHtml(run({ clustersFound: 4, kept: 4, dropped: 0 }));
     expect(html).toContain("last weekly run: 4 clusters found, all 4 kept");

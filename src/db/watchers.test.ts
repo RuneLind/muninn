@@ -136,6 +136,17 @@ describe("watchers", () => {
     expect(due.some((w) => w.id === id)).toBe(true);
   });
 
+  test("getWatchersDueNow brings a row with a set hour along inside its interval, for the day rule to judge", async () => {
+    const WEEK = 7 * 86_400_000;
+    const at10 = await saveWatcher(makeWatcher({ botName: "bot1", intervalMs: WEEK, config: { hour: 10 } }));
+    const noHour = await saveWatcher(makeWatcher({ botName: "bot1", intervalMs: WEEK, config: { hour: null } }));
+    for (const id of [at10, noHour]) await updateWatcherLastRun(id, []);
+
+    for (const due of [await getWatchersDueNow("bot1"), await getWatchersDueNow()]) {
+      expect(due.map((w) => w.id)).toEqual([at10]);
+    }
+  });
+
   test("getWatchersDueNow excludes disabled watchers", async () => {
     const id = await saveWatcher(makeWatcher({ botName: "bot1" }));
     await toggleWatcher(id, false);

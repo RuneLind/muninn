@@ -52,6 +52,39 @@ describe("buildGardenerSeams.callDraft — thinking controls", () => {
   });
 });
 
+describe("buildGardenerSeams — room for the two list answers", () => {
+  test("both calls raise the answer's limit and the time it takes to write that much", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const seams = buildGardenerSeams({
+      ...ctx(),
+      haiku: (async (_p: string, { source, maxTokens, timeoutMs }: Record<string, unknown>) => {
+        asked.push({ source, maxTokens, timeoutMs });
+        return { result: "[]", model: "m", inputTokens: 0, outputTokens: 0 };
+      }) as never,
+    });
+    await seams.callCluster("p");
+    await seams.callDocPageMap("p");
+    expect(asked).toEqual([
+      { source: "wiki_gardener_cluster", maxTokens: 32_000, timeoutMs: 180_000 },
+      { source: "wiki_gardener_map", maxTokens: 32_000, timeoutMs: 180_000 },
+    ]);
+  });
+});
+
+describe("buildWeeklyGardenerRun", () => {
+  const dropped = [{ topicKey: "tides", reason: "cap", size: 3 }] as ClusterDropEntry[];
+  const tally = { clusters_dropped: 1, clusters_dropped_cap: 1 } as ClusterDropTally;
+
+  test("keeps what could not be read, and leaves the field out of an ordinary run", () => {
+    const run = buildWeeklyGardenerRun(tally, 2, dropped, ["new topics"], 42);
+    expect(run).toEqual({
+      finishedAt: 42, clustersFound: 3, kept: 2, dropped: 1, dropTally: tally,
+      evictedTopics: [{ topicKey: "tides", reason: "cap", size: 3 }], unread: ["new topics"],
+    });
+    expect(buildWeeklyGardenerRun(tally, 2, dropped, [], 42)).not.toHaveProperty("unread");
+  });
+});
+
 describe("buildGardenerSeams.fetchDoc — the weekly harvest's body", () => {
   test("a fenced summary is harvested with its fence and without the transcript appendix", async () => {
     const server = Bun.serve({

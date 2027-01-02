@@ -694,6 +694,18 @@ describe("checkAnthropic", () => {
     expect((snapStore.get("tier2:llms") as string[])).toEqual([D1]);
   });
 
+  test("a list that scores no candidate is a gate failure too, not a silenced batch", async () => {
+    tier2Stub();
+    await checkAnthropic(tier2Watcher());
+    snapStore.set("tier2:llms", [D1]);
+    for (const answer of [[{ id: 1, rating: 0.9 }], [{ n: 99, score: 0.9, why: "w" }]]) {
+      setCalls.length = 0;
+      gateResult = JSON.stringify(answer);
+      expect(await checkAnthropic(tier2Watcher())).toEqual([]); // no silent alert that tracks the ids
+      expect(setCalls.find((c) => c.key === "tier2:llms")).toBeUndefined();
+    }
+  });
+
   test("an empty/garbage 200 body is NOT baselined (guards against a recovery burst)", async () => {
     // All blog sections return empty bodies; only llms yields docs.
     stub((url) => {

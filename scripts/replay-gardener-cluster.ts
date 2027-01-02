@@ -34,7 +34,7 @@ import { loadConfig } from "../src/config.ts";
 import { initDb, closeDb } from "../src/db/client.ts";
 import { discoverAllBots } from "../src/bots/config.ts";
 import { fetchKnowledgeApi } from "../src/ai/knowledge-api-client.ts";
-import { getWikiGardenerWatcher } from "../src/db/watchers.ts";
+import { getWatcherSnapshot, getWikiGardenerWatcher } from "../src/db/watchers.ts";
 import {
   getConsumedDocIds,
   getLiveTopicKeys,
@@ -59,7 +59,8 @@ import {
   mergeDocPageMappings,
   parseDocPageMap,
 } from "../src/gardener/doc-page-map.ts";
-import { buildGardenerSeams } from "../src/watchers/wiki-gardener.ts";
+import { WIKI_GARDENER_DISMISSED_KEY } from "../src/gardener/backlog.ts";
+import { buildGardenerSeams, weeklyConsumedWithDismissed } from "../src/watchers/wiki-gardener.ts";
 import { resolveGardenerConfig, GARDENER_DEFAULTS } from "../src/gardener/types.ts";
 import { SUMMARY_SOURCES } from "../src/summaries/sources.ts";
 import type { ListedDoc } from "../src/gardener/types.ts";
@@ -111,7 +112,12 @@ async function main() {
     return Array.isArray(data?.documents) ? data.documents : [];
   };
 
-  const consumed = await getConsumedDocIds(bot.name);
+  // The weekly run's own set: a document that only has a source page is still clustered.
+  const consumed = await weeklyConsumedWithDismissed(
+    bot.name,
+    () => getConsumedDocIds(bot.name, ["concept", "entity"]),
+    async () => (watcher ? getWatcherSnapshot(watcher.id, WIKI_GARDENER_DISMISSED_KEY) : null),
+  );
   console.log(`Harvesting (consumed set: ${consumed.size} docs excluded)…`);
   const docs = await harvestDocs(
     collections,
@@ -157,8 +163,12 @@ async function main() {
 
   // ── One Haiku cluster call ────────────────────────────────────────────────────
   console.log("\nCalling the cluster model (one Haiku call)…");
+  const startedAt = Date.now();
   const clusterRaw = await seams.callCluster(clusterPrompt);
-  const parsed = parseClusters(clusterRaw);
+  console.log(`Answered in ${Math.round((Date.now() - startedAt) / 1000)} s (tokens: the newest wiki_gardener_cluster row in haiku_usage).`);
+  const answer = parseClusters(clusterRaw);
+  if (answer === null) console.log(`The answer could not be read (${clusterRaw.length} characters). It ends: …${clusterRaw.slice(-200)}`);
+  const parsed = answer ?? [];
   console.log(`Model proposed ${parsed.length} well-formed cluster(s).`);
 
   // ── Verdict: filter → resolve → gate (mirrors runGardener) ────────────────────
@@ -174,7 +184,9 @@ async function main() {
   if (candidatePages.length > 0) {
     console.log(`\nCalling the doc→page map model (one Haiku call, ${candidatePages.length} candidate pages)…`);
     const mapRaw = await seams.callDocPageMap(buildDocPageMapPrompt(docs, candidatePages));
-    const mappings = parseDocPageMap(mapRaw);
+    const mapAnswer = parseDocPageMap(mapRaw);
+    if (mapAnswer === null) console.log(`The map answer could not be read (${mapRaw.length} characters). It ends: …${mapRaw.slice(-200)}`);
+    const mappings = mapAnswer ?? [];
     console.log(`Model proposed ${mappings.length} raw mapping(s).`);
     const needle = process.env.TARGET_DOC ?? "Claude prepares for the END GAME";
     for (const m of mappings) {

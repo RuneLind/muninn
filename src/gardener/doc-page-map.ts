@@ -191,7 +191,8 @@ ${docList}
 /**
  * Parse + shape-validate the map model's JSON output into well-formed mappings.
  * Defensive like `parseClusters`: strips fences (via {@link extractJson}), tolerates
- * junk, and drops any element missing a string `docId`/`pageTitle`.
+ * junk, and drops any element missing a string `docId`/`pageTitle`. Null, like there, when the
+ * answer could not be read; an empty list means no document belongs on an existing page.
  *
  * SHAPE-ONLY: this does NOT check that a `docId` was actually harvested — a
  * fabricated or stale id passes here and is dropped later at MERGE, where
@@ -200,7 +201,7 @@ ${docList}
  * or empty set silently drops (or, if over-broad, admits) mappings here. Semantic
  * validation (is the docId real? does the pageTitle exist?) is the merge's job.
  */
-export function parseDocPageMap(raw: string): DocPageMapping[] {
+export function parseDocPageMap(raw: string): DocPageMapping[] | null {
   let parsed: unknown;
   try {
     parsed = extractJson<unknown>(raw);
@@ -208,9 +209,9 @@ export function parseDocPageMap(raw: string): DocPageMapping[] {
     log.warn("Doc→page map output not parseable as JSON: {error}", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return [];
+    return null;
   }
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) return null;
 
   const out: DocPageMapping[] = [];
   for (const item of parsed) {
@@ -221,7 +222,7 @@ export function parseDocPageMap(raw: string): DocPageMapping[] {
     if (!docId || !pageTitle) continue;
     out.push({ docId, pageTitle });
   }
-  return out;
+  return out.length === 0 && parsed.length > 0 ? null : out;
 }
 
 /**

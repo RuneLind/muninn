@@ -1532,7 +1532,7 @@ async function runCaptureGate(
       // Deterministic repackaging clamp, applied BEFORE indexing/floors/limit so it shapes
       // both the persisted score and the K-slot race. See {@link isRepackagingShaped}.
       const { scores, clamped } = clampScores(
-        parseGateScores(result),
+        parseGateScores(result, eligible.length),
         (n) => {
           const item = eligible[n - 1];
           if (item?.kind !== "x-post") return false;

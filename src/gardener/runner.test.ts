@@ -1,6 +1,8 @@
 import { test, expect, describe } from "bun:test";
 import { runGardener, type GardenerDeps, type GardenerProgress } from "./runner.ts";
 import type { ClusterDropTally } from "./cluster.ts";
+import { requestBacklogCancel, startBacklogRun, type LastBacklogRun } from "./backlog.ts";
+import { backlogOutcomeHtml } from "../dashboard/views/components/wiki-gardener-strip.ts";
 import type { WikiProposal, InsertWikiProposalParams } from "../db/wiki-proposals.ts";
 import type { ListedDoc, RawFetchedDoc } from "./types.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
@@ -976,6 +978,77 @@ describe("runGardener — pass-1 doc→page mapping", () => {
   });
 });
 
+describe("runGardener — an answer that could not be read", () => {
+  const PAGE: WikiPageMeta = {
+    name: "Context Compaction", title: "Context Compaction", type: "concept", domain: "ai", tags: [], aliases: [],
+    relPath: "concepts/Context Compaction.md",
+  };
+  const withPage = {
+    getWikiIndex: async (): Promise<WikiIndex> => ({
+      pages: [PAGE], outgoing: new Map(), backlinks: new Map(),
+      resolve: () => undefined, resolveRelPath: () => undefined, scannedAt: NOW, root: WIKI,
+    }),
+    readWikiFile: async () => "# Context Compaction\n\nExisting body.",
+  };
+  const CUT = '[{"topicKey":"context-compaction","kind":"concept","domain":"ai","label":"Context Comp';
+  const mapped = JSON.stringify([{ docId: KEYS[0], pageTitle: "Context Compaction" }]);
+  const tallied = () => {
+    const unread: string[][] = [];
+    return { unread, onTally: (_t: ClusterDropTally, _k: number, _d: unknown, u: string[]) => void unread.push(u) };
+  };
+
+  test("no draft: the run fails, after it has told what it could not read", async () => {
+    const { unread, onTally } = tallied();
+    const { deps } = makeDeps({ callCluster: async () => CUT, onTally });
+    await expect(runGardener(deps)).rejects.toThrow("the model gave no readable answer about new topics");
+    expect(unread).toEqual([["new topics"]]);
+  });
+
+  test("an honest empty list stays a quiet week", async () => {
+    const { unread, onTally } = tallied();
+    const { deps } = makeDeps({ ...withPage, callCluster: async () => "[]", onTally });
+    expect(await runGardener(deps)).toEqual([]);
+    expect(unread).toEqual([[]]);
+  });
+
+  test("the map answer counts too, cut short or never given", async () => {
+    for (const callDocPageMap of [async () => "[{", async () => { throw new Error("map backend down"); }]) {
+      const { deps } = makeDeps({ ...withPage, callCluster: async () => "[]", callDocPageMap });
+      await expect(runGardener(deps)).rejects.toThrow("no readable answer about existing pages to update");
+    }
+    const { deps } = makeDeps({ ...withPage, callCluster: async () => "", callDocPageMap: async () => "" });
+    await expect(runGardener(deps)).rejects.toThrow("no readable answer about new topics and existing pages to update");
+  });
+
+  test("with something to draft the run drafts it, and its alert names the gap", async () => {
+    const { deps, inserted } = makeDeps({ ...withPage, callCluster: async () => CUT, callDocPageMap: async () => mapped });
+    const [alert] = await runGardener(deps);
+    expect(inserted.map((p) => p.mode)).toEqual(["update"]);
+    expect(alert!.summary).toBe(
+      "1 wiki draft(s) pending review — Context Compaction — /wiki/gardener (not complete: the model gave no readable answer about new topics)",
+    );
+  });
+
+  test("an ordinary run's alert says nothing of it", async () => {
+    const [alert] = await runGardener(makeDeps(withPage).deps);
+    expect(alert!.summary).toEndWith("/wiki/gardener");
+  });
+
+  test("when every draft fails the run fails too, unless it was cancelled", async () => {
+    const half = { ...withPage, callCluster: async () => CUT, callDocPageMap: async () => mapped };
+    const failing = makeDeps({ ...half, callDraft: async () => { throw new Error("draft down"); } });
+    await expect(runGardener(failing.deps)).rejects.toThrow("no readable answer about new topics");
+
+    let asked = 0;
+    const cancelled = makeDeps({ ...half, shouldAbort: () => ++asked >= 2 }); // at the first draft
+    expect(await runGardener(cancelled.deps)).toEqual([]);
+    const early = makeDeps({ ...half, shouldAbort: () => true }); // before the drafts
+    expect(await runGardener(early.deps)).toEqual([]);
+    const empty = makeDeps({ ...withPage, callCluster: async () => CUT, shouldAbort: () => true }); // nothing to draft
+    expect(await runGardener(empty.deps)).toEqual([]);
+  });
+});
+
 describe("runGardener — tracer threading (one connected trace)", () => {
 
   test("runs unchanged when no tracer is injected (drain path / tracing off)", async () => {
@@ -983,5 +1056,53 @@ describe("runGardener — tracer threading (one connected trace)", () => {
     const alerts = await runGardener(deps);
     expect(inserted).toHaveLength(1);
     expect(alerts).toHaveLength(1);
+  });
+});
+
+describe("a backlog run cancelled while the model is asked for topics", () => {
+  /** The saved record, and the last offered set, of a run whose cluster answer is `answer`. */
+  async function drain(answer: string, cancel: boolean) {
+    let offered: string[] = [];
+    let drafts = 0;
+    const last = await new Promise<LastBacklogRun>((recordLastRun) => {
+      startBacklogRun({
+        botName: "harbourbot", gardenerEnabled: true, hasWatcher: true, minClusterSize: 3,
+        assemble: async () => ({
+          listedBySource: {}, batchKeys: KEYS, consumedComplement: new Set(), offeredBefore: new Set(["sea/old.md"]), queuedCount: 3,
+          batch: KEYS.map((key) => ({ key, collection: "sea", docId: key, date: "2026-01-01" })) as never,
+        }),
+        draftSourceFallback: async () => { drafts += 1; return { outcome: "drafted" }; },
+        getOffered: async () => new Set<string>(),
+        readRunJournal: async () => null,
+        writeRunJournal: async () => {},
+        clearRunJournal: async () => {},
+        draftedKeysSince: async () => new Set<string>(),
+        markRunFailed: async () => {},
+        persistOffered: async (keys) => { offered = [...keys]; },
+        runGardener: (_batch, hooks) => runGardener(makeDeps({
+          ...hooks,
+          callCluster: async () => { if (cancel) requestBacklogCancel("harbourbot"); return answer; },
+        }).deps),
+        recordLastRun,
+      });
+    });
+    return { last, offered, drafts };
+  }
+
+  for (const [name, answer] of [["was cut", '[{"topicKey":"tid'], ["names none", "[]"]] as const) {
+    test(`is saved as cancelled when the answer ${name}, and its documents go back`, async () => {
+      const { last, offered, drafts } = await drain(answer, true);
+      expect(last).toMatchObject({ offered: 0, drafted: 0, cancelled: { drafted: 0, of: 0 } });
+      expect(last.error).toBeUndefined();
+      expect(offered).toEqual(["sea/old.md"]);
+      expect(drafts).toBe(0);
+      expect(backlogOutcomeHtml(last)).toContain("last run cancelled before drafting — batch docs returned to the queue");
+    });
+  }
+
+  test("and one that nobody cancelled is not", async () => {
+    const { last, drafts } = await drain("[]", false);
+    expect(last).not.toHaveProperty("cancelled");
+    expect(drafts).toBe(3);
   });
 });

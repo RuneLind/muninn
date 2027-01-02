@@ -7,7 +7,8 @@ Background monitors that check external services at intervals and send alerts vi
 ```
 Scheduler tick (every 60s)
   → getWatchersDueNow() — interval-based from DB
-  → isScheduledTimeDue() — time-of-day filter (hour/minute in config)
+  → isScheduledTimeDue() — the set hour and whole days since the last run (hour/minute in config)
+  → waitsOutQuietHours() — a row with a set hour waits, unmarked, while the owner's quiet hours last
   → runChecker() — dispatches to type-specific checker
   → dedup (lastNotifiedIds rolling window, max 600)
   → formatAlerts → sendMessage → saveMessage → updateWatcherLastRun
@@ -57,8 +58,9 @@ own; the profile only RAISES relevance for the user's own interests.
   (`maybeRefreshInterestProfile`, `src/scheduler/profile-refresh.ts`) mirrors
   this: it refreshes a stale profile for **every distinct owner of an enabled
   watcher** (`getEnabledWatcherOwners`), not just `bot_default_user`; the
-  in-flight guard is keyed `bot:user`. A bot with no enabled watchers refreshes
-  nobody.
+  in-flight guard is keyed `bot:user`, and six hours pass between two tries for one
+  owner (`PROFILE_RETRY_MS`), because an unusable answer leaves the profile stale. A
+  bot with no enabled watchers refreshes nobody.
 - Wired at: the anthropic `runGate` + `runDigest` criteria, the X `runAlertPath`
   (highlights/digest) + `runCaptureGate` (capture) prompts, and the `email`
   checker (`checkEmail`). Email's criteria sit mid-prompt (the `CRITICAL` +
@@ -408,7 +410,7 @@ Instead of one X watcher doing everything, run three rows with shared `collectio
 
 > **Why Highlights runs `windowDays: 2`, not 1.** It is quiet-hours gated, so at ~22:00 it stops and doesn't run again until ~08:00. On a 1-day window a doc indexed at 19:45 gets ~1–2 runs before the night skip, and by the next morning it is **out of window forever** (the window has rolled to "today"), while `dedupByTweetId` has already filtered it if it *was* seen. The 2-day window is what makes an evening arrival still reachable on the first morning run.
 
-Day-of-week is not a first-class scheduler concept — the weekly watcher's "day" is whichever day of the week it was first run; `isScheduledTimeDue` only gates on hour/minute within a day, and the 7-day interval then determines the next fire.
+Day-of-week is not a first-class scheduler concept — the weekly watcher's "day" is whichever day of the week it was first run; `isScheduledTimeDue` counts seven Oslo days from the last run and then waits for the hour, so a late start moves the weekday only when it passed midnight.
 
 Existing X watchers keep their current behavior because all new fields are opt-in: `windowDays` defaults to 2 (today+yesterday), `dedupByTweetId` defaults to true, `minScore` and `quietMode` are unset.
 
@@ -509,7 +511,11 @@ dispatch test**, or deleting its branch is invisible.
 
 ### Time-of-day scheduling
 
-Watchers with `config.hour`/`config.minute` only run once per day at/after that time. Uses cached `Intl.DateTimeFormat` (Europe/Oslo). The `isScheduledTimeDue` filter runs AFTER `getWatchersDueNow` (interval-based), so both conditions must be true.
+Watchers with `config.hour`/`config.minute` start at/after that time, at most once per Oslo day. Text counts as the number (`"10"`), and an hour that is none (`"abc"`, 24) as midnight. The rule is in `src/watchers/schedule.ts` (`isScheduledTimeDue`), and the pages that show the next start (`/agents`, `/wiki/gardener`, the dashboard's Watchers card) read it through `computeWatcherNextRun` in the same file.
+
+Such a row counts whole Oslo **days** from its last run, never hours: `interval_ms` is rounded to days, at least one. Counted in hours each start came one run later than the last, and one late start made every later one late: on 2026-12-28 four of six weekly rows set to 10:00 or 18:00 had moved to 22:24-22:53. `getWatchersDueNow` therefore returns every enabled row with a set hour, inside its interval too, and the day rule decides.
+
+A due row with a set hour that meets the owner's quiet hours **waits** (`waitsOutQuietHours` in `runner.ts`): `getDueWatchers` leaves it out, so no trace is opened each minute, and `runWatchers` leaves it unmarked when the quiet hours began after that look. It starts the next time its hour has passed outside the quiet hours, so a row set to 18:00 starts the next evening and not at first light. Two kinds are still skipped whole and marked as run: a row with no set hour, and a row whose hours from the set one to midnight are all quiet, because waiting would never end and nothing would show it.
 
 **Warning**: If `config.hour` is set but interval < 24h, the time-of-day constraint wins (runs once daily). The dashboard shows a warning banner for this case.
 
@@ -1034,7 +1040,7 @@ linger with a frozen chip.
 | `wiki-gardener` `runExclusive` mutex | **Fixed differently** — the right remedy is a bound, not a surface. `GARDENER_MUTEX_MAX_HOLD_MS` (90 min) force-reclaims an abandoned lock with a loud `log.error`, mirroring the runner's `claimChecker` 2×-timeout reclaim; a reclaimed orphan settling later can't free the new holder's slot. Previously a never-settling drain one-shot held the lock forever, skipping every weekly run at INFO (one line per week) and swallowing manual triggers, recoverable only by restart. |
 | `email` returning `[]` | **Fixed (2026-08-13)** — predicate + a bounded retry keyed on it (see "Bounded retry" below; the predicate alone made the failure loud, the retry is what makes the check succeed). The liveness predicate lives in `checkEmail`, reading `spawnHaiku`'s returned `toolCalls` rather than the tracer: zero `mcp__gmail__*` calls ⇒ **throw**, because there is no path to a truthful answer that skips `search_emails`. **Be precise about the surface this buys:** the runner's catch does `log.error` + an errored `watcher:email` span (now carrying the run's tokens — see below), then advances `last_run_at` as always. There is **no activity row** (`activityLog.push` is on the success path only), no Telegram, and deliberately no `recordOutcome`/health escalation. Note the errored span is the CHILD: the `scheduler_tick` root still finishes `ok`, so the **`/traces` list row stays green** and only the waterfall detail shows red. `/agents` Recent is DB-backed and does show it, but the failure never enters the in-memory completed-runs ring (the catch calls `clearRequest`, not `completeRequest`), so a live viewer sees the Running card vanish rather than flip to failed. **That open item is CLOSED as of 2026-08-14** — see "Run-level health" below: a failing run now writes an activity row (first failure of an episode only) and escalates one Telegram alert once the streak reaches its threshold. The clauses above describe what the predicate alone bought; the span behaviour (errored CHILD, green `scheduler_tick` root, vanished Running card) is unchanged. Note what it does NOT do: `recordOutcome` still can't be applied naively here ("no important email today" remains the modal *correct* output, so 3 quiet hours would escalate) — the predicate distinguishes **reached Gmail and found nothing** from **never reached Gmail**, which is the distinction health was missing. `toolCalls` undefined (legacy-JSON parser fallback) means "can't tell" and never fires — **but only because `claudeResultToHaiku` now normalizes the stream path's zero-tools `undefined` to `[]`**. StreamParser collapses "called no tools" to `undefined`, the same value the legacy fallback leaves; without that normalization the predicate was inert on exactly the case this row names (broken Gmail MCP ⇒ model answers `[]` having called nothing) and caught only the model-flails-through-Bash shape. Pinned by `executor.test.ts` "saw zero tools vs could not see the run". Measured on the live row the day it shipped: 3 of 7 organic ticks had been returning `[]` without calling Gmail. |
 | `news` (`!res.ok`, fetch throw, zero parsed items) | **Noted, latent** — no `news` watcher row exists. Worst shape of all if one is created: zero parsed items logs *nothing*, and `recent` filters on a `lastRunAt` the runner advances even on failure, so articles published during an outage are permanently skipped when the feed recovers. Needs health **plus** a floor on the `since` cursor. |
-| Quiet-hours whole-run skip for a ≥24h watcher | **Noted, latent.** `updateWatcherLastRun` is called on the skip with no log line, so the next due moment is the same clock time — a weekly row whose slot once lands in 23:00–07:00 stays there permanently. Not exposed today (every hour-gated row sits 09–18). |
+| Quiet-hours whole-run skip for a ≥24h watcher | **Fixed for a row with a set hour** (2027-01-02): it waits, see "Time-of-day scheduling". It was filed as latent because every such row was set to 09–18, but the starts had crept later each week until one fell inside the quiet hours and lost its week (2026-12-21). **Still latent** for a ≥24h row with no set hour; none exists. |
 
 Judged **safe by construction** and deliberately left alone: `fetchFromCollection` returning
 null and per-doc fetch failures in `x` (nothing is marked seen, so the batch re-surfaces);
@@ -1126,6 +1132,17 @@ target-resolve → **map (pass-1)** → draft → shape-gate → persist → not
 - **Cluster** (`cluster.ts`): one Haiku call (`callHaikuWithFallback`, `source:
   "wiki_gardener_cluster"`) with the interest profile injected augment-only.
   Output JSON clusters `{topicKey, kind, domain, label, docIds[], rationale}`.
+  This call and the map call below ask for 32,000 tokens and 180 s
+  (`GARDENER_ANSWER_ROOM`): thinking counts inside the limit, and at the router's
+  4,096 all 21 cluster answers from 2026-09-06 to 2026-12-28 were cut, which read as
+  runs with nothing to propose. Measured 2027-01-02: 84 documents took 14,839 tokens.
+  **An answer that could not be read is not an empty list.** `parseClusters` and
+  `parseDocPageMap` return null for no JSON, no list, or a list with no usable entry.
+  A run that then ends with no draft throws ("the model gave no readable answer about
+  …"), so run health and the failure alert see it; a run with something to draft
+  drafts it and its alert ends "(not complete: …)". The same holds for the backlog
+  drain: it ends in error and keeps its journal, so the batch comes back through
+  Recover instead of becoming one source page per document.
   The prompt also inlines the **existing concept/entity page titles + aliases**
   (from the wiki index, loaded pre-cluster; source pages excluded, capped at
   500, marked as data not instructions) with a rule to reuse the canonical
@@ -1254,7 +1271,7 @@ target-resolve → **map (pass-1)** → draft → shape-gate → persist → not
 - **Weekly-run drop-tally snapshot (drain parity).** `checkWikiGardener` wires the
   runner's `onTally` hook (fires once after clustering, before the draft loop) and
   persists a `WeeklyGardenerRun` (`{finishedAt, clustersFound, kept, dropped,
-  dropTally, evictedTopics}`) to `watcher_snapshots` key **`gardener:lastRun`** via
+  dropTally, evictedTopics, unread?}`) to `watcher_snapshots` key **`gardener:lastRun`** via
   the existing `setWatcherSnapshot` — DISTINCT from the drain's `backlog:lastRun`
   (`LastBacklogRun`), whose `attemptedDocs`/`fallbackDrafted` shape would collide.
   Written in a `finally` around the run (success AND throw-after-clustering — the

@@ -7,8 +7,8 @@
  *
  * Config choices (see the plan's "Watcher-runner interactions"):
  *  - `interval_ms` weekly (7d).
- *  - `config.hour: 10` — a daytime fire, so a weekly run never lands in quiet
- *    hours (a quiet-hours skip still advances last_run_at, silently costing a week).
+ *  - `config.hour: 10` — a daytime fire, clear of quiet hours (a row with a set
+ *    hour waits them out, see `waitsOutQuietHours`).
  *  - `config.timeoutMs: 2700000` (45 min) — the runner's net is
  *    max(120s, timeoutMs + 30s); cap 8 drafts × 300s (`DRAFT_TIMEOUT_MS`) +
  *    cluster + harvest need the headroom, and a timed-out run advances

@@ -185,7 +185,8 @@ export interface Watcher {
   lastRunAt: number | null;
   /**
    * When the checker last completed a TRUSTWORTHY run — not moved by a
-   * quiet-hours skip or a failure, both of which advance `lastRunAt`. `null`
+   * failure or a quiet-hours skip, both of which advance `lastRunAt` (a row that
+   * waits the quiet hours out, `waitsOutQuietHours`, moves neither). `null`
    * until the first success (including on every row migrated in), so readers
    * must treat `null` as "no watermark" and fall back, never as epoch 0.
    */

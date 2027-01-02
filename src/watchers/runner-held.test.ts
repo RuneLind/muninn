@@ -55,7 +55,7 @@ let netMs: number | null = null;
 mock.module("./timeout.ts", () => ({ ...timeout, computeWatcherTimeoutMs: (w: Watcher) => netMs ?? realNet(w) }));
 
 const heldAlerts = await import("../db/held-alerts.ts");
-const { runWatchers, notifiedEntriesFor, __resetCheckerGuardForTest } = await import("./runner.ts");
+const { runWatchers, getDueWatchers, notifiedEntriesFor, __resetCheckerGuardForTest } = await import("./runner.ts");
 const { sendDueDigests } = await import("./digest-sender.ts");
 const { HEALTH_ALERT_SOURCE } = await import("./source-health.ts");
 const { getDb } = await import("../db/client.ts");
@@ -535,6 +535,83 @@ describe("the ids on the row", () => {
     expect((await run(id, ON)).lastNotifiedIds).toEqual([...old.slice(1), expect.stringMatching(/^watcher-health:/)]);
     await run(id, ON);
     expect([checks, calls.length]).toEqual([2, 1]);
+  });
+});
+
+describe("a row with a set hour", () => {
+  const WEEKLY = { intervalMs: WEEK, config: { hour: 10 } };
+  /** Oslo wall time, winter. */
+  const oslo = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2027, 0, day, hour - 1, minute));
+  const ranAt = (id: string, at: Date) => getDb()`UPDATE watchers SET last_run_at = ${at} WHERE id = ${id}`;
+  const due = async (at: Date) => { setSystemTime(at); return (await getDueWatchers("harbourbot")).map((w) => w.id); };
+  const quiet = (quietStart: number, quietEnd: number) => upsertUserSettings(USER, { quietStart, quietEnd, timezone: "Europe/Oslo" });
+
+  test("that started late one week starts at its hour the next", async () => {
+    const id = await watcher("news", WEEKLY);
+    await ranAt(id, oslo(4, 22, 53));
+    expect(await due(oslo(11, 9, 59))).toEqual([]);
+    expect(await due(oslo(11, 10))).toEqual([id]);
+  });
+
+  test("waits out the quiet hours and starts at its hour the next day", async () => {
+    await quiet(23, 7);
+    const id = await watcher("news", WEEKLY);
+    await ranAt(id, oslo(4, 10, 5));
+    expect(await due(oslo(11, 23, 10))).toEqual([]);
+    expect(await due(oslo(12, 7, 30))).toEqual([]);
+    expect(await due(oslo(12, 10))).toEqual([id]);
+  });
+
+  test("set to an hour before the quiet hours end starts when they do", async () => {
+    await quiet(23, 7);
+    const id = await watcher("news", { intervalMs: WEEK, config: { hour: 6 } });
+    await ranAt(id, oslo(4, 7));
+    expect(await due(oslo(11, 6, 30))).toEqual([]);
+    expect(await due(oslo(11, 7))).toEqual([id]);
+  });
+
+  test("keeps its week when the quiet hours begin after the scheduler looked", async () => {
+    await quiet(23, 7);
+    const id = await watcher("news", WEEKLY);
+    await ranAt(id, oslo(4, 10, 5));
+    setSystemTime(oslo(11, 23, 1));
+    expect((await run(id, OFF)).lastRunAt).toBe(oslo(4, 10, 5).getTime());
+    expect(checks).toBe(0);
+  });
+
+  test("is skipped and marked when the quiet hours cover the rest of its day, so it never waits for ever", async () => {
+    await quiet(22, 8);
+    const id = await watcher("news", { intervalMs: WEEK, config: { hour: 23 } });
+    await ranAt(id, oslo(4, 23, 5));
+    expect(await due(oslo(11, 23, 5))).toEqual([id]);
+    expect((await run(id, OFF)).lastRunAt).not.toBe(oslo(4, 23, 5).getTime());
+    expect(checks).toBe(0);
+  });
+
+  test("starts in the quiet hours when it is forced, or is the wiki committer", async () => {
+    await quiet(23, 7);
+    const sweep = await watcher("wiki-committer", WEEKLY);
+    const forced = await watcher("news", WEEKLY);
+    await getDb()`UPDATE watchers SET force_next_run = true WHERE id = ${forced}`;
+    expect((await due(oslo(11, 23, 10))).sort()).toEqual([sweep, forced].sort());
+  });
+
+  test("an owner's time zone that is none fails that owner's row alone", async () => {
+    const other = await watcher("news", { ...WEEKLY, userId: "owner-2" });
+    await upsertUserSettings("owner-2", { quietStart: 23, quietEnd: 7, timezone: "Oslo" });
+    const id = await watcher("news", WEEKLY);
+    for (const w of [other, id]) await ranAt(w, oslo(4, 10, 5));
+    expect((await due(oslo(11, 10))).sort()).toEqual([other, id].sort());
+    expect((await run(other, OFF)).lastRunAt).not.toBe(oslo(4, 10, 5).getTime());
+  });
+
+  test("a row with no set hour is still marked when the quiet hours skip it", async () => {
+    await quiet(23, 7);
+    const id = await watcher("news", { intervalMs: 3_600_000 });
+    await ranAt(id, oslo(11, 21));
+    setSystemTime(oslo(11, 23, 10));
+    expect((await run(id, OFF)).lastRunAt).not.toBe(oslo(11, 21).getTime());
+    expect(checks).toBe(0);
   });
 });
 

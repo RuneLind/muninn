@@ -14,16 +14,24 @@ export interface GateScore {
 /**
  * Parse a gate model result into GateScores. Throws on unparseable output (no JSON
  * array) so callers can retry/fall back; malformed entries are dropped.
+ *
+ * It also throws on a list where not one entry scores one of the `count` candidates: the
+ * fields have other names, or the numbers are not the list's. Read as "nothing worth
+ * showing", such an answer silenced the whole batch for good. An empty list does mean that.
  */
-export function parseGateScores(result: string): GateScore[] {
+export function parseGateScores(result: string, count: number): GateScore[] {
   const parsed = extractJson<unknown[]>(result);
   if (!Array.isArray(parsed)) throw new Error("gate did not return a JSON array");
-  return parsed
+  const scores = parsed
     .map((p) => {
       const o = (p ?? {}) as Record<string, unknown>;
       return { n: Number(o.n), score: Number(o.score), why: String(o.why ?? "") };
     })
     .filter((p) => Number.isFinite(p.n) && Number.isFinite(p.score));
+  if (parsed.length > 0 && indexScoresByN(scores, count).size === 0) {
+    throw new Error(`gate returned ${parsed.length} entries and none scores a candidate (1-${count})`);
+  }
+  return scores;
 }
 
 /**

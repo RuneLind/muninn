@@ -104,7 +104,8 @@ export const DEFAULT_MODEL = "claude-haiku-5-5";
  * Output ceiling for a router one-shot on the non-CLI backends (the CLI has no
  * such knob). The decomposer / memory / goal / schedule extractors all emit
  * small JSON blobs and the two prose paths a short paragraph — 4096 is
- * comfortable headroom without inviting runaway outputs.
+ * comfortable headroom without inviting runaway outputs. Thinking counts inside it, so
+ * a caller that asks for a long list passes its own `maxTokens` (and `timeoutMs`).
  *
  * Here rather than in `haiku-direct.ts` because BOTH the router and the Vertex
  * backend need it, and the Vertex backend is imported BY the router: a constant

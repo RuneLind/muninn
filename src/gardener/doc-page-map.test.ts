@@ -80,10 +80,17 @@ describe("parseDocPageMap", () => {
     expect(parseDocPageMap(raw)).toEqual([{ docId: "c/1", pageTitle: "Foo" }]);
   });
 
-  test("unparseable / non-array → []", () => {
-    expect(parseDocPageMap("not json at all")).toEqual([]);
-    expect(parseDocPageMap('{"docId":"c/1","pageTitle":"Foo"}')).toEqual([]);
+  test("an empty list is an answer; one that could not be read is null", () => {
     expect(parseDocPageMap("[]")).toEqual([]);
+    for (const raw of [
+      "",
+      "not json at all",
+      '{"docId":"c/1","pageTitle":"Foo"}',
+      '[{"docId":"c/1","pageTitle":"Foo"},{"docId":"c/2","pag', // cut
+      '[{"doc":"c/1","page":"Foo"}]', // other field names
+    ]) {
+      expect({ raw, map: parseDocPageMap(raw) }).toEqual({ raw, map: null });
+    }
   });
 });
 
