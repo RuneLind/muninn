@@ -31,6 +31,7 @@ import {
   refreshTimings,
   runSerial,
   scriptProblems,
+  storedTableProblems,
   tableProblems,
   timeAlone,
   timeChangedFiles,
@@ -73,6 +74,10 @@ describe("the live chain", () => {
     }
   });
 
+  test("no link that shares a process has a `./`", () => {
+    expect(generate(live, readTable()).links.filter((l) => l.args.length > 1 && l.args.some((a) => a.startsWith("./")))).toEqual([]);
+  });
+
   test("`test:unit`, `test:db` and `test:handlers` share no link and together are `test`", () => {
     const scripts = expandedScripts();
     const links = (name: string) => scripts[name]!.split(" && ");
@@ -80,8 +85,7 @@ describe("the live chain", () => {
     for (const g of [unit, db, handlers]) expect(g.length).toBeGreaterThan(0);
     expect([...unit, ...db, ...handlers].sort()).toEqual(links("test").sort());
     expect(new Set(links("test")).size).toBe(links("test").length);
-    for (const l of ["src/db/", "db/provision.test.ts", "src/dashboard/routes/usage-routes-db.test.ts", "src/chat/page-live-db.test.ts"]) expect(db).toContain(`bun test ${l}`);
-    expect(handlers).toContain("bun test src/bot/handler.test.ts");
+    expect(db.some((l) => l.startsWith("bun test src/db/"))).toBe(true);
   });
 
   test(`once placed, every link is on exactly one of the ${SHARD_TOTAL} shards`, () => {
@@ -89,10 +93,10 @@ describe("the live chain", () => {
     expect(tableProblems(links, placeLinks(links, readTable(), live, {}))).toEqual([]);
   });
 
-  test("the groups keep today's directory arguments as directories", () => {
+  test("the groups keep today's directory arguments as directories, as long as the directory holds a test file", () => {
     const groupArgs = Object.values(readTable().groups).flat();
     for (const dir of ["db/migrations/", "src/utils/", "src/summaries/", "src/format/", "src/share/", "src/jira/", "src/sync/", "src/wiki/", "src/gardener/", "src/plans/", "src/auth/", "src/chat/views/components/"]) {
-      expect(groupArgs).toContain(dir);
+      if (live.allTestFiles.some((f) => f.startsWith(dir))) expect(groupArgs).toContain(dir);
     }
   });
 
@@ -147,7 +151,9 @@ describe("the live chain", () => {
   // here would leave its `ownProcessFiles` wiring unexercised.
   test("the wiki boot tests are own-process links: each alone, and in no other link", () => {
     const boots = live.ownProcessFiles ?? [];
-    for (const known of ["src/dashboard/views/discover-boot/discover-page-summarize.test.ts", "src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts"]) expect(boots).toContain(known);
+    const byDirectory = boots.filter((f) => f.startsWith("src/dashboard/views/wiki-boot/"));
+    expect(byDirectory.length).toBeGreaterThan(0);
+    expect(boots.length).toBeGreaterThan(byDirectory.length);
     expect(live.allTestFiles.filter((f) => f.startsWith("src/dashboard/views/wiki-boot/") && !boots.includes(f))).toEqual([]);
     const { links } = generate(live, readTable());
     for (const boot of boots) {
@@ -205,7 +211,7 @@ describe("generate", () => {
     expect(chainScript(links)).toBe("bun test src/a/ && bun test src/b/three.test.ts && bun test src/b/m.test.ts && bun test src/p.test.ts");
   });
 
-  test("an own-process file runs alone like a mock file, and naming it in a group or a pinned link is a problem", () => {
+  test("an own-process file runs alone like a mock file, also where a group or a pin names it or its directory", () => {
     const t: Tree = { ...tree, ownProcessFiles: ["src/a/two.test.ts"] };
     const { links, problems } = generate(t, table, opts);
     expect(problems).toEqual([]);
@@ -216,17 +222,18 @@ describe("generate", () => {
       "mock:src/b/m.test.ts:src/b/m.test.ts",
       "pinned:src/p.test.ts:src/p.test.ts",
     ]);
-    expect(generate(t, { ...table, groups: { g1: ["src/a/one.test.ts", "src/a/two.test.ts"], g2: ["src/b/"] } }, opts).problems).toContain(
-      "group g1 names src/a/two.test.ts, which needs a process of its own (ownProcessFiles) and must run alone",
-    );
-    expect(generate(t, { ...table, groups: { g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/a/"], reason: "x" }], excluded }).problems).toContain(
-      "pinned link src/a/ runs src/a/two.test.ts, which needs a process of its own (ownProcessFiles) and runs alone",
-    );
+    const byName = generate(t, { ...table, groups: { g1: ["src/a/one.test.ts", "src/a/two.test.ts"], g2: ["src/b/"] } }, opts);
+    expect(byName).toEqual({ links, problems: [], unused: ["src/a/two.test.ts"], unusedPins: [] });
+    const pin = generate(t, { ...table, groups: { g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/a/"], reason: "x" }, { args: ["src/a/two.test.ts"], reason: "x" }], excluded });
+    expect(pin.problems).toEqual([]);
+    expect(pin.unusedPins).toEqual(["src/a/two.test.ts"]);
+    expect(pin.links.filter((l) => l.key.startsWith("src/a/")).map((l) => `${l.kind}:${l.args}`)).toEqual(["pinned:src/a/one.test.ts", "own:src/a/two.test.ts"]);
   });
 
-  test("a mock.module file named in a group is a problem", () => {
-    const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/", "src/b/m.test.ts"] } }, opts);
-    expect(problems).toContain("group g1 names src/b/m.test.ts, which calls mock.module and must run alone");
+  test("a name that stands for nothing is a leftover, not a problem: gone, excluded or a mock file, a file or a folder, in a group or a pin", () => {
+    const names = ["src/gone.test.ts", "src/x.test.ts", "src/b/m.test.ts", "gone/"];
+    const r = generate(tree, { ...table, groups: { g1: ["src/a/", ...names], g2: ["src/b/"], g3: ["gone/"] } }, { pinned: [...pinned, { name: "w", args: names, reason: "x" }], excluded });
+    expect(r).toEqual({ ...generate(tree, table, opts), unused: [...names, "gone/"], unusedPins: names });
   });
 
   test("a file that no group, pin or scan names runs as a link of its own; an excluded one does not", () => {
@@ -254,51 +261,54 @@ describe("generate", () => {
     expect(links.map((l) => l.args)).toEqual([["e2e/a.test.ts"]]);
   });
 
-  test("a mock file whose path contains a group directory (bun matches substrings) splits that directory", () => {
-    const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, "e2e/fixtures/src/a/m.test.ts"].sort(), mockFiles: [...tree.mockFiles, "e2e/fixtures/src/a/m.test.ts"] };
-    const { links, problems } = generate(t, table, opts);
-    expect(problems).toEqual([]);
-    expect(links.find((l) => l.key === "g1")!.args).toEqual(["src/a/one.test.ts", "src/a/two.test.ts"]);
+  test("a directory whose name is part of a path elsewhere is written out file by file, in a group and in a pin", () => {
+    for (const mock of [[], ["e2e/fixtures/src/a/m.test.ts"]]) {
+      const t: Tree = { allTestFiles: ["e2e/fixtures/src/a/m.test.ts", ...tree.allTestFiles], mockFiles: [...tree.mockFiles, ...mock] };
+      const asPin = { pinned: [...pinned, { args: ["src/a/"], reason: "x" }], excluded };
+      for (const r of [generate(t, table, opts), generate(t, { ...table, groups: { g2: ["src/b/"] } }, asPin)]) {
+        expect(r.problems).toEqual([]);
+        expect(r.links.find((l) => ["g1", "src/a/"].includes(l.key))!.args).toEqual(["src/a/one.test.ts", "src/a/two.test.ts"]);
+        expect(r.links.filter((l) => l.key === "e2e/fixtures/src/a/m.test.ts")).toHaveLength(1);
+      }
+    }
   });
 
-  test("an argument that would also run another link's file is made exact, and no other argument changes", () => {
-    const more = ["sub/src/b/m.test.ts", "src/p.test.tsx", "src/a/two.test.tsx", "src/b/three.test.tsx"];
+  test("a file whose path is part of another one's leaves the links that share a process; alone it is exact", () => {
+    const more = ["sub/src/b/m.test.ts", "src/p.test.tsx", "src/a/two.test.tsx", "src/b/three.test.tsx", "src/p2.test.ts", "src/p2.test.tsx"];
     const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, ...more].sort(), ownProcessFiles: ["src/a/two.test.tsx"] };
-    const { links, problems } = generate(t, { ...table, groups: { g1: ["src/a/"], g2: ["src/b/three.test.ts"], g3: ["sub/"] } }, { pinned, excluded: [...excluded, "src/b/three.test.tsx"] });
-    expect(problems).toEqual([]);
-    expect(Object.fromEntries(links.map((l) => [l.key, l.args.join(",")]))).toEqual({
-      g1: "src/a/one.test.ts,./src/a/two.test.ts",
-      g2: "./src/b/three.test.ts",
-      g3: "sub/",
-      "src/a/two.test.tsx": "src/a/two.test.tsx",
-      "src/b/m.test.ts": "./src/b/m.test.ts",
-      "src/p.test.ts": "./src/p.test.ts",
-      "src/p.test.tsx": "./src/p.test.tsx",
+    const pins = { pinned: [...pinned, { name: "two", args: ["src/p2.test.ts", "src/p2.test.tsx"], reason: "x" }], excluded: [...excluded, "src/b/three.test.tsx"] };
+    const r = generate(t, { ...table, groups: { g1: ["src/a/"], g2: ["src/b/three.test.ts"], g3: ["sub/"] } }, pins);
+    expect({ ...r, links: Object.fromEntries(r.links.map((l) => [l.key, `${l.kind}:${l.args}`])) }).toEqual({
+      links: {
+        g1: "group:src/a/one.test.ts",
+        g3: "group:sub/",
+        "src/a/two.test.ts": "twin:./src/a/two.test.ts",
+        "src/a/two.test.tsx": "own:src/a/two.test.tsx",
+        "src/b/m.test.ts": "mock:./src/b/m.test.ts",
+        "src/b/three.test.ts": "twin:./src/b/three.test.ts",
+        "src/p.test.ts": "pinned:./src/p.test.ts",
+        "src/p.test.tsx": "unlisted:./src/p.test.tsx",
+        "src/p2.test.ts": "twin:./src/p2.test.ts",
+        two: "pinned:src/p2.test.tsx",
+      },
+      problems: [],
+      unused: [],
+      unusedPins: [],
     });
   });
 
-  test("a pinned directory whose name is part of another link's path is made exact", () => {
-    const t: Tree = { ...tree, allTestFiles: [...tree.allTestFiles, "sub/src/a/m.test.ts"].sort(), mockFiles: [...tree.mockFiles, "sub/src/a/m.test.ts"] };
-    const { links, problems } = generate(t, { ...table, groups: { g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/a/"], reason: "x" }], excluded });
-    expect(problems).toEqual([]);
-    expect(links.find((l) => l.key === "src/a/")!.args).toEqual(["./src/a/"]);
-  });
-
-  test("a pinned link that runs a mock file, or a file twice, is a problem", () => {
-    const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/", "src/p.test.ts"], g2: ["src/b/"] } }, { pinned: [...pinned, { args: ["src/b/"], reason: "x" }], excluded });
-    expect(problems).toContain("pinned link src/b/ runs src/b/m.test.ts, which calls mock.module and runs alone");
-    expect(problems).toContain("link src/b/ also runs src/b/m.test.ts (in src/b/m.test.ts): name the link's files one by one, or move one of the two");
-    expect(problems).toContain("src/p.test.ts is in two links: src/p.test.ts and g1");
+  test("a file that two links name is a problem", () => {
+    const { problems } = generate(tree, { ...table, groups: { g1: ["src/a/", "src/p.test.ts"], g2: ["src/b/", "src/a/one.test.ts"] } }, opts);
+    expect(problems.slice(0, 2)).toEqual(["src/p.test.ts is in two links: src/p.test.ts and g1", "src/a/one.test.ts is in two links: g1 and g2"]);
   });
 });
 
 /** A temp tree of files; `git init`ed when it has a `.gitignore`, with nothing added. */
-function fixtureTree(files: Record<string, string>): string {
+function fixtureTree(files: Record<string, string>, gone: readonly string[] = []): string {
   const dir = testTempDirSync(path.join(tmpdir(), "chain-tree-"));
-  for (const [f, body] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-    writeFileSync(path.join(dir, f), body);
-  }
+  const kept = Object.entries(files).filter(([f]) => !gone.includes(f));
+  for (const d of new Set(kept.map(([f]) => path.dirname(f)))) mkdirSync(path.join(dir, d), { recursive: true });
+  for (const [f, body] of kept) writeFileSync(path.join(dir, f), body);
   if (".gitignore" in files) expect(fixtureGit(dir, "init", "-q")).toBe(0);
   return dir;
 }
@@ -319,14 +329,12 @@ async function bunRunsOf(dir: string, links: readonly ChainLink[]): Promise<stri
 
 describe("a path that is part of another one's", () => {
   test("bun runs each file of such pairs exactly once, whether a group, a pin or nothing names the other", async () => {
-    const files = ["db/activity.test.ts", "src/a.test.ts", "src/a.test.tsx", "src/db/activity.test.ts", "src/p.test.ts", "x/src/p.test.ts"];
+    const files = ["db/activity.test.ts", "src/a.test.ts", "src/a.test.tsx", "src/db/activity.test.ts", "src/dir/b.test.ts", "src/p.test.ts", "x/src/dir/c.test.ts", "x/src/p.test.ts"];
     const dir = fixtureTree(Object.fromEntries(files.map((f) => [f, EMPTY_TEST])));
     const t = readTree(dir);
-    for (const groups of [{}, { g: ["src/a.test.ts", "db/activity.test.ts"] }] as Record<string, string[]>[]) {
-      const { links, problems } = generate(t, { groups, shards: [] }, { pinned, excluded: [] });
-      expect(problems).toEqual([]);
-      expect(await bunRunsOf(dir, links)).toEqual(files);
-    }
+    const { links, problems } = generate(t, { groups: { g: ["src/a.test.ts", "db/activity.test.ts", "src/dir/"] }, shards: [] }, { pinned, excluded: [] });
+    expect(problems).toEqual([]);
+    expect(await bunRunsOf(dir, links)).toEqual(files);
   }, 30_000);
 });
 
@@ -354,10 +362,9 @@ describe("readTree: files that git ignores", () => {
     expect(Object.values(written.groups).flat().sort()).toEqual(["src/a/", "src/new.test.ts"]);
   }, 30_000);
 
-  test("a table that names one is a problem that says so, as it is in a checkout without the file", () => {
+  test("a table that names one holds a leftover name, as in a checkout without the file", () => {
     const t = readTree(fixtureTree(files));
-    const { problems } = generate(t, { groups: { g: ["out/page.test.ts"], h: ["src/a/out/"] }, shards: [] }, noPins);
-    expect(problems).toEqual(["group g names out/page.test.ts, which git ignores", "group h names src/a/out/, which holds no test file"]);
+    expect(generate(t, { groups: { g: ["out/page.test.ts"], h: ["src/a/out/"] }, shards: [] }, noPins)).toMatchObject({ problems: [], unused: ["out/page.test.ts", "src/a/out/"] });
   });
 
   test("a tracked file that an ignore line matches stays in the list", () => {
@@ -511,6 +518,30 @@ describe("tableProblems", () => {
   });
 });
 
+describe("storedTableProblems", () => {
+  const [one, two, three] = table.shards as [string[], string[], string[]];
+  const { g2: _, ...withoutG2 } = table.groups;
+  const noGroup = "shard 2 in scripts/unit-shards.json has no group";
+  test.each<[string, Partial<ShardTable>, string[]]>([
+    ["nothing wrong", {}, []],
+    ["a fourth shard", { shards: [one, two, three, ["g4"]], groups: { ...table.groups, g4: ["gone/"] } }, ["scripts/unit-shards.json has 4 shards, not 3"]],
+    ["a link on two shards", { shards: [[...one, "src/p.test.ts"], two, three] }, ["scripts/unit-shards.json names src/p.test.ts 2 times (shards 1, 3)"]],
+    ["a group that is gone", { groups: withoutG2 }, [noGroup]],
+    ["a group that is gone from its shard too", { groups: withoutG2, shards: [one, ["src/b/m.test.ts"], three] }, [noGroup]],
+    ["a group that is emptied", { groups: { ...table.groups, g2: [] } }, [noGroup]],
+    ["a group whose files are all gone from disk", { groups: { ...table.groups, g2: ["gone/"] } }, []],
+    ["a gone name on two shards", { shards: [[...one, "old.test.ts"], two, [...three, "old.test.ts"]] }, []],
+    ["a group whose files are all gone, on no shard", { groups: { ...table.groups, g4: ["gone/"] } }, []],
+    ["a group on no shard", { groups: { ...table.groups, g4: ["src/b/three.test.ts"], g2: ["gone/"] } }, ["group g4 is on no shard in scripts/unit-shards.json"]],
+  ])("%s", (_name, over, problems) => {
+    const t = { ...table, ...over };
+    const stored = { groups: { ...t.groups, g3: ["gone/"] }, shards: t.shards.map((s, i) => (i === 2 ? [...s, "g3"] : s)) };
+    const r = storedTableProblems(generate(tree, stored, opts), stored, {});
+    expect(r.problems).toEqual(problems);
+    expect(r.warnings[0]).toMatch(/ takes the names out: gone\/.*\bg3\b/);
+  });
+});
+
 describe("check (the fan-in)", () => {
   const { links } = generate(tree, table, opts);
   const greenJunit = () =>
@@ -652,10 +683,10 @@ describe("rebalance", () => {
     expect(tableProblems(links, t)).toEqual([]);
   });
 
-  test("an unlisted file moves into a group, and one that opens the test database keeps a link of its own", () => {
-    const more: Tree = { ...big, allTestFiles: [...big.allTestFiles, "src/new/a.test.ts", "src/new/b.test.ts"], dbFiles: ["src/new/b.test.ts"] };
+  test("an unlisted file moves into a group; one that opens the test database and one that is part of another path keep a link of their own", () => {
+    const more: Tree = { ...big, allTestFiles: [...big.allTestFiles, "src/f.test.tsx", "src/new/a.test.ts", "src/new/b.test.ts", "src/new/c.test.ts", "src/new/c.test.tsx"], dbFiles: ["src/new/b.test.ts"] };
     const { table: t } = rebalance(more, start, timings, { pinned: [], excluded: [] });
-    expect(Object.values(t.groups).flat()).toContain("src/new/a.test.ts");
+    expect(Object.values(t.groups).flat().sort()).toEqual(["src/d/", "src/e.test.ts", "src/f.test.tsx", "src/g.test.ts", "src/new/a.test.ts", "src/new/c.test.tsx"]);
     const { links, problems } = generate(more, t, { pinned: [], excluded: [] });
     expect(problems).toEqual([]);
     expect(tableProblems(links, t)).toEqual([]);
@@ -742,6 +773,8 @@ interface RepoOptions {
   seconds?: Record<string, number>;
   files?: Record<string, string>;
   scripts?: Record<string, string>;
+  /** Files of `repoFiles` that are not there. */
+  gone?: string[];
 }
 type Ran = { code: number; out: string; err: string; links: string[] };
 
@@ -758,7 +791,7 @@ function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>)
     "scripts/unit-shards.json": JSON.stringify({ ...repoTable, ...o.table }),
     "scripts/unit-timings.json": JSON.stringify({ seconds: { ...repoSeconds, ...o.seconds } }),
     ...o.files,
-  });
+  }, o.gone);
   let runs = 0;
   return async (args, env = {}) => {
     const log = path.join(dir, `bun-${++runs}.log`);
@@ -803,61 +836,78 @@ describe("the command", () => {
     expect(three!.links).toContain("./more.test.ts");
   });
 
-  test.concurrent("a hand-written script, a group that names no file and two links with one junit file start nothing", async () => {
-    const [script, group, junitTwins] = await Promise.all([
-      repo({ scripts: { "test:db": "bun test src/db/" } })("run"),
-      repo({ table: { groups: { ...repoTable.groups, "unit-1": ["src/g1/", "src/gone.test.ts"] } } })("run"),
-      repo({ files: { "a/b.test.ts": "", "a_b.test.ts": "" } })("run --shard 1/3"),
-    ]);
+  test.concurrent("a hand-written script starts nothing; `a/b` and `a_b` each get a junit file", async () => {
+    const twins = repo({ files: { "a/b.test.ts": "", "a_b.test.ts": "" }, table: onShard(1, ["unit-1", "a/b.test.ts", "a_b.test.ts"]) });
+    const [script, shard] = await Promise.all([repo({ scripts: { "test:db": "bun test src/db/" } })("run"), twins("run --shard 1/3")]);
     expect(script).toMatchObject(refused);
     expect(script!.err).toContain("package.json's `test:db` must be");
-    expect(group).toMatchObject(refused);
-    expect(group!.err).toContain("group unit-1 names src/gone.test.ts, which is not a test file on disk");
-    expect(junitTwins).toMatchObject(refused);
-    expect(junitTwins!.err).toContain("share the junit file a_b.test.ts.xml");
+    expect(shard).toMatchObject({ code: 0, links: ["src/g1/", "./a_b.test.ts", "./a/b.test.ts"] });
+    expect(junitName("a/b.test.ts")).not.toBe(junitName("a_b.test.ts"));
   });
 
-  const { "unit-2": _, ...twoGroups } = repoTable.groups;
-  test.concurrent.each<[string, Partial<ShardTable>, string]>([
-    ["a fourth shard", { shards: [...repoTable.shards, ["unit-1"]] }, "scripts/unit-shards.json has 4 shards, not 3"],
-    ["a wrong link name", onShard(3, ["unit-3", ...PINNED.map(linkKey).map((k) => (k === "src/db/" ? "src/dbb/" : k))]), "scripts/unit-shards.json names src/dbb/ on shard 3, which is no link of the chain"],
-    ["a link on two shards", onShard(1, ["unit-1", "src/db/"]), "scripts/unit-shards.json names src/db/ 2 times (shards 1, 3)"],
-    ["a group that is gone", { groups: twoGroups }, "scripts/unit-shards.json names unit-2 on shard 2, which is no link of the chain"],
-    ["a group that is gone from its shard too", { groups: twoGroups, ...onShard(2, []) }, "shard 2 in scripts/unit-shards.json has no group"],
-    ["a group on no shard", { groups: { ...repoTable.groups, extra: ["side.test.ts"] } }, "group extra is on no shard in scripts/unit-shards.json"],
-  ])("a stored table with %s starts nothing and says so", async (_name, over, message) => {
-    const r = await repo({ table: over })("run");
+  test.concurrent("a stored table that lost a shard's groups starts nothing and says so", async () => {
+    const { "unit-2": _, ...groups } = repoTable.groups;
+    const r = await repo({ table: { groups } })("run");
     expect(r).toMatchObject(refused);
-    expect(r.err).toContain(message);
+    expect(r.err).toContain("shard 2 in scripts/unit-shards.json has no group");
   });
 
-  test.concurrent("a test file that is new, gone or renamed needs no edit in the table: a leftover name is one warning", async () => {
-    const command = repo({ files: { "new.test.ts": "" }, table: onShard(1, ["unit-1", "old.test.ts", "older.test.ts"]) });
-    const warning = "::warning::scripts/unit-shards.json names 2 test file(s) on a shard that are no link; `rebalance` drops them: old.test.ts, older.test.ts\n";
-    for (const r of await Promise.all([command("run --group db"), command("run --shard 1/3")])) {
-      expect(r.code).toBe(0);
-      expect(r.err).toContain(warning);
-      expect(r.err.split("::warning::")).toHaveLength(2);
+  /** What a deleted, renamed or moved file, a retired folder and a file that now must run alone leave behind, and the pin's file is gone too. */
+  const leftBehind = {
+    files: { "new.test.ts": "", "mocks.test.ts": `mock.${"module"}("x", () => ({}));\n` },
+    gone: ["src/bot/handler.test.ts", "src/hivemind/x.test.ts"],
+    table: {
+      groups: { ...repoTable.groups, "unit-1": ["src/g1/", "src/gone.test.ts", "retired/", "mocks.test.ts"], extra: [] },
+      shards: repoTable.shards.map((s, i) => [...s, ...[["old.test.ts", "src/dbb/"], ["extra"], []][i]!]),
+    },
+  };
+  const names = (line: string) => line.split(": ").at(-1)!.split(", ").sort();
+
+  test.concurrent("a name that stands for nothing stops neither a run nor a shard nor `check`: one line names those of the table, one those of `PINNED`; `check` takes every `--result`", async () => {
+    const command = repo(leftBehind);
+    const [run, one, check] = await Promise.all(["run --group unit", "run --shard 1/3", "check --junit none --result success --result failure --result cancelled"].map((a) => command(a)));
+    expect([run!.code, one!.code]).toEqual([0, 0]);
+    for (const line of ["::error::a unit shard finished failure\n", "::error::a unit shard finished cancelled\n"]) expect(check!.out).toContain(line);
+    expect([...run!.links].sort()).toEqual(["./new.test.ts", "./side.test.ts", "src/g1/", "src/g2/", "src/g3/"]);
+    // No junit file is there, so `check` names every link of the chain, once.
+    const pins = PINNED.map(linkKey).filter((k) => !["src/bot/handler.test.ts", "src/hivemind/"].includes(k));
+    expect([...check!.out.matchAll(/^::error::crash: link (\S+) /gm)].map((m) => m[1]!).sort()).toEqual(["mocks.test.ts", "new.test.ts", "side.test.ts", ...Object.keys(repoTable.groups), ...pins].sort());
+    for (const said of [run!.err, one!.err, check!.out]) {
+      const [table, pinned, ...rest] = said.split("\n").filter((l) => l.startsWith("::warning::"));
+      expect(table).toMatch(/^::warning::scripts\/unit-shards\.json holds 8 leftover name\(s\).*`rebalance` takes the names out: /);
+      expect(names(table!)).toEqual(["extra", "mocks.test.ts", "old.test.ts", "retired/", "src/bot/handler.test.ts", "src/dbb/", "src/gone.test.ts", "src/hivemind/"]);
+      expect(pinned).toMatch(/^::warning::`PINNED` in scripts\/test-chain\.ts holds 2 leftover name\(s\)/);
+      expect(names(pinned!)).toEqual(["src/bot/handler.test.ts", "src/hivemind/"]);
+      expect(rest).toEqual([]);
     }
   });
 
-  test.concurrent("files that lost their group run, and a warning names them; one that opens the database is meant to be alone", async () => {
-    const files = { "src/g2/b.test.ts": "", "own.test.ts": 'import "./src/test/setup-db.ts";\n' };
-    const r = await repo({ files, seconds: { "src/g2/b.test.ts": 1, "own.test.ts": 1 }, table: { groups: { ...repoTable.groups, "unit-2": ["src/g2/a.test.ts"] } } })("run --group unit");
+  test.concurrent("files the table names nowhere run, and a warning names them when they have a time, also one that opens the database", async () => {
+    const own = { "own.test.ts": 'import "./src/test/setup-db.ts";\n', "placed.test.ts": 'import "./src/test/setup-db.ts";\n' };
+    const lost = { files: { "src/g2/b.test.ts": "", ...own }, seconds: { "src/g2/b.test.ts": 1, "own.test.ts": 1, "placed.test.ts": 1 } };
+    const r = await repo({ ...lost, table: { groups: { ...repoTable.groups, "unit-2": ["src/g2/a.test.ts"] }, ...onShard(2, ["unit-2", "placed.test.ts"]) } })("run --group unit");
     expect(r.code).toBe(0);
     expect(r.links).toContain("./src/g2/b.test.ts");
-    expect(r.err).toMatch(/^::warning::1 test file\(s\) timed in scripts\/unit-timings\.json are in no group .*: src\/g2\/b\.test\.ts$/m);
+    expect(r.err).toMatch(/^::warning::2 test file\(s\) timed in scripts\/unit-timings\.json are named nowhere .*: own\.test\.ts, src\/g2\/b\.test\.ts$/m);
   });
 
-  test.concurrent("`run` and a shard say how many files git ignores; without git they start nothing", async () => {
+  test.concurrent("a JSON file with conflict marks in it is named, by `run`, `check` and `test:count`", async () => {
+    const broken = (file: string, script = "scripts/test-chain.ts") => repo({ files: { "scripts/count-tests.ts": source("scripts/count-tests.ts"), [file]: "<<<<<<< HEAD\n{}\n" }, script });
+    const table = "scripts/unit-shards.json";
+    const runs = [broken(table)("run"), broken(table)("check"), broken(table, "scripts/count-tests.ts")("--json"), broken("scripts/unit-timings.json")("run"), broken("package.json")("run")];
+    const said = (file: string) => `::error::${file}: JSON Parse error: Unrecognized token '<'\n`;
+    expect((await Promise.all(runs)).map((r) => [r.code, r.err])).toEqual([table, table, table, "scripts/unit-timings.json", "package.json"].map((f) => [1, said(f)]));
+  });
+
+  test.concurrent("`run` and a shard say how many files git ignores; without git nothing starts", async () => {
     const command = repo({ files: { ".gitignore": "out/\n", "out/a.test.ts": "", "out/b.test.ts": "" } });
-    for (const args of ["run --group db", "run --shard 1/3"]) {
-      const [said, noGit] = await Promise.all([command(args), command(args, { PATH: standIn })]);
+    const [run, shard, noGit] = await Promise.all([command("run --group db"), command("run --shard 1/3"), command("run --shard 1/3", { PATH: standIn })]);
+    for (const said of [run, shard]) {
       expect(said.code).toBe(0);
       expect(said.err).toContain("left out 2 test file(s) that git ignores; the first is out/a.test.ts");
-      expect(noGit).toMatchObject(refused);
-      expect(noGit.err).toContain("::error::could not ask git which test files it ignores");
     }
+    expect(noGit).toMatchObject(refused);
+    expect(noGit.err).toContain("::error::could not ask git which test files it ignores");
   });
 
   test.concurrent.each([
@@ -880,13 +930,19 @@ describe("the command", () => {
     expect(r.err).toContain(why);
   });
 
-  test.concurrent("`rebalance` names the files it moves into a shared process and says what to do with one that must run alone", async () => {
-    const command = repo({ files: { "new.test.ts": "", "own.test.ts": 'import "./src/test/setup-db.ts";\n' } });
+  test.concurrent("`rebalance` takes every leftover name out of the table, and names the files it moves into a shared process", async () => {
+    const files = { ...leftBehind.files, "own.test.ts": 'import "./src/test/setup-db.ts";\n', "x/src/g2/a.test.ts": "" };
+    const command = repo({ ...leftBehind, files, seconds: { "x/src/g2/a.test.ts": 40 } });
     const first = await command("rebalance");
     expect(first.code).toBe(0);
-    expect(first.out).toContain("moved 2 file(s) that ran alone into a group, where they share a process:\n  new.test.ts\n  side.test.ts\n");
+    expect(first.out).toContain("moved 3 file(s) that ran alone into a group, where they share a process:\n  new.test.ts\n  side.test.ts\n  x/src/g2/a.test.ts\n");
     expect(first.out).toMatch(/^if one of them must run alone, .*`PINNED`.*$/m);
     expect(first.out).not.toContain("own.test.ts");
+    const after = await command("run --group unit");
+    expect(after.code).toBe(0);
+    expect(after.err).not.toContain("unit-shards.json");
+    // Its path is part of `x/src/g2/a.test.ts`, so it has a link of its own; no other link has a `./`.
+    expect(after.links.filter((l) => l.includes("./"))).toEqual(["./src/g2/a.test.ts"]);
     const second = await command("rebalance");
     expect(second.code).toBe(0);
     expect(second.out).not.toMatch(/moved|PINNED/);
@@ -904,12 +960,6 @@ describe("the command", () => {
     expect(table).toEqual({ code: 1, out: "", err: "::error::scripts/unit-shards.json names src/db/ 2 times (shards 1, 3)\n", links: [] });
     expect([noGit.code, noGit.out]).toEqual([1, ""]);
     expect(noGit.err).toMatch(/^::error::could not ask git which test files it ignores .*\n$/);
-  });
-
-  test.concurrent("`check` takes every `--result`, and prints the stored table's warning", async () => {
-    const { out: r } = await repo({ table: onShard(1, ["unit-1", "old.test.ts"]) })("check --result success --result failure --result cancelled");
-    for (const line of ["::error::a unit shard finished failure", "::error::a unit shard finished cancelled"]) expect(r).toContain(line);
-    expect(r).toMatch(/^::warning::scripts\/unit-shards\.json names 1 test file\(s\).*: old\.test\.ts$/m);
   });
 });
 

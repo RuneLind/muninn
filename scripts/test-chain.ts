@@ -22,11 +22,15 @@
  * same way), `PINNED` (whole
  * links kept for other reasons), the groups in `scripts/unit-shards.json` and
  * `EXCLUDED`. A group keeps its directory arguments, so a new test file under one
- * joins it with no edit; a directory is written out file by file only when a file
- * under it belongs to another link. A file that none of them names runs as a link of
+ * joins it with no edit; a directory is written out file by file only when its name
+ * would also run a file of another link. A file that none of them names runs as a link of
  * its own, so a new test file never needs an edit here; `rebalance` moves such files
- * into the groups. A file argument gets a leading `./` when its bare form would run
- * another link's file too. `test` stays the serial list of exactly the processes CI runs, so
+ * into the groups. A name that stands for nothing any more is a warning, not an error.
+ *
+ * bun reads a bare argument as a part of the file path, and EVERY argument as an exact
+ * path, run in argument order, as soon as one starts with `./` (1.3.10). So only a link
+ * with one argument has a `./`, and a file whose path is part of another test file's
+ * (`twin`) never stands beside other arguments. `test` stays the serial list of exactly the processes CI runs, so
  * `bun run test` runs CI's file sets one after another and `mock-isolation.test.ts`
  * guards the partition CI really runs. A group changes only through `rebalance`,
  * because bun's file order depends on the set of files in a process
@@ -34,7 +38,7 @@
  *
  * The table places the links it names on a shard; any other link goes to the
  * least-loaded one (`placeLinks`), worked out from the checkout alone, so every
- * runner and the fan-in agree. A table that only a wrong edit or merge can give is
+ * runner and the fan-in agree. What only a wrong edit or merge of the table can give is
  * refused first (`storedTableProblems`).
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -177,7 +181,8 @@ export interface ShardTable {
 export interface ChainLink {
   key: string;
   args: string[];
-  kind: "group" | "pinned" | "mock" | "own" | "unlisted";
+  /** `twin`: alone because its path is part of another test file's. `unlisted`: nothing names it. */
+  kind: "group" | "pinned" | "mock" | "own" | "twin" | "unlisted";
 }
 
 export interface Tree {
@@ -196,6 +201,16 @@ export interface GenerateOptions {
   excluded?: readonly string[];
 }
 
+export interface Generated {
+  links: ChainLink[];
+  /** Non-empty when the inputs conflict. */
+  problems: string[];
+  /** Names in the table's groups that stand for no file the group can run. */
+  unused: string[];
+  /** The same for `PINNED`. */
+  unusedPins: string[];
+}
+
 export function linkKey(p: PinnedLink): string {
   return p.name ?? p.args.join(" ");
 }
@@ -203,20 +218,18 @@ export function linkKey(p: PinnedLink): string {
 /**
  * The chain's links from the tree and the table: groups first in table order,
  * then every other link by key. A file that no input names is a link of its own.
- * `problems` is non-empty when the inputs conflict.
  */
-export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = {}): { links: ChainLink[]; problems: string[] } {
-  const pinned = opts.pinned ?? PINNED;
+export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = {}): Generated {
   const excluded = excludedFiles(tree, opts.excluded);
-  const all = tree.allTestFiles;
-  const listed = new Set(all);
-  const ignored = new Set(tree.ignoredFiles ?? []);
-  const disk = [...all, ...ignored];
-  const missing = (f: string) => (ignored.has(f) ? "which git ignores" : "which is not a test file on disk");
-  const mock = new Set(tree.mockFiles.filter((f) => !excluded.has(f)));
-  const own = new Set((tree.ownProcessFiles ?? []).filter((f) => !excluded.has(f) && !mock.has(f)));
-  const alone = new Set([...mock, ...own]);
-  const why = (f: string) => (mock.has(f) ? "calls mock.module" : "needs a process of its own (ownProcessFiles)");
+  const all = tree.allTestFiles.filter((f) => !excluded.has(f));
+  // bun sees the ignored and the excluded files too.
+  const disk = [...tree.allTestFiles, ...(tree.ignoredFiles ?? [])];
+  const mock = new Set(tree.mockFiles);
+  const own = new Set(tree.ownProcessFiles ?? []);
+  const shareable = new Set(all.filter((f) => !mock.has(f) && !own.has(f)));
+  const isTwin = (f: string) => disk.some((other) => other !== f && other.includes(f));
+  const exact = (f: string) => (isTwin(f) ? `./${f}` : f);
+
   const problems: string[] = [];
   const owner = new Map<string, string>();
   const claim = (f: string, key: string) => {
@@ -224,89 +237,57 @@ export function generate(tree: Tree, table: ShardTable, opts: GenerateOptions = 
     if (prev !== undefined) problems.push(`${f} is in two links: ${prev} and ${key}`);
     else owner.set(f, key);
   };
+  const groups: ChainLink[] = [];
   const others: ChainLink[] = [];
 
-  for (const p of pinned) {
-    const key = linkKey(p);
-    const args = p.args.flatMap((a) => pinnedArg(a, disk, ignored, (f) => alone.has(f) || excluded.has(f)));
-    const files = [...new Set(args.flatMap((a) => (listed.has(a) ? [a] : expandLink([a], all))))];
-    if (files.length === 0) problems.push(`pinned link ${key} names no test file`);
-    for (const f of files) {
-      if (!listed.has(f)) problems.push(`pinned link ${key} names ${f}, ${missing(f)}`);
-      else if (excluded.has(f)) problems.push(`pinned link ${key} runs ${f}, which is excluded`);
-      else if (alone.has(f)) problems.push(`pinned link ${key} runs ${f}, which ${why(f)} and runs alone`);
-      else claim(f, key);
+  /** The link of a pin or a group, without the files `taken` by others. A name with no file left goes to `unused`, a twin to a link of its own. */
+  const addNamed = (key: string, names: readonly string[], kind: "pinned" | "group", taken: ReadonlySet<string>, unused: string[]) => {
+    let args: string[] = [];
+    for (const name of names) {
+      const isDir = name.endsWith("/");
+      const files = isDir ? [...shareable].filter((f) => f.startsWith(name) && !taken.has(f)) : shareable.has(name) ? [name] : [];
+      if (files.length === 0) unused.push(name);
+      for (const f of files) claim(f, key);
+      args.push(...(isDir && files.length > 0 && disk.filter((f) => f.includes(name)).length === files.length ? [name] : files));
     }
-    others.push({ key, args, kind: "pinned" });
-  }
-  for (const f of [...alone].sort()) {
-    if (owner.has(f)) continue; // already a problem above
-    claim(f, f);
-    others.push({ key: f, args: [f], kind: mock.has(f) ? "mock" : "own" });
-  }
-
-  // A file outside the groups is decided before any group expands a directory.
-  const elsewhere = new Set([...owner.keys(), ...excluded, ...ignored]);
-  const groups: ChainLink[] = [];
-  for (const [name, args] of Object.entries(table.groups)) {
-    const out: string[] = [];
-    for (const arg of args) {
-      if (arg.endsWith("/")) {
-        const under = expandLink([arg], disk);
-        if (!under.some((f) => listed.has(f))) problems.push(`group ${name} names ${arg}, which holds no test file`);
-        const kept = under.filter((f) => !elsewhere.has(f));
-        if (kept.length === under.length) {
-          out.push(arg);
-        } else {
-          out.push(...kept.sort());
-        }
-        for (const f of kept) claim(f, name);
-      } else if (!listed.has(arg)) {
-        problems.push(`group ${name} names ${arg}, ${missing(arg)}`);
-      } else if (alone.has(arg)) {
-        problems.push(`group ${name} names ${arg}, which ${why(arg)} and must run alone`);
-      } else if (excluded.has(arg)) {
-        problems.push(`group ${name} names ${arg}, which is excluded`);
-      } else {
-        claim(arg, name);
-        out.push(arg);
+    if (kind === "group" || args.length > 1) {
+      const twins = args.filter((a) => !a.endsWith("/") && isTwin(a));
+      args = args.filter((a) => !twins.includes(a));
+      for (const f of twins) {
+        owner.set(f, f);
+        others.push({ key: f, args: [`./${f}`], kind: "twin" });
       }
+    } else {
+      args = args.map((a) => (a.endsWith("/") ? a : exact(a)));
     }
-    if (out.length > 0) groups.push({ key: name, args: out, kind: "group" });
-  }
+    if (args.length > 0) (kind === "group" ? groups : others).push({ key, args, kind });
+  };
 
+  const unusedPins: string[] = [];
+  for (const p of opts.pinned ?? PINNED) addNamed(linkKey(p), p.args, "pinned", new Set(), unusedPins);
   for (const f of all) {
-    if (excluded.has(f) || owner.has(f)) continue;
+    if (shareable.has(f)) continue;
     claim(f, f);
-    others.push({ key: f, args: [`./${f}`], kind: "unlisted" });
+    others.push({ key: f, args: [exact(f)], kind: mock.has(f) ? "mock" : "own" });
   }
-
-  // bun reads a bare argument as a substring of the file path. Only an argument that would
-  // run another link's file is made exact, so the links the table names keep their arguments.
-  const onDisk = new Set(disk);
-  for (const l of [...groups, ...others]) {
-    const foreign = (f: string) => onDisk.has(f) && owner.get(f) !== l.key;
-    l.args = l.args.map((a) => (listed.has(a) && expandLink([a], disk).some((f) => f !== a && foreign(f)) ? `./${a}` : a));
-    for (const f of expandLink(l.args, disk).filter(foreign)) {
-      const where = owner.get(f) ?? (ignored.has(f) ? "ignored by git" : "EXCLUDED");
-      problems.push(`link ${l.key} also runs ${f} (in ${where}): name the link's files one by one, or move one of the two`);
-    }
+  // A file outside the groups is decided before any group expands a directory.
+  const elsewhere = new Set(owner.keys());
+  const unused: string[] = [];
+  for (const [name, args] of Object.entries(table.groups)) addNamed(name, args, "group", elsewhere, unused);
+  for (const f of all) {
+    if (owner.has(f)) continue;
+    claim(f, f);
+    others.push({ key: f, args: [`./${f}`], kind: isTwin(f) ? "twin" : "unlisted" });
   }
 
   others.sort((a, b) => a.key.localeCompare(b.key));
   const links = [...groups, ...others];
-  return { links, problems: [...problems, ...unlinkedProblems(links, tree, excluded)] };
-}
-
-/**
- * A pinned directory as the arguments that leave out what is not its own: a path
- * elsewhere that only contains the directory's name, or a file under it that git ignores.
- */
-function pinnedArg(arg: string, disk: readonly string[], ignored: ReadonlySet<string>, elsewhere: (f: string) => boolean): string[] {
-  if (!arg.endsWith("/")) return [arg];
-  const hits = expandLink([arg], disk);
-  if (hits.some((f) => f.startsWith(arg) && ignored.has(f))) return hits.filter((f) => f.startsWith(arg) && !ignored.has(f));
-  return hits.some((f) => !f.startsWith(arg) && (ignored.has(f) || elsewhere(f))) ? [`./${arg}`] : [arg];
+  // Two safety nets: only a fault in the code above can trip them.
+  const onDisk = new Set(disk);
+  for (const l of links) {
+    for (const f of expandLink(l.args, disk)) if (onDisk.has(f) && owner.get(f) !== l.key) problems.push(`link ${l.key} also runs ${f} (in ${owner.get(f) ?? "no link"})`);
+  }
+  return { links, problems: [...problems, ...unlinkedProblems(links, tree, excluded)], unused, unusedPins };
 }
 
 /** Read from the links themselves, not from what `generate` meant to do. */
@@ -325,7 +306,7 @@ export function chainGroup(link: ChainLink, tree: Tree): ChainGroup {
   if (link.kind === "group") return "unit";
   const db = new Set(tree.dbFiles ?? []);
   if (expandLink(link.args, tree.allTestFiles).some((f) => db.has(f))) return "db";
-  return link.kind === "unlisted" ? "unit" : "handlers";
+  return link.kind === "unlisted" || link.kind === "twin" ? "unit" : "handlers";
 }
 
 const TEST_DB_MODULES = ["src/test/setup-db.ts", "src/test/test-db-url.ts"];
@@ -358,40 +339,38 @@ export function chainScript(links: readonly ChainLink[]): string {
   return links.map((l) => `bun test ${l.args.join(" ")}`).join(" && ");
 }
 
-/** The file a link's junit report is written to. */
+/** The file a link's junit report is written to, another one for each key (`a/b` and `a_b`). */
 export function junitName(key: string): string {
-  return `${key.replace(/[^A-Za-z0-9._-]+/g, "_")}.xml`;
+  return `${encodeURIComponent(key)}.xml`;
 }
 
 const TABLE = "scripts/unit-shards.json";
 
 /**
- * What is wrong with the table as stored, read before `placeLinks` mends it. A new or a
- * removed test file is never an error: its leftover name is a warning, and so is a file
- * that has a time in `timings` but no longer a group.
+ * What is wrong with the table as stored, read before `placeLinks` mends it. An error is
+ * what would make the run wrong and only an edit by hand can cause. A name that stands for
+ * nothing is a warning, and so is a file that has a time in `timings` but is named nowhere.
  */
-export function storedTableProblems(links: readonly ChainLink[], table: ShardTable, tree: Tree, timings: Record<string, number>, total = SHARD_TOTAL): { problems: string[]; warnings: string[] } {
+export function storedTableProblems({ links, unused, unusedPins }: Generated, table: ShardTable, timings: Record<string, number>, total = SHARD_TOTAL): { problems: string[]; warnings: string[] } {
   const problems: string[] = [];
   const warnings: string[] = [];
   if (table.shards.length !== total) problems.push(`${TABLE} has ${table.shards.length} shards, not ${total}`);
-  const known = new Set([...links.map((l) => l.key), ...Object.keys(table.groups)]);
+  // An emptied group counts as gone. One whose files are all gone from disk does not: deleting files is no error.
+  const groups = new Set(Object.keys(table.groups).filter((g) => table.groups[g]!.length > 0));
+  const known = new Set(links.map((l) => l.key));
   const shardsOf = new Map<string, number[]>();
   table.shards.forEach((keys, i) => {
     for (const k of keys) shardsOf.set(k, [...(shardsOf.get(k) ?? []), i + 1]);
-    if (!keys.some((k) => Object.hasOwn(table.groups, k))) problems.push(`shard ${i + 1} in ${TABLE} has no group`);
+    if (!keys.some((k) => groups.has(k))) problems.push(`shard ${i + 1} in ${TABLE} has no group`);
   });
-  for (const g of Object.keys(table.groups)) if (!shardsOf.has(g)) problems.push(`group ${g} is on no shard in ${TABLE}`);
-  const leftover: string[] = [];
-  for (const [k, on] of shardsOf) {
-    if (on.length > 1) problems.push(`${TABLE} names ${k} ${on.length} times (shards ${on.join(", ")})`);
-    if (known.has(k)) continue;
-    if (BUN_TEST_FILE.test(k)) leftover.push(k);
-    else problems.push(`${TABLE} names ${k} on shard ${on[0]}, which is no link of the chain`);
-  }
-  if (leftover.length > 0) warnings.push(`${TABLE} names ${leftover.length} test file(s) on a shard that are no link; \`rebalance\` drops them: ${leftover.join(", ")}`);
-  const db = new Set(tree.dbFiles ?? []);
-  const lost = links.filter((l) => l.kind === "unlisted" && !db.has(l.key) && typeof timings[l.key] === "number").map((l) => l.key);
-  if (lost.length > 0) warnings.push(`${lost.length} test file(s) timed in scripts/unit-timings.json are in no group and run one process each; if ${TABLE} did not lose them by mistake, \`rebalance\` gives them a group: ${lost.join(", ")}`);
+  for (const g of groups) if (known.has(g) && !shardsOf.has(g)) problems.push(`group ${g} is on no shard in ${TABLE}`);
+  for (const [k, on] of shardsOf) if (known.has(k) && on.length > 1) problems.push(`${TABLE} names ${k} ${on.length} times (shards ${on.join(", ")})`);
+
+  const left = [...new Set([...unused, ...[...shardsOf.keys(), ...Object.keys(table.groups)].filter((k) => !known.has(k))])];
+  if (left.length > 0) warnings.push(`${TABLE} holds ${left.length} leftover name(s): gone, ignored by git, excluded, or a file that must run alone now. Every test file still runs, and \`rebalance\` takes the names out: ${left.join(", ")}`);
+  if (unusedPins.length > 0) warnings.push(`\`PINNED\` in scripts/test-chain.ts holds ${unusedPins.length} leftover name(s): gone, ignored by git, excluded, or a file that runs alone without it. Every test file still runs, and the names can go: ${unusedPins.join(", ")}`);
+  const lost = links.filter((l) => l.kind === "unlisted" && !shardsOf.has(l.key) && typeof timings[l.key] === "number").map((l) => l.key);
+  if (lost.length > 0) warnings.push(`${lost.length} test file(s) timed in scripts/unit-timings.json are named nowhere in ${TABLE} and run one process each; if it did not lose them by mistake, \`rebalance\` gives them a group, or a place on a shard when they open the test database: ${lost.join(", ")}`);
   return { problems, warnings };
 }
 
@@ -410,12 +389,6 @@ export function tableProblems(links: readonly ChainLink[], table: ShardTable, to
     else if (on.length > 1) problems.push(`link ${l.key} is assigned ${on.length} times (shards ${on.join(", ")})`);
   }
   for (const k of seen.keys()) if (!keys.has(k)) problems.push(`the table names ${k}, which is not a link of the chain`);
-  const names = new Map<string, string>();
-  for (const l of links) {
-    const n = junitName(l.key);
-    if (names.has(n)) problems.push(`links ${names.get(n)} and ${l.key} share the junit file ${n}`);
-    names.set(n, l.key);
-  }
   return problems;
 }
 
@@ -459,17 +432,18 @@ export function linkCost(tree: Tree, timings: Record<string, number>): (l: { arg
 
 /**
  * Regroup the group arguments onto `total` shards by measured time: every group
- * argument (a directory stays whole), every unlisted file that opens no database
- * and every other link is packed longest first onto the least-loaded shard, and
- * the arguments and files that land on shard k become group `unit-k`.
+ * argument (a directory stays whole) that still stands for something, every unlisted
+ * file that opens no database and every other link is packed longest first onto the
+ * least-loaded shard, and the arguments and files that land on shard k become group `unit-k`.
  */
 export function rebalance(tree: Tree, table: ShardTable, timings: Record<string, number>, opts: GenerateOptions = {}, total = SHARD_TOTAL): { table: ShardTable; loads: number[] } {
-  const { links } = generate(tree, table, opts);
+  const { links, unused } = generate(tree, table, opts);
   const db = new Set(tree.dbFiles ?? []);
   const joins = (l: ChainLink) => l.kind === "unlisted" && !db.has(l.key);
   const groupFiles = new Set(links.filter((l) => l.kind === "group" || joins(l)).flatMap((l) => expandLink(l.args, tree.allTestFiles)));
   const fallback = median(Object.values(timings));
-  const units = [...new Set([...Object.values(table.groups).flat(), ...links.filter(joins).map((l) => l.key)])];
+  const out = new Set([...unused, ...links.filter((l) => l.kind === "twin").map((l) => l.key)]);
+  const units = [...new Set([...Object.values(table.groups).flat(), ...links.filter(joins).map((l) => l.key)])].filter((u) => !out.has(u));
   type Item = { key: string; cost: number; unit: boolean };
   const items: Item[] = [
     ...units.map((u) => ({
@@ -731,17 +705,27 @@ export function readTree(root = ROOT): Tree {
   };
 }
 
+/** A JSON file of the repo; a parse error names the file, as after a merge that left its conflict marks in. */
+function readJson<T>(file: string): T {
+  const text = readFileSync(file, "utf8");
+  try {
+    return JSON.parse(text) as T;
+  } catch (e) {
+    throw new Error(`${path.relative(ROOT, file)}: ${(e as Error).message}`);
+  }
+}
+
 export function readTable(): ShardTable {
-  return JSON.parse(readFileSync(SHARDS_PATH, "utf8")) as ShardTable;
+  return readJson<ShardTable>(SHARDS_PATH);
 }
 
 export function readTimings(): Record<string, number> {
   if (!existsSync(TIMINGS_PATH)) return {};
-  return (JSON.parse(readFileSync(TIMINGS_PATH, "utf8")) as { seconds: Record<string, number> }).seconds;
+  return readJson<{ seconds: Record<string, number> }>(TIMINGS_PATH).seconds;
 }
 
 function packageScripts(): Record<string, string> {
-  return (JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+  return readJson<{ scripts: Record<string, string> }>(path.join(ROOT, "package.json")).scripts;
 }
 
 /** What is wrong with the scripts that run the chain: each must be its `RUN_SCRIPTS` constant. */
@@ -756,9 +740,10 @@ export function loadChain(): { tree: Tree; table: ShardTable; links: ChainLink[]
   const tree = readTree();
   const stored = readTable();
   const timings = readTimings();
-  const { links, problems } = generate(tree, stored);
-  const ofTable = storedTableProblems(links, stored, tree, timings);
-  problems.push(...ofTable.problems, ...scriptProblems(packageScripts()));
+  const generated = generate(tree, stored);
+  const { links } = generated;
+  const ofTable = storedTableProblems(generated, stored, timings);
+  const problems = [...generated.problems, ...ofTable.problems, ...scriptProblems(packageScripts())];
   if (problems.length > 0) throw new Error(problems.join("\n"));
   return { tree, table: placeLinks(links, stored, tree, timings), links, warnings: ofTable.warnings };
 }
