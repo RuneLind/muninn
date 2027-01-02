@@ -27,7 +27,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { openPostgres } from "../db/postgres-connection.ts";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
-import { check, ignoredNote, junitName, linkCost, loadChain, readTimings, SHARD_TOTAL, type ChainLink, type CheckInput, type CheckResult } from "./test-chain.ts";
+import { check, junitName, linkCost, loadChain, readTimings, sayNotes, SHARD_TOTAL, type ChainLink, type CheckInput, type CheckResult } from "./test-chain.ts";
 
 const ROOT = path.join(import.meta.dir, "..");
 const OUT_DIR = path.join(ROOT, ".test-par");
@@ -193,9 +193,9 @@ interface LinkRun {
 
 async function cmdRun(jobs: number): Promise<number> {
   const t0 = performance.now();
-  const { tree, table, links } = loadChain();
-  const note = ignoredNote(tree);
-  if (note) console.log(note);
+  const chain = loadChain();
+  const { tree, table, links } = chain;
+  sayNotes(chain);
   const timings = readTimings();
   const cost = linkCost(tree, timings);
   const order = parOrder(links, cost);

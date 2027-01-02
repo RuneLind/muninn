@@ -34,7 +34,8 @@
  *
  * The table places the links it names on a shard; any other link goes to the
  * least-loaded one (`placeLinks`), worked out from the checkout alone, so every
- * runner and the fan-in agree.
+ * runner and the fan-in agree. A table that only a wrong edit or merge can give is
+ * refused first (`storedTableProblems`).
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -362,7 +363,39 @@ export function junitName(key: string): string {
   return `${key.replace(/[^A-Za-z0-9._-]+/g, "_")}.xml`;
 }
 
-/** Every link on exactly one shard, and the table names only links of the chain. Read after `placeLinks`. */
+const TABLE = "scripts/unit-shards.json";
+
+/**
+ * What is wrong with the table as stored, read before `placeLinks` mends it. A new or a
+ * removed test file is never an error: its leftover name is a warning, and so is a file
+ * that has a time in `timings` but no longer a group.
+ */
+export function storedTableProblems(links: readonly ChainLink[], table: ShardTable, tree: Tree, timings: Record<string, number>, total = SHARD_TOTAL): { problems: string[]; warnings: string[] } {
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  if (table.shards.length !== total) problems.push(`${TABLE} has ${table.shards.length} shards, not ${total}`);
+  const known = new Set([...links.map((l) => l.key), ...Object.keys(table.groups)]);
+  const shardsOf = new Map<string, number[]>();
+  table.shards.forEach((keys, i) => {
+    for (const k of keys) shardsOf.set(k, [...(shardsOf.get(k) ?? []), i + 1]);
+    if (!keys.some((k) => Object.hasOwn(table.groups, k))) problems.push(`shard ${i + 1} in ${TABLE} has no group`);
+  });
+  for (const g of Object.keys(table.groups)) if (!shardsOf.has(g)) problems.push(`group ${g} is on no shard in ${TABLE}`);
+  const leftover: string[] = [];
+  for (const [k, on] of shardsOf) {
+    if (on.length > 1) problems.push(`${TABLE} names ${k} ${on.length} times (shards ${on.join(", ")})`);
+    if (known.has(k)) continue;
+    if (BUN_TEST_FILE.test(k)) leftover.push(k);
+    else problems.push(`${TABLE} names ${k} on shard ${on[0]}, which is no link of the chain`);
+  }
+  if (leftover.length > 0) warnings.push(`${TABLE} names ${leftover.length} test file(s) on a shard that are no link; \`rebalance\` drops them: ${leftover.join(", ")}`);
+  const db = new Set(tree.dbFiles ?? []);
+  const lost = links.filter((l) => l.kind === "unlisted" && !db.has(l.key) && typeof timings[l.key] === "number").map((l) => l.key);
+  if (lost.length > 0) warnings.push(`${lost.length} test file(s) timed in scripts/unit-timings.json are in no group and run one process each; if ${TABLE} did not lose them by mistake, \`rebalance\` gives them a group: ${lost.join(", ")}`);
+  return { problems, warnings };
+}
+
+/** Every link on exactly one shard, and the table names only links of the chain. Read after `placeLinks`; `storedTableProblems` reads the table before it. */
 export function tableProblems(links: readonly ChainLink[], table: ShardTable, total = SHARD_TOTAL): string[] {
   const problems: string[] = [];
   if (table.shards.length !== total) problems.push(`the table has ${table.shards.length} shards, not ${total}`);
@@ -718,14 +751,16 @@ export function scriptProblems(scripts: Record<string, string>): string[] {
     .map(([name, want]) => `package.json's \`${name}\` must be \`${want}\`: the links are worked out when it runs (scripts/test-chain.ts)`);
 }
 
-/** The links, refusing when package.json's scripts do not run them, and the table with each link on a shard. */
-export function loadChain(): { tree: Tree; table: ShardTable; links: ChainLink[] } {
+/** The links, refusing when package.json's scripts do not run them or the stored table is wrong, and the table with each link on a shard. */
+export function loadChain(): { tree: Tree; table: ShardTable; links: ChainLink[]; warnings: string[] } {
   const tree = readTree();
   const stored = readTable();
+  const timings = readTimings();
   const { links, problems } = generate(tree, stored);
-  problems.push(...scriptProblems(packageScripts()));
+  const ofTable = storedTableProblems(links, stored, tree, timings);
+  problems.push(...ofTable.problems, ...scriptProblems(packageScripts()));
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  return { tree, table: placeLinks(links, stored, tree, readTimings()), links };
+  return { tree, table: placeLinks(links, stored, tree, timings), links, warnings: ofTable.warnings };
 }
 
 /** package.json's scripts with the chain's four written out as the `bun test` links they run, for the readers of the `test*` chains. */
@@ -734,8 +769,8 @@ export function expandedScripts({ tree, links } = loadChain()): Record<string, s
   return { ...packageScripts(), test: chainScript(links), "test:unit": of("unit"), "test:db": of("db"), "test:handlers": of("handlers") };
 }
 
-function parseShard(arg: string | undefined): { index: number; total: number } {
-  const m = arg?.match(/^(\d+)\/(\d+)$/);
+function parseShard(arg: string): { index: number; total: number } {
+  const m = arg.match(/^(\d+)\/(\d+)$/);
   if (!m) throw new Error(`--shard takes <i>/<n>, got ${arg}`);
   const index = Number(m[1]);
   const total = Number(m[2]);
@@ -744,11 +779,23 @@ function parseShard(arg: string | undefined): { index: number; total: number } {
   return { index, total };
 }
 
-function flag(argv: string[], name: string): string[] {
-  const out: string[] = [];
-  argv.forEach((a, i) => {
-    if (a === name && argv[i + 1] !== undefined) out.push(argv[i + 1]!);
-  });
+/**
+ * A command's `<flag> <value>` arguments. Refused, with what the command takes: any other
+ * argument, a flag with no value, and one given twice unless it is in `many`.
+ */
+export function parseFlags(takes: string, argv: readonly string[], once: readonly string[], many: readonly string[] = []): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const refuse = (why: string): never => {
+    throw new Error(`${takes}, got "${argv.join(" ")}": ${why}`);
+  };
+  for (let i = 0; i < argv.length; i += 2) {
+    const name = argv[i]!;
+    const value = argv[i + 1];
+    if (!once.includes(name) && !many.includes(name)) refuse(`it does not take ${name || "an empty argument"}`);
+    if (value === undefined || value.startsWith("--")) refuse(`${name} has no value`);
+    if (out[name] && !many.includes(name)) refuse(`${name} is given twice`);
+    (out[name] ??= []).push(value!);
+  }
   return out;
 }
 
@@ -872,22 +919,27 @@ export function parseGroup(argv: readonly string[]): ChainGroup | undefined {
   return group;
 }
 
-function sayIgnored(tree: Tree): void {
+/** What a run says before it starts: the files git ignores, and the stored table's warnings. */
+export function sayNotes({ tree, warnings }: { tree: Tree; warnings: readonly string[] }): void {
   const note = ignoredNote(tree);
   if (note) console.error(note);
+  for (const w of warnings) console.error(`::warning::${w}`);
 }
 
 async function cmdRun(argv: string[]): Promise<number> {
   if (!argv.includes("--shard")) {
     const group = parseGroup(argv);
-    const { tree, links } = loadChain();
-    sayIgnored(tree);
+    const chain = loadChain();
+    const { tree, links } = chain;
+    sayNotes(chain);
     return await runSerial(group ? links.filter((l) => chainGroup(l, tree) === group) : links);
   }
-  const { index, total } = parseShard(flag(argv, "--shard")[0]);
-  const junitDir = path.resolve(ROOT, flag(argv, "--junit")[0] ?? DEFAULT_JUNIT_DIR);
-  const { tree, table, links } = loadChain();
-  sayIgnored(tree);
+  const flags = parseFlags("run --shard <i>/<n> takes only --junit <dir> beside it", argv, ["--shard", "--junit"]);
+  const { index, total } = parseShard(flags["--shard"]![0]!);
+  const junitDir = path.resolve(ROOT, flags["--junit"]?.[0] ?? DEFAULT_JUNIT_DIR);
+  const chain = loadChain();
+  const { tree, table, links } = chain;
+  sayNotes(chain);
   const tp = tableProblems(links, table, total);
   if (tp.length > 0) throw new Error(tp.join("\n"));
   mkdirSync(junitDir, { recursive: true });
@@ -912,24 +964,25 @@ async function cmdRun(argv: string[]): Promise<number> {
 }
 
 async function cmdCheck(argv: string[]): Promise<number> {
-  const junitDir = path.resolve(ROOT, flag(argv, "--junit")[0] ?? DEFAULT_JUNIT_DIR);
-  const shardArg = flag(argv, "--shard")[0];
-  const shards = shardArg ? [parseShard(shardArg).index] : Array.from({ length: SHARD_TOTAL }, (_, i) => i + 1);
-  const { tree, table, links } = loadChain();
+  const flags = parseFlags("check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", argv, ["--junit", "--shard"], ["--result"]);
+  const junitDir = path.resolve(ROOT, flags["--junit"]?.[0] ?? DEFAULT_JUNIT_DIR);
+  const shardArg = flags["--shard"]?.[0];
+  const shards = shardArg !== undefined ? [parseShard(shardArg).index] : Array.from({ length: SHARD_TOTAL }, (_, i) => i + 1);
+  const { tree, table, links, warnings: ofTable } = loadChain();
   const junit = new Map<string, string>();
   if (existsSync(junitDir)) {
     for (const f of new Bun.Glob("*.xml").scanSync({ cwd: junitDir })) junit.set(f, readFileSync(path.join(junitDir, f), "utf8"));
   }
-  const { problems, warnings, ran } = check({ links, table, tree, junit, shards, results: flag(argv, "--result"), timings: readTimings() });
+  const { problems, warnings, ran } = check({ links, table, tree, junit, shards, results: flags["--result"] ?? [], timings: readTimings() });
   console.log(`${ran} files ran once across shard(s) ${shards.join(", ")} (${junit.size} junit files)`);
-  for (const w of warnings) console.log(`::warning::${w}`);
+  for (const w of [...ofTable, ...warnings]) console.log(`::warning::${w}`);
   for (const p of problems) console.log(`::error::${p}`);
   return problems.length === 0 ? 0 : 1;
 }
 
 async function cmdChanged(argv: string[]): Promise<number> {
   const base = argv[0];
-  if (!base) throw new Error("changed takes a base ref, e.g. origin/main");
+  if (!base || base.startsWith("-") || argv.length > 1) throw new Error(`changed takes one base ref, e.g. origin/main, got "${argv.join(" ")}"`);
   const { tree, links } = loadChain();
   const chainFiles = new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)));
   const diff = Bun.spawnSync(["git", "diff", "--name-only", "--diff-filter=d", `${base}...HEAD`], { cwd: ROOT });
@@ -993,7 +1046,8 @@ export async function timeRefreshFiles(files: readonly string[], time: (f: strin
   return runs;
 }
 
-async function cmdRefresh(): Promise<number> {
+async function cmdRefresh(argv: string[]): Promise<number> {
+  parseFlags("refresh takes no argument", argv, []);
   const { tree, links } = loadChain();
   const files = [...new Set(links.flatMap((l) => expandLink(l.args, tree.allTestFiles)))].sort();
   const { seconds, failed, timedOut } = refreshTimings(await timeRefreshFiles(files));
@@ -1006,7 +1060,8 @@ async function cmdRefresh(): Promise<number> {
   return failed.length + timedOut.length === 0 ? 0 : 1;
 }
 
-async function cmdRebalance(): Promise<number> {
+async function cmdRebalance(argv: string[]): Promise<number> {
+  parseFlags("rebalance takes no argument", argv, []);
   const tree = readTree();
   const { table, loads } = rebalance(tree, readTable(), readTimings());
   const { links, problems } = generate(tree, table);
@@ -1023,8 +1078,8 @@ async function main(argv: string[]): Promise<number> {
     if (cmd === "run") return await cmdRun(rest);
     if (cmd === "check") return await cmdCheck(rest);
     if (cmd === "changed") return await cmdChanged(rest);
-    if (cmd === "refresh") return await cmdRefresh();
-    if (cmd === "rebalance") return await cmdRebalance();
+    if (cmd === "refresh") return await cmdRefresh(rest);
+    if (cmd === "rebalance") return await cmdRebalance(rest);
   } catch (e) {
     console.error(`::error::${(e as Error).message}`);
     return 1;

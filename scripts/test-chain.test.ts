@@ -6,6 +6,7 @@ import {
   EXCLUDED,
   NO_TESTS_EXEMPT,
   PINNED,
+  RUN_SCRIPTS,
   SHARD_TOTAL,
   aloneArgv,
   chainGroup,
@@ -701,7 +702,181 @@ describe("the changed-file step", () => {
   });
 });
 
-// The tests that wait run side by side: this file has a 10 s bar of its own (`changed`).
+// From here to `timeAlone's kill` the tests that wait run side by side: this file has a 10 s bar of its own (`changed`).
+/**
+ * The real command in a small repo, with a stand-in `bun` first on PATH that logs its
+ * arguments, writes the junit file it is asked for and exits `FAIL_CODE` for a link that
+ * names `FAIL_ON`. `side.test.ts` is in no group, so it is a link of its own.
+ */
+const STAND_IN = `#!/bin/sh
+echo "$*" >> "$BUN_LOG"
+for a in "$@"; do case "$a" in --reporter-outfile=*) : > "\${a#--reporter-outfile=}" ;; esac; done
+case "$*" in *"\${FAIL_ON:-no such link}"*) exit "$FAIL_CODE" ;; esac
+`;
+const source = (f: string) => readFileSync(path.join(ROOT, f), "utf8");
+const pinFiles = PINNED.flatMap((p) => p.args).map((a) => (a.endsWith("/") ? `${a}x.test.ts` : a));
+const repoTable: ShardTable = {
+  groups: { "unit-1": ["src/g1/"], "unit-2": ["src/g2/"], "unit-3": ["src/g3/"] },
+  shards: [["unit-1"], ["unit-2"], ["unit-3", ...PINNED.map(linkKey)]],
+};
+const repoSeconds: Record<string, number> = { ...Object.fromEntries(pinFiles.map((f) => [f, 0])), "src/g1/a.test.ts": 100, "src/g2/a.test.ts": 50, "src/g3/a.test.ts": 10 };
+const repoFiles: Record<string, string> = {
+  "scripts/test-chain.ts": source("scripts/test-chain.ts"),
+  "src/test/mock-isolation.ts": source("src/test/mock-isolation.ts"),
+  ...Object.fromEntries(["src/g1/a.test.ts", "src/g2/a.test.ts", "src/g3/a.test.ts", "side.test.ts", ...pinFiles].map((f) => [f, ""])),
+  "src/db/x.test.ts": 'import "../test/setup-db.ts";\n',
+};
+
+interface RepoOptions {
+  table?: Partial<ShardTable>;
+  seconds?: Record<string, number>;
+  files?: Record<string, string>;
+  scripts?: Record<string, string>;
+}
+type Ran = { code: number; out: string; err: string; links: string[] };
+
+/** One stand-in for every repo: macOS checks each new program file at its first start. */
+const standIn = testTempDirSync(path.join(tmpdir(), "chain-bin-"));
+writeFileSync(path.join(standIn, "bun"), STAND_IN);
+chmodSync(path.join(standIn, "bun"), 0o755);
+
+/** Such a repo; the function it returns runs `bun scripts/test-chain.ts <args>` there. `links` is what the stand-in was started with, junit flags left out. */
+function repo(o: RepoOptions = {}): (args: string, env?: Record<string, string>) => Promise<Ran> {
+  const dir = fixtureTree({
+    ...repoFiles,
+    "package.json": JSON.stringify({ scripts: { ...RUN_SCRIPTS, ...o.scripts } }),
+    "scripts/unit-shards.json": JSON.stringify({ ...repoTable, ...o.table }),
+    "scripts/unit-timings.json": JSON.stringify({ seconds: { ...repoSeconds, ...o.seconds } }),
+    ...o.files,
+  });
+  let runs = 0;
+  return async (args, env = {}) => {
+    const log = path.join(dir, `bun-${++runs}.log`);
+    const PATH = `${standIn}:${path.dirname(Bun.which("git")!)}`;
+    const argv = [process.execPath, "--no-env-file", "scripts/test-chain.ts", ...args.split(" ")];
+    const proc = Bun.spawn(argv, { cwd: dir, env: { PATH, HOME: dir, BUN_LOG: log, ...env }, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const lines = existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
+    return { code, out, err, links: lines.map((l) => l.replace(/^test /, "").replace(/--reporter\S* /g, "")) };
+  };
+}
+const plainRepo = repo();
+const refused = { code: 1, links: [] as string[] };
+const onShard = (i: number, keys: string[]) => ({ shards: repoTable.shards.map((s, j) => (j === i - 1 ? keys : s)) });
+
+describe("the command", () => {
+  test.concurrent("`run` starts every link once and exits 0; `--group` starts only that group's", async () => {
+    const [all, unit, db, handlers] = await Promise.all(["run", "run --group unit", "run --group db", "run --group handlers"].map((a) => plainRepo(a)));
+    expect(all!.code).toBe(0);
+    expect(all!.err).not.toContain("::");
+    expect([...all!.links].sort()).toEqual(["src/g1/", "src/g2/", "src/g3/", "./side.test.ts", ...PINNED.map((p) => p.args.join(" "))].sort());
+    expect(unit!.links).toEqual(["src/g1/", "src/g2/", "src/g3/", "./side.test.ts"]);
+    expect(db!.links).toEqual(["src/db/"]);
+    expect([...unit!.links, ...db!.links, ...handlers!.links].sort()).toEqual([...all!.links].sort());
+  });
+
+  test.concurrent("`run` stops at the first link that fails, with its exit code; a shard runs on and exits 1", async () => {
+    const env = { FAIL_ON: "src/g2/", FAIL_CODE: "7" };
+    const [run, shard] = await Promise.all([plainRepo("run", env), repo({ files: { "late.test.ts": "" }, table: onShard(2, ["unit-2", "late.test.ts"]) })("run --shard 2/3", env)]);
+    expect([run.code, run.links]).toEqual([7, ["src/g1/", "src/g2/"]]);
+    expect([shard.code, shard.links]).toEqual([1, ["src/g2/", "./late.test.ts"]]);
+  });
+
+  test.concurrent("the three shards start the whole chain, and a link the table does not name goes where the timings leave most room", async () => {
+    const command = repo({ files: { "more.test.ts": "" }, seconds: { "more.test.ts": 60 } });
+    const [all, one, two, three] = await Promise.all(["run", "run --shard 1/3", "run --shard 2/3", "run --shard 3/3"].map((a) => command(a)));
+    for (const r of [one, two, three]) expect(r!.code).toBe(0);
+    expect([...one!.links, ...two!.links, ...three!.links].sort()).toEqual([...all!.links].sort());
+    // Shard loads are 100, 50 and 10 s: `more` takes the third to 70 s, so `side` goes to the second.
+    expect(one!.links).toEqual(["src/g1/"]);
+    expect(two!.links).toEqual(["src/g2/", "./side.test.ts"]);
+    expect(three!.links).toContain("./more.test.ts");
+  });
+
+  test.concurrent("a hand-written script, a group that names no file and two links with one junit file start nothing", async () => {
+    const [script, group, junitTwins] = await Promise.all([
+      repo({ scripts: { "test:db": "bun test src/db/" } })("run"),
+      repo({ table: { groups: { ...repoTable.groups, "unit-1": ["src/g1/", "src/gone.test.ts"] } } })("run"),
+      repo({ files: { "a/b.test.ts": "", "a_b.test.ts": "" } })("run --shard 1/3"),
+    ]);
+    expect(script).toMatchObject(refused);
+    expect(script!.err).toContain("package.json's `test:db` must be");
+    expect(group).toMatchObject(refused);
+    expect(group!.err).toContain("group unit-1 names src/gone.test.ts, which is not a test file on disk");
+    expect(junitTwins).toMatchObject(refused);
+    expect(junitTwins!.err).toContain("share the junit file a_b.test.ts.xml");
+  });
+
+  const { "unit-2": _, ...twoGroups } = repoTable.groups;
+  test.concurrent.each<[string, Partial<ShardTable>, string]>([
+    ["a fourth shard", { shards: [...repoTable.shards, ["unit-1"]] }, "scripts/unit-shards.json has 4 shards, not 3"],
+    ["a wrong link name", onShard(3, ["unit-3", ...PINNED.map(linkKey).map((k) => (k === "src/db/" ? "src/dbb/" : k))]), "scripts/unit-shards.json names src/dbb/ on shard 3, which is no link of the chain"],
+    ["a link on two shards", onShard(1, ["unit-1", "src/db/"]), "scripts/unit-shards.json names src/db/ 2 times (shards 1, 3)"],
+    ["a group that is gone", { groups: twoGroups }, "scripts/unit-shards.json names unit-2 on shard 2, which is no link of the chain"],
+    ["a group that is gone from its shard too", { groups: twoGroups, ...onShard(2, []) }, "shard 2 in scripts/unit-shards.json has no group"],
+    ["a group on no shard", { groups: { ...repoTable.groups, extra: ["side.test.ts"] } }, "group extra is on no shard in scripts/unit-shards.json"],
+  ])("a stored table with %s starts nothing and says so", async (_name, over, message) => {
+    const r = await repo({ table: over })("run");
+    expect(r).toMatchObject(refused);
+    expect(r.err).toContain(message);
+  });
+
+  test.concurrent("a test file that is new, gone or renamed needs no edit in the table: a leftover name is one warning", async () => {
+    const command = repo({ files: { "new.test.ts": "" }, table: onShard(1, ["unit-1", "old.test.ts", "older.test.ts"]) });
+    const warning = "::warning::scripts/unit-shards.json names 2 test file(s) on a shard that are no link; `rebalance` drops them: old.test.ts, older.test.ts\n";
+    for (const r of await Promise.all([command("run --group db"), command("run --shard 1/3")])) {
+      expect(r.code).toBe(0);
+      expect(r.err).toContain(warning);
+      expect(r.err.split("::warning::")).toHaveLength(2);
+    }
+  });
+
+  test.concurrent("files that lost their group run, and a warning names them; one that opens the database is meant to be alone", async () => {
+    const files = { "src/g2/b.test.ts": "", "own.test.ts": 'import "./src/test/setup-db.ts";\n' };
+    const r = await repo({ files, seconds: { "src/g2/b.test.ts": 1, "own.test.ts": 1 }, table: { groups: { ...repoTable.groups, "unit-2": ["src/g2/a.test.ts"] } } })("run --group unit");
+    expect(r.code).toBe(0);
+    expect(r.links).toContain("./src/g2/b.test.ts");
+    expect(r.err).toMatch(/^::warning::1 test file\(s\) timed in scripts\/unit-timings\.json are in no group .*: src\/g2\/b\.test\.ts$/m);
+  });
+
+  test.concurrent("`run` and a shard say how many files git ignores; without git they start nothing", async () => {
+    const command = repo({ files: { ".gitignore": "out/\n", "out/a.test.ts": "", "out/b.test.ts": "" } });
+    for (const args of ["run --group db", "run --shard 1/3"]) {
+      const [said, noGit] = await Promise.all([command(args), command(args, { PATH: standIn })]);
+      expect(said.code).toBe(0);
+      expect(said.err).toContain("left out 2 test file(s) that git ignores; the first is out/a.test.ts");
+      expect(noGit).toMatchObject(refused);
+      expect(noGit.err).toContain("::error::could not ask git which test files it ignores");
+    }
+  });
+
+  test.concurrent.each([
+    ["run --group db --shard 1/3", "run --shard <i>/<n> takes only --junit <dir> beside it", "it does not take --group"],
+    ["run --shard 1/3 side.test.ts", "run --shard <i>/<n> takes only --junit <dir> beside it", "it does not take side.test.ts"],
+    ["run --shard 1/3 --shard 2/3", "run --shard <i>/<n> takes only --junit <dir> beside it", "--shard is given twice"],
+    ["run --shard 1/3 --junit", "run --shard <i>/<n> takes only --junit <dir> beside it", "--junit has no value"],
+    ["run --shard --junit j", "run --shard <i>/<n> takes only --junit <dir> beside it", "--shard has no value"],
+    ["check --result success --result", "check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", "--result has no value"],
+    ["check --junit a --junit b", "check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", "--junit is given twice"],
+    ["check junit", "check takes --junit <dir>, --shard <i>/<n> and any number of --result <r>", "it does not take junit"],
+    ["changed main side.test.ts", "changed takes one base ref", "main side.test.ts"],
+    ["refresh side.test.ts", "refresh takes no argument", "it does not take side.test.ts"],
+    ["rebalance --dry", "rebalance takes no argument", "it does not take --dry"],
+  ])("`%s` is refused in one line that says what it takes", async (args, takes, why) => {
+    const r = await plainRepo(args);
+    expect(r).toMatchObject(refused);
+    expect(r.err.trimEnd().split("\n")).toHaveLength(1);
+    expect(r.err).toContain(`::error::${takes}`);
+    expect(r.err).toContain(why);
+  });
+
+  test.concurrent("`check` takes every `--result`, and prints the stored table's warning", async () => {
+    const { out: r } = await repo({ table: onShard(1, ["unit-1", "old.test.ts"]) })("check --result success --result failure --result cancelled");
+    for (const line of ["::error::a unit shard finished failure", "::error::a unit shard finished cancelled"]) expect(r).toContain(line);
+    expect(r).toMatch(/^::warning::scripts\/unit-shards\.json names 1 test file\(s\).*: old\.test\.ts$/m);
+  });
+});
+
 describe("timeAlone", () => {
   // A grandchild that inherits the pipes keeps them open after its parent dies.
   const fixture = (body: string) => {
