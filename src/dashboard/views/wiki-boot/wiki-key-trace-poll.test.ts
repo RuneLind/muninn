@@ -474,10 +474,11 @@ test("B4 a read a send aborted does not count: 5 failures, a read in flight, «S
 
 // ── C. Read ordering × send state (defect 1) ────────────────────────────────
 
-/** The first read held; «Summarize» clicked: the stale read and the send. */
+/** The first read failed and the next one is held; «Summarize» clicked: the stale read and the send. */
 async function sendOverStaleRead(): Promise<{ card: HTMLElement; stale: HeldRead; post: HeldPost }> {
   const card = await openCard();
-  const stale = reads[0]!;
+  await reads[0]!.answer("throw");
+  const stale = await nextRead();
   summarize(card).click();
   await settle();
   expect(posts.length).toBe(1);
@@ -538,7 +539,7 @@ for (const end of SEND_ENDS) {
       expect(answers(card).at(-1)).toContain(end.answer!);
       expect(note(card)).toBeNull();
       expect(pending()).toEqual([]);
-      expect(reads.length).toBe(1);
+      expect(reads.length).toBe(2);
       expect(actionable(card)).toBe("follow");
       expect(stale.signal?.aborted).toBe(true);
     });
@@ -566,10 +567,10 @@ for (const sa of STALE_ANSWERS) {
 test("C3 a send refused 409 busy: the stale read is superseded, the read after the send applies", async () => {
   const { card, stale, post } = await sendOverStaleRead();
   await post.refuse(409, { error: "busy", reason: "busy" });
-  expect(reads.length).toBe(2);
+  expect(reads.length).toBe(3);
   await stale.answer(gone());
   expect(note(card)).toBeNull();
-  await reads[1]!.answer(running());
+  await reads[2]!.answer(running());
   expect(states(card)).toEqual(["running"]);
   expect(pending()).toEqual([1500]);
   await (await nextRead()).answer(done());
@@ -591,6 +592,37 @@ test("C4 a send while a retry is pending: the timer is cleared, no read runs dur
   expect(reads.length).toBe(1);
   expect(pending()).toEqual([]);
   expect(states(card)).toEqual(["done"]);
+});
+
+// ── C5–C7. «Summarize» before the card knows whether the key has a thread ───
+
+test("C5 a click before the first read is back sends nothing; the read shows the finished thread, and no summary is paid for", async () => {
+  const card = await openCard();
+  expect(summarize(card).disabled).toBe(true);
+  summarize(card).click();
+  await settle();
+  await reads[0]!.answer(done());
+  expect(posts.length).toBe(0);
+  expect(states(card)).toEqual(["done"]);
+  expect(actionable(card)).toBe("follow");
+});
+
+test("C6 a first read with no thread gives «Summarize», and its click sends", async () => {
+  const card = await openCard();
+  await reads[0]!.answer(gone());
+  expect(actionable(card)).toBe("summarize");
+  summarize(card).click();
+  await settle();
+  expect(posts.length).toBe(1);
+});
+
+test("C7 a first read that lands while the card is not live leaves «Summarize» on when the card comes back", async () => {
+  const card = await openCard();
+  menuRel = "plans/harbour.mdx";
+  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-article">Harbour.</div>`;
+  expect(inlineCardLive(card)).toBe(false);
+  await reads[0]!.answer(gone());
+  expect(summarize(card).disabled).toBe(false);
 });
 
 // ── D. Card state ───────────────────────────────────────────────────────────
@@ -775,6 +807,10 @@ test("R3 a pick in the who box resets a Trace card of the same bot: its old thre
     expect(states(card)).toEqual([]);
     expect(reads.length).toBe(2);
     expect(readUrls.at(-1)!.searchParams.get("userId")).toBe("rune");
+    // Whether the picked user has a thread is not known until that read is back.
+    expect(summarize(card).disabled).toBe(true);
+    await reads[1]!.answer(gone());
+    expect(actionable(card)).toBe("summarize");
   } finally {
     pageRead = null;
     localStorage.clear();

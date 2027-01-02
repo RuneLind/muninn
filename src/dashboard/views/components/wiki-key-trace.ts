@@ -42,7 +42,8 @@
  *   a newer read and the card's drop each stop the reads before them
  *   (`stopReads`: the timer cleared, the read in flight aborted), and a read
  *   applies nothing once aborted, so no answer older than a send lands
- *   after it.
+ *   after it. «Summarize» is off until the first read has come back, so it
+ *   never pays for a summary the key already has.
  */
 
 import { copyText } from "./copy-path.ts";
@@ -122,6 +123,9 @@ interface TraceState {
   pollCtl: AbortController | null;
   /** Failed reads in a row since the last read that worked or the last send (`tracePollStep`). */
   pollFailures: number;
+  /** A read has come back, with any answer, since the card opened or its user
+   *  changed: «Summarize» is off until then. */
+  looked: boolean;
   dropped: boolean;
 }
 
@@ -180,7 +184,7 @@ function paintTurns(st: TraceState): void {
   if (sum) sum.hidden = started;
   const follow = st.card.querySelector<HTMLFormElement>(".wiki-trace-follow");
   if (follow) follow.hidden = !started || running;
-  for (const b of Array.from(st.card.querySelectorAll<HTMLButtonElement>("[data-trace-summarize], .wiki-trace-follow button"))) b.disabled = st.busy;
+  for (const b of Array.from(st.card.querySelectorAll<HTMLButtonElement>("[data-trace-summarize], .wiki-trace-follow button"))) b.disabled = st.busy || (b === sum && !st.looked);
   syncTraceSend(st.card, st.busy);
 }
 
@@ -238,6 +242,11 @@ async function loadThread(st: TraceState): Promise<void> {
     read = { kind: "unreachable" };
   }
   if (st.pollCtl === ctl) st.pollCtl = null;
+  // Also for a card that is not live now: it can come back, and reads no more then.
+  if (!ctl.signal.aborted && !st.looked) {
+    st.looked = true;
+    if (!thread) paintTurns(st);
+  }
   // Superseded (a send, a newer read) or dropped: the answer is older than the card's state.
   if (ctl.signal.aborted || !live(st)) return;
   if (readUser) {
@@ -388,7 +397,7 @@ export function openTrace(key: string, range: Range | null): HTMLElement | null 
   });
   if (!card) return null;
   card.setAttribute("data-trace-key", key);
-  const state: TraceState = (st = { key, wiki: d.wiki(), card, turns: [], discussionId: null, userId: null, userListed: false, busy: false, ctl: null, poll: null, pollCtl: null, pollFailures: 0, dropped: false });
+  const state: TraceState = (st = { key, wiki: d.wiki(), card, turns: [], discussionId: null, userId: null, userListed: false, busy: false, ctl: null, poll: null, pollCtl: null, pollFailures: 0, looked: false, dropped: false });
   openTraces.add(state);
   traces.set(card, state);
   void (async () => {
@@ -505,7 +514,7 @@ export function initKeyTrace(d: KeyTraceDeps): void {
     live: (bot) => ofBot(bot).some((st) => st.busy || st.turns.some((t) => t.state === "running")),
     reset: (bot) => {
       for (const st of ofBot(bot)) {
-        Object.assign(st, { discussionId: null, userId: null, userListed: false, turns: [] });
+        Object.assign(st, { discussionId: null, userId: null, userListed: false, turns: [], looked: false });
         paintTurns(st);
         void loadThread(st);
       }
