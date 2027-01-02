@@ -462,7 +462,7 @@ test("K1: a render of the same page puts the Trace card back with its follow-up 
 test("K2: «Summarize» refused busy shows the key's running turn, with no «Summarize» or follow-up box, and picks up its answer; a reopened card does the same", async ({ page }) => {
   const key = "DEMO-20";
   await openPage(page);
-  // «Summarize» is drawn before the card's first read is back. A read that finds the turn below hides it before the click.
+  // «Summarize» is off until the card's first read is back. The turn below is written after that read, or the read would show it.
   const firstRead = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/wiki/discuss/thread" && new URL(r.url()).searchParams.get("traceKey") === key);
   await traceFromPeek(page, key);
   const card = traceCard(page);
