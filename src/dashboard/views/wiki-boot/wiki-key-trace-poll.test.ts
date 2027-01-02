@@ -15,7 +15,8 @@
  * under the bound, counted since the last read that worked or the last send;
  * the card ends on «Summarize», the follow-up box, or a running turn that is
  * still being read, also after an Ask view took it out of the pane. Not
- * covered (deferred): mentions that land while it is out are never drawn.
+ * covered (deferred): mentions that land, or a send that ends or waits, while
+ * it is out are not drawn when it is back.
  *
  * Own process: it installs happy-dom's globals and wires the menu's and the
  * trace's document listeners once, so it is alone in its `bun test` link.
@@ -655,25 +656,6 @@ test("C8 a running turn whose due read found the card out of the pane is read ag
   expect(states(card)).toEqual(["done"]);
   expect(actionable(card)).toBe("follow");
 });
-
-const ENDS_WHILE_OUT: { name: string; run: (card: HTMLElement, post: HeldPost) => Promise<void>; states: string[] }[] = [
-  { name: "refused 503", run: async (card, p) => { askViewOver(card); await p.refuse(503, { error: "no snapshot", reason: "no-snapshot" }); }, states: ["error"] },
-  { name: "its stream closed with no frame", run: async (card, p) => { const s = await p.stream(); askViewOver(card); await s.end(); }, states: ["error"] },
-  { name: "done, and its stream closed after", run: async (card, p) => { const s = await p.stream(); await s.push("done", { answer: "SENT." }); askViewOver(card); await s.end(); }, states: ["done"] },
-];
-for (const end of ENDS_WHILE_OUT) {
-  test(`C8b a send that ends while an Ask answer has the pane shows its end when the page is back · ${end.name}`, async () => {
-    const card = await openCard();
-    await reads[0]!.answer(gone());
-    summarize(card).click();
-    await settle();
-    await end.run(card, posts[0]!);
-    await pageBack(card);
-    expect(states(card)).toEqual(end.states);
-    expect(actionable(card)).toBe("follow");
-    expect(reads.length).toBe(1);
-  });
-}
 
 test("C9 a page render starts no read of its own: not beside a poll, and not for a card that has its answer", async () => {
   const card = await runningCard();

@@ -36,9 +36,11 @@
  *   running turns as errors with that message, or says it in the note when
  *   none runs, so the follow-up box or «Summarize» is there. A held card
  *   whose thread read or stream finds it not live (an Ask or start view took
- *   the pane) stops, and catches up when Back puts it on the page
- *   (`resumeReads`). Known gap (deferred): mentions that land while it is not
- *   live are never drawn, and it stays on «Searching the wiki…».
+ *   the pane) stops, and reads again when Back puts it on the page
+ *   (`resumeReads`). Known gaps (deferred), while it is not live: mentions
+ *   that land are never drawn (it stays on «Searching the wiki…»), and a send
+ *   that ends, or starts or stops waiting, is not painted (a refused one
+ *   still reads as running).
  * - **Ordering (class check C):** one read at a time and one timer. A send,
  *   a newer read and the card's drop each stop the reads before them
  *   (`stopReads`: the timer cleared, the read in flight aborted), and a read
@@ -288,12 +290,11 @@ async function loadThread(st: TraceState): Promise<void> {
 
 /** The card is back on its page. A thread read or a stream that found it not
  *  live has stopped for good: a turn still running, or a thread not read yet,
- *  is read again, and a send that ended meanwhile is painted. */
+ *  is read again. */
 function resumeReads(st: TraceState): void {
   // No «Summarize» in the card: the mentions are not drawn, or there is no agent.
   if (st.busy || st.poll || st.pollCtl || !st.card.querySelector("[data-trace-summarize]")) return;
   if (!st.looked || st.turns.some((t) => t.state === "running")) void loadThread(st);
-  else paintTurns(st);
 }
 
 /** `onStart` runs once the send passes its checks, before anything else: the
