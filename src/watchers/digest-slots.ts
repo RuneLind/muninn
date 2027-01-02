@@ -14,6 +14,13 @@ export function knownTimeZone(timeZone: string): string {
   }
 }
 
+/** Writes a time as "10 Jun 08:00" on that zone's clock. */
+export function shortDateTime(timeZone: string): (at: number) => string {
+  const date = new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" });
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return (at) => `${date.format(at)} ${clock.format(at)}`;
+}
+
 interface LocalDate {
   year: number;
   month: number; // 1-12

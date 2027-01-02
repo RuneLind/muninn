@@ -4,12 +4,12 @@ import { runFailure, type FailedSpan, type RunFailure } from "../tracing/run-out
 
 // The work-unit child spans a scheduler tick mints directly under its root
 // (src/scheduler/runner.ts): task:<type>, watcher:<type>, goal_reminders,
-// goal_checkins and alert_digests. Three sites must agree on this set — getRecentTraces' `u`
+// goal_checkins, alert_digests and failure_alerts. Three sites must agree on this set — getRecentTraces' `u`
 // naming lateral, its name filter, and getTraceFilterOptions' union — so it
 // lives here once and composes in as a postgres.js sql`` fragment. All three
 // sites alias the traces table as `us` so the fragment drops in unchanged.
 const workUnitNamePredicate = (sql: ReturnType<typeof getDb>) =>
-  sql`(us.name LIKE 'watcher:%' OR us.name LIKE 'task:%' OR us.name IN ('goal_reminders', 'goal_checkins', 'alert_digests'))`;
+  sql`(us.name LIKE 'watcher:%' OR us.name LIKE 'task:%' OR us.name IN ('goal_reminders', 'goal_checkins', 'alert_digests', 'failure_alerts'))`;
 
 // A run is the root `t`; it counts as failed when any of its spans ended in an error. The /traces
 // number and its list of failed runs both use these two, so they cannot disagree.

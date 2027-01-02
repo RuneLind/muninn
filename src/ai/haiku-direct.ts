@@ -18,6 +18,7 @@ import { resolveCopilotModelId } from "./connectors/copilot-model-id.ts";
 import { resolveAgentCwd } from "./agent-cwd.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
 import { allEnded, runsOn, untilAborted } from "../utils/abort.ts";
+import { answerText } from "../utils/answer-text.ts";
 import { withoutProviderText } from "./failure.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
@@ -604,9 +605,9 @@ export interface HaikuMessageUsage {
 }
 
 export interface HaikuMessageResult {
-  /** Trimmed model text, or the caller's `fallback` if the whole router chain threw. */
+  /** Trimmed model text, or the caller's `fallback` if the whole router chain threw or the answer was blank. */
   text: string;
-  /** Usage when a real result was produced; `null` when the fallback was returned. */
+  /** What the call used, a blank answer's too; `null` when the router threw. */
   usage: HaikuMessageUsage | null;
 }
 
@@ -626,6 +627,8 @@ export interface HaikuMessageResult {
  * meta stays empty on failure and no connector/model is fabricated. Pass `tracer`
  * to tie the `haiku_usage` row back to the request trace (the backends' own
  * `trackUsage` reads `opts.tracer?.traceId`).
+ *
+ * A blank answer (`answerText`) gives the `fallback` too, with its usage: the call was paid.
  */
 export async function callHaikuMessageWithFallback(
   prompt: string,
@@ -634,8 +637,10 @@ export async function callHaikuMessageWithFallback(
 ): Promise<HaikuMessageResult> {
   try {
     const haiku = await callHaikuWithFallback(prompt, opts);
+    const blank = answerText(haiku.result) === "";
+    if (blank) log.warn("haiku-router message call gave a blank answer, returning fallback text", { botName: opts.botName ?? "haiku", source: opts.source });
     return {
-      text: haiku.result.trim(),
+      text: blank ? fallback : haiku.result.trim(),
       usage: {
         model: haiku.model,
         inputTokens: haiku.inputTokens,

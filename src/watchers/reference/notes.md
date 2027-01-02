@@ -426,7 +426,7 @@ The dashboard "Run" button sets `force_next_run = true` in the DB. The next sche
 
 ### What is written after a send
 
-Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A Slack failure is only logged. A failed save also lets the run go on, so the activity row, the ids and the coverage are written and the alert is not sent again, and then ends it as failed: run health, the "Watcher failing" alert and the trace see it. The exception is a run that sent nothing because of quiet hours: its `messages` row is all the user gets, so a failed save fails it at once and its ids stay off the row. A goal message works the same way: its stamp is written after the send, and a failed stamp or save makes its trace an error.
+Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A Slack failure is only logged. A failed save also lets the run go on, so the activity row, the ids and the coverage are written and the alert is not sent again, and then ends it as failed: run health, the "Watcher failing" alert and the trace see it. The exception is a run that sent nothing because of quiet hours: its `messages` row is all the user gets, so a failed save fails it at once and its ids stay off the row. A goal message and a scheduled task work the same way: the stamp, or the task's next time, is written right after the send, and a failed write or save makes the trace an error. A write that failed is tried again at the next tick without a send (`unstamped` in `goal-runner.ts` and `task-executor.ts`), unless the owner has edited the row or the task's next time has come.
 
 `doneIds` is what the run would have on the row at any moment; every write starts from it, the one in the failure path too. When a write fails, `unwrittenIds` keeps the ids in this process, and the watcher's next run counts them as known and writes them. A restart in between loses them, and then the alert goes out once more.
 
@@ -892,7 +892,7 @@ under **`source:health`**, so there is no migration.
     `withWatcherTimeout` rejection or a transient Telegram error after that write swallows
     the alert **and** the record of it, silencing the source for another full window. The
     runner writes `last_notified_ids` only *after* a successful send or a hold, so an undelivered
-    alert is simply re-emitted next run.
+    alert is simply re-emitted next run. (A run that failed as a whole: see Run-level health.)
   - **The id (`healthAlertId`) must be stable within an episode and distinct across
     episodes**: `watcher-health:<watcher>:<key>:<lastOkAt|never>:<nagBucket>`. Keying on
     `consecutive` alone (the first cut) produced a **byte-identical id for a second wedge**
@@ -984,11 +984,26 @@ type, off the runner's `catch`:
   watcher still writes one row per failure; each failure resets the streak, so each
   is genuinely a new episode.
 - **Delivery** (`deliverFailureAlerts`) is Telegram-only, records only the ids it
-  actually SENT (a quiet-hours hold or a Telegram error leaves the id unrecorded, so
-  it re-emits next run), goes through `sendTelegramMarkdown`, so a long error text is split and never refused
+  actually SENT, goes through `sendTelegramMarkdown`, so a long error text is split and never refused
   for its length, and saves the message under source **`watcher:health`** —
   still inside `PROACTIVE_SOURCE_PREFIXES`, but no longer indistinguishable from a
   real email digest inside the prompt's bounded alerts block.
+- **An alert that did not get out waits** (`waitingAlerts`, `retryFailureAlerts`): after a
+  Telegram error or a quiet-hours hold it is kept in memory, one per watcher, and every
+  scheduler tick tries it, in a step `failure_alerts` before the watchers. It follows no
+  digest slot. Before, a daily row waited a day and an hourly row that worked again never told.
+  - It is sent outside the owner's quiet hours, and after the time a 429 asks for. No answer,
+    429 and 5xx are tried without a limit; any other error counts, and the fifth gives the alert
+    up with one error line (`readSendError` in `send-error.ts`, the digests' rule too). No
+    answer can mean that Telegram did take it, so it can come twice. A watcher that fails again
+    after its alert was given up starts a new one.
+  - The late message ends with the time of the failure, and with the time the watcher last
+    worked when that is later. The activity row says «escalated late».
+  - When the watcher fails again meanwhile, the waiting alert takes the newest text and the tick
+    sends it. A new episode's alert replaces it, is tried at once, and keeps the 429's wait.
+  - Dropped when the watcher is deleted or switched off, and by a restart.
+  - The id goes on the row with `addNotifiedIds`, which appends in one statement, and stays in
+    `unwrittenIds` until a run has written it: a run under way read the row without it.
 - **`handleWatcherFailure` is the whole path in one call and NEVER throws** — the run
   already failed and the catch must still advance `last_run_at`.
 - **Every DB seam is a parameter, not a module mock.** A `mock.module` test here

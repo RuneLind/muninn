@@ -173,6 +173,7 @@ mock.module("./connectors/copilot-sdk.ts", () => ({
 const {
   callHaikuDirect,
   callHaikuViaCopilot,
+  callHaikuMessageWithFallback,
   callHaikuWithFallback,
   HaikuCliUnavailableError,
   resolveBackend,
@@ -507,6 +508,21 @@ describe("callHaikuWithFallback dispatch", () => {
     expect(result.backend).toBe("cli");
     expect(copilotCalls).toHaveLength(1);
     expect(spawnCalls).toHaveLength(1);
+  });
+});
+
+describe("callHaikuMessageWithFallback", () => {
+  const ask = (content: string) => {
+    copilotResponseContent = content;
+    return callHaikuMessageWithFallback("hi", "Ready text", { source: "test", connector: "copilot-sdk" });
+  };
+
+  test.each(["", "  \n", "\u200b", "```\n```", "```markdown\n\n```"])("a blank answer (%j) gives the ready text and keeps its usage", async (content) => {
+    expect(await ask(content)).toEqual({ text: "Ready text", usage: expect.objectContaining({ inputTokens: 7, outputTokens: 3, backend: "copilot" }) });
+  });
+
+  test("an answer in a code fence is kept as it is", async () => {
+    expect((await ask("```\nStretch now\n```\n")).text).toBe("```\nStretch now\n```");
   });
 });
 

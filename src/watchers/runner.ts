@@ -1,7 +1,7 @@
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
-import { getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess, recordNotifiedIds } from "../db/watchers.ts";
+import { addNotifiedIds, getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess, recordNotifiedIds } from "../db/watchers.ts";
 import { inQuietHours, isQuietHours } from "./quiet-hours.ts";
 import { isScheduledTimeDue, osloSlotMs, setTimeOf } from "./schedule.ts";
 import { computeWatcherTimeoutMs, TICK_TIMEOUT_MS } from "./timeout.ts";
@@ -15,7 +15,7 @@ import { checkWikiCommitter } from "./wiki-committer.ts";
 import { checkConsolidationGardener } from "./consolidation-gardener.ts";
 import { checkYouTubeDiscovery } from "./youtube-discovery.ts";
 import { shouldSkipWikiDraftingRun } from "./wiki-drafting.ts";
-import { markRunHealth, handleWatcherFailure } from "./run-health.ts";
+import { markRunHealth, handleWatcherFailure, retryFailureAlerts, type RetryResult } from "./run-health.ts";
 import { HEALTH_ALERT_SOURCE } from "./source-health.ts";
 import { alertRoute, digestSlots, itemMode } from "./alert-route.ts";
 import { X_ITEM_ID_PREFIX } from "./digest-items.ts";
@@ -438,6 +438,20 @@ async function writeIds(watcherId: string, ids: string[], write: (ids: string[])
   unwrittenIds.set(watcherId, [...newest, ...others()]);
   await write(newest);
   unwrittenIds.set(watcherId, others());
+}
+
+/** Send the bot's failure alerts that wait, and record them as a run does. */
+export function sendWaitingFailureAlerts(api: Api, botName: string): Promise<RetryResult> {
+  return retryFailureAlerts(api, botName, async (watcherId, ids) => {
+    // Known until a later run has written them: one under way read the row without them, and
+    // its own write takes them off again.
+    unwrittenIds.set(watcherId, [...(unwrittenIds.get(watcherId) ?? []), ...ids]);
+    try {
+      await addNotifiedIds(watcherId, ids);
+    } catch (err) {
+      log.error("A late failure alert is not recorded yet: {error}", { botName, watcherId, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 }
 
 /** Extract proper nouns: ALL-CAPS words, mid-sentence capitalized words, long numbers */
@@ -907,7 +921,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // DELIVERED — folded into the rolling window with the same slice the success
       // path uses, so an escalation the user has been sent is not re-sent hourly
       // for the rest of the episode.
-      const deliveredIds = await handleWatcherFailure(api, watcher, tag, errText, quietHours);
+      const deliveredIds = await handleWatcherFailure(api, withUnwrittenIds(watcher), tag, errText, quietHours);
 
       // Still advance lastRunAt on failure to prevent retry storms
       try {

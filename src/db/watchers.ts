@@ -105,6 +105,12 @@ export async function recordNotifiedIds(id: string, notifiedIds: string[]): Prom
   await sql`UPDATE watchers SET last_notified_ids = ${sql.json(notifiedIds)} WHERE id = ${id}`;
 }
 
+/** Add ids to a row outside a run, in one statement: a run under way may write the row at the same time. */
+export async function addNotifiedIds(id: string, ids: string[]): Promise<void> {
+  const sql = getDb();
+  await sql`UPDATE watchers SET last_notified_ids = COALESCE(last_notified_ids, '[]'::jsonb) || ${sql.json(ids)} WHERE id = ${id}`;
+}
+
 /**
  * Advance the "this checker last covered the window up to here" watermark.
  *

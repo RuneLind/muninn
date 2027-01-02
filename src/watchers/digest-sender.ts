@@ -9,7 +9,7 @@
  *
  * A step can take minutes, so the time is read again before each send and after each refusal.
  */
-import { GrammyError, HttpError, type Api } from "grammy";
+import type { Api } from "grammy";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import type { BotConfig } from "../bots/config.ts";
 import {
@@ -37,17 +37,16 @@ import type { UserSettings } from "../types.ts";
 import { buildAlertDigest, digestHeading, type AlertDigest, type DigestStory } from "./alert-digest.ts";
 import { digestSlots } from "./alert-route.ts";
 import { sendBestSave } from "./best-save.ts";
-import { briefingFollows, knownTimeZone, latestSlot, startOfLocalDay } from "./digest-slots.ts";
+import { briefingFollows, knownTimeZone, latestSlot, shortDateTime, startOfLocalDay } from "./digest-slots.ts";
 import { findStories, hasStory, type EarlierLine, type Embed } from "./digest-stories.ts";
 import { saveProactive } from "./proactive-row.ts";
 import { inQuietHours } from "./quiet-hours.ts";
+import { MAX_ATTEMPTS, readSendError, type SendAnswer } from "./send-error.ts";
 
 const log = getLog("watchers", "digest");
 
 /** Longer than grammY's 500 s request timeout, for a claim and for a notice's reservation. */
 const SEND_GIVE_UP_MS = 10 * 60_000;
-/** Refusals by Telegram, or errors of our own, before a digest or a notice is given up. */
-const MAX_ATTEMPTS = 5;
 /** Digest steps that may try a failing write again: about an hour, or half of that when another owner
  *  of the bot has work every minute. Then it is given up. */
 const MAX_WRITE_ROUNDS = 60;
@@ -282,9 +281,7 @@ const toldRows = new Set<number>();
 
 /** One line per failed digest: its rows share `failedAt`. */
 export function failureNotice(rows: readonly FailedAlert[], timeZone: string): string {
-  const date = new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" });
-  const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const when = (at: number) => `${date.format(at)} ${clock.format(at)}`;
+  const when = shortDateTime(timeZone);
   const digests = [...Map.groupBy(rows, (r) => r.failedAt)].sort(([a], [b]) => a - b);
   return [
     "⚠️ **Alerts not delivered**",
@@ -298,20 +295,6 @@ export function failureNotice(rows: readonly FailedAlert[], timeZone: string): s
       }\nLast error: \`${error}\``;
     }),
   ].join("\n\n");
-}
-
-interface SendAnswer {
-  counts: boolean;
-  /** Epoch ms, when Telegram asked for a wait. */
-  retryAt: number | null;
-}
-
-/** No answer, 429 and 5xx say nothing about the message, so they are retried without limit. */
-function readSendError(err: unknown, answeredAt: number): SendAnswer {
-  if (err instanceof HttpError) return { counts: false, retryAt: null };
-  if (!(err instanceof GrammyError)) return { counts: true, retryAt: null };
-  const wait = err.parameters?.retry_after;
-  return { counts: err.error_code !== 429 && err.error_code < 500, retryAt: wait ? answeredAt + wait * 1000 : null };
 }
 
 function pushActivity(type: "system" | "error", text: string, botName: string, userId: string): void {

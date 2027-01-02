@@ -6,8 +6,9 @@ import {
   getGoalsNeedingCheckin,
 } from "../db/goals.ts";
 import { getTasksDueNow } from "../db/scheduled-tasks.ts";
-import { runWatchers, getDueWatchers } from "../watchers/runner.ts";
+import { runWatchers, getDueWatchers, sendWaitingFailureAlerts } from "../watchers/runner.ts";
 import { hasDigestWork, sendDueDigests } from "../watchers/digest-sender.ts";
+import { hasFailureAlertsDue } from "../watchers/run-health.ts";
 import { TICK_TIMEOUT_MS } from "../watchers/timeout.ts";
 import { Tracer } from "../tracing/index.ts";
 import { runScheduledTasksFromList } from "./task-executor.ts";
@@ -116,8 +117,9 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   const staleGoals = await getGoalsNeedingCheckin(3, botName, waitingCheckins());
   const dueWatchers = await getDueWatchers(botName);
   const digestWork = await hasDigestWork(botConfig);
+  const failureAlerts = await hasFailureAlertsDue(botName);
   const hasWork =
-    dueTasks.length > 0 || goalReminders.length > 0 || staleGoals.length > 0 || dueWatchers.length > 0 || digestWork;
+    dueTasks.length > 0 || goalReminders.length > 0 || staleGoals.length > 0 || dueWatchers.length > 0 || digestWork || failureAlerts;
 
   // Only create a trace if something will actually run
   let t: Tracer | undefined;
@@ -159,11 +161,19 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
       t?.end("alert_digests", { ...result }, result.failed > 0 ? "error" : "ok");
     }
 
-    // 5. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after a
-    //    digest step: it can take minutes, and a later tick may have run those watchers meanwhile.
-    await runWatchers(api, botConfig, t?.context, digestWork ? await getDueWatchers(botName) : dueWatchers);
+    // 5. Alerts that a watcher failed and that did not get out. They follow no slot. Before the
+    //    watchers, so that one failing again now finds its alert sent.
+    if (failureAlerts) {
+      t?.start("failure_alerts");
+      const result = await sendWaitingFailureAlerts(api, botName);
+      t?.end("failure_alerts", { ...result }, result.failed > 0 ? "error" : "ok");
+    }
 
-    // 6. Interest-profile refresh (fire-and-forget). Keeps the profile that
+    // 6. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after step 4
+    //    or 5: it can take minutes, and a later tick may have run those watchers meanwhile.
+    await runWatchers(api, botConfig, t?.context, digestWork || failureAlerts ? await getDueWatchers(botName) : dueWatchers);
+
+    // 7. Interest-profile refresh (fire-and-forget). Keeps the profile that
     //    personalizes the watcher gate prompts in sync with the user's goals +
     //    memories. Gated by a "stale > 7 days" DB predicate so it only spends a
     //    Haiku call about weekly, not every tick.

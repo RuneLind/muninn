@@ -62,7 +62,7 @@ export async function getLedgerRuns(since: Date): Promise<LedgerRun[]> {
       WHERE t.parent_id IS NULL AND t.name = 'scheduler_tick'
         -- A round starts before its jobs; the day only keeps the index in use.
         AND t.started_at >= ${since}::timestamptz - INTERVAL '1 day' AND u.started_at >= ${since}
-        AND (u.name LIKE 'watcher:%' OR u.name LIKE 'task:%' OR u.name = 'alert_digests')
+        AND (u.name LIKE 'watcher:%' OR u.name LIKE 'task:%' OR u.name IN ('alert_digests', 'failure_alerts'))
     ), tree AS (
       SELECT id AS run_id, trace_id, id, ARRAY[]::uuid[] AS above FROM run
       UNION ALL
