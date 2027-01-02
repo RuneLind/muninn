@@ -178,11 +178,12 @@ describe("one summary", () => {
       w.before = async () => { throw err; };
       const told = await logs(async () => expect(await judgeSummary(key("new"), deps)).toMatchObject({ error: { code: "error", text } }));
       expect(await row("new")).toMatchObject({ code: "error", text });
-      expect(told.find((l) => l.startsWith("A summary could not"))).toEndWith(`try 1 of 5): ${text} (${cause})`);
       const root = async () => (await getDb()`SELECT attributes AS a FROM traces WHERE parent_id IS NULL`)[0]?.a;
       const end = Date.now() + 5000;
       while (!(await root())?.outcome && Date.now() < end) await Bun.sleep(10);
-      expect(await root()).toMatchObject({ error: text, cause });
+      // The place behind the class is there or not: Bun makes some stacks without the message.
+      expect(await root()).toMatchObject({ error: text, cause: expect.stringMatching(new RegExp(`^${cause}( src/\\S+:\\d+)?$`)) });
+      expect(told.find((l) => l.startsWith("A summary could not"))).toEndWith(`try 1 of 5): ${text} (${(await root())!.cause})`);
       expect(JSON.stringify([told, await root()])).not.toContain("secret");
     });
   }
