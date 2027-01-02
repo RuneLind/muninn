@@ -976,6 +976,75 @@ describe("runGardener — pass-1 doc→page mapping", () => {
   });
 });
 
+describe("runGardener — an answer that could not be read", () => {
+  const PAGE: WikiPageMeta = {
+    name: "Context Compaction", title: "Context Compaction", type: "concept", domain: "ai", tags: [], aliases: [],
+    relPath: "concepts/Context Compaction.md",
+  };
+  const withPage = {
+    getWikiIndex: async (): Promise<WikiIndex> => ({
+      pages: [PAGE], outgoing: new Map(), backlinks: new Map(),
+      resolve: () => undefined, resolveRelPath: () => undefined, scannedAt: NOW, root: WIKI,
+    }),
+    readWikiFile: async () => "# Context Compaction\n\nExisting body.",
+  };
+  const CUT = '[{"topicKey":"context-compaction","kind":"concept","domain":"ai","label":"Context Comp';
+  const mapped = JSON.stringify([{ docId: KEYS[0], pageTitle: "Context Compaction" }]);
+  const tallied = () => {
+    const unread: string[][] = [];
+    return { unread, onTally: (_t: ClusterDropTally, _k: number, _d: unknown, u: string[]) => void unread.push(u) };
+  };
+
+  test("no draft: the run fails, after it has told what it could not read", async () => {
+    const { unread, onTally } = tallied();
+    const { deps } = makeDeps({ callCluster: async () => CUT, onTally });
+    await expect(runGardener(deps)).rejects.toThrow("the model gave no readable answer about new topics");
+    expect(unread).toEqual([["new topics"]]);
+  });
+
+  test("an honest empty list stays a quiet week", async () => {
+    const { unread, onTally } = tallied();
+    const { deps } = makeDeps({ ...withPage, callCluster: async () => "[]", onTally });
+    expect(await runGardener(deps)).toEqual([]);
+    expect(unread).toEqual([[]]);
+  });
+
+  test("the map answer counts too, cut short or never given", async () => {
+    for (const callDocPageMap of [async () => "[{", async () => { throw new Error("map backend down"); }]) {
+      const { deps } = makeDeps({ ...withPage, callCluster: async () => "[]", callDocPageMap });
+      await expect(runGardener(deps)).rejects.toThrow("no readable answer about existing pages to update");
+    }
+    const { deps } = makeDeps({ ...withPage, callCluster: async () => "", callDocPageMap: async () => "" });
+    await expect(runGardener(deps)).rejects.toThrow("no readable answer about new topics and existing pages to update");
+  });
+
+  test("with something to draft the run drafts it, and its alert names the gap", async () => {
+    const { deps, inserted } = makeDeps({ ...withPage, callCluster: async () => CUT, callDocPageMap: async () => mapped });
+    const [alert] = await runGardener(deps);
+    expect(inserted.map((p) => p.mode)).toEqual(["update"]);
+    expect(alert!.summary).toBe(
+      "1 wiki draft(s) pending review — Context Compaction — /wiki/gardener (not complete: the model gave no readable answer about new topics)",
+    );
+  });
+
+  test("an ordinary run's alert says nothing of it", async () => {
+    const [alert] = await runGardener(makeDeps(withPage).deps);
+    expect(alert!.summary).toEndWith("/wiki/gardener");
+  });
+
+  test("when every draft fails the run fails too, unless it was cancelled", async () => {
+    const half = { ...withPage, callCluster: async () => CUT, callDocPageMap: async () => mapped };
+    const failing = makeDeps({ ...half, callDraft: async () => { throw new Error("draft down"); } });
+    await expect(runGardener(failing.deps)).rejects.toThrow("no readable answer about new topics");
+
+    let asked = 0;
+    const cancelled = makeDeps({ ...half, shouldAbort: () => ++asked >= 2 }); // at the first draft
+    expect(await runGardener(cancelled.deps)).toEqual([]);
+    const early = makeDeps({ ...half, shouldAbort: () => true }); // before the drafts
+    expect(await runGardener(early.deps)).toEqual([]);
+  });
+});
+
 describe("runGardener — tracer threading (one connected trace)", () => {
 
   test("runs unchanged when no tracer is injected (drain path / tracing off)", async () => {

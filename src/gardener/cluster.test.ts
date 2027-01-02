@@ -24,14 +24,28 @@ describe("parseClusters", () => {
       { topicKey: "bad-kind", kind: "widget", domain: "ai", label: "x", docIds: [] }, // dropped (kind)
       { topicKey: "bad-domain", kind: "concept", domain: "space", label: "x", docIds: [] }, // dropped (domain)
     ]);
-    const clusters = parseClusters(raw);
+    const clusters = parseClusters(raw)!;
     expect(clusters).toHaveLength(1);
     expect(clusters[0]!.topicKey).toBe("ctx-compaction");
     expect(clusters[0]!.docIds).toEqual(["c/1", "c/2"]);
   });
 
-  test("returns [] on unparseable output", () => {
-    expect(parseClusters("not json")).toEqual([]);
+  test("an empty list is an answer: nothing to propose", () => {
+    expect(parseClusters("[]")).toEqual([]);
+  });
+
+  test("null when the answer could not be read", () => {
+    const entry = '{"topicKey":"a","kind":"concept","domain":"ai","label":"A","docIds":["c/1","c/2"]}';
+    for (const raw of [
+      "", // thinking took the whole answer
+      "not json",
+      `[${entry},{"topicKey":"b","kind":"conc`, // cut in the second entry
+      '[{"topicKey":"a","kind":"concept","domain":"ai","label":"A","docIds":["c/1","c/', // cut in the first
+      entry, // one object, no list
+      '[{"name":"A","documents":["c/1"]}]', // other field names
+    ]) {
+      expect({ raw, clusters: parseClusters(raw) }).toEqual({ raw, clusters: null });
+    }
   });
 });
 

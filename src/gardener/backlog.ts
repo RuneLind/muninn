@@ -595,6 +595,8 @@ export interface WeeklyGardenerRun {
   dropTally: ClusterDropTally;
   /** The lossless, structured evicted-topic list — never truncated. */
   evictedTopics: WeeklyEvictedTopic[];
+  /** What the model gave no readable answer about. Absent on an ordinary run. */
+  unread?: string[];
 }
 
 // ── Run journal + interrupted-run recovery (PR 3, crash safety) ───────────────

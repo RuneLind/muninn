@@ -58,8 +58,9 @@ own; the profile only RAISES relevance for the user's own interests.
   (`maybeRefreshInterestProfile`, `src/scheduler/profile-refresh.ts`) mirrors
   this: it refreshes a stale profile for **every distinct owner of an enabled
   watcher** (`getEnabledWatcherOwners`), not just `bot_default_user`; the
-  in-flight guard is keyed `bot:user`. A bot with no enabled watchers refreshes
-  nobody.
+  in-flight guard is keyed `bot:user`, and six hours pass between two tries for one
+  owner (`PROFILE_RETRY_MS`), because an unusable answer leaves the profile stale. A
+  bot with no enabled watchers refreshes nobody.
 - Wired at: the anthropic `runGate` + `runDigest` criteria, the X `runAlertPath`
   (highlights/digest) + `runCaptureGate` (capture) prompts, and the `email`
   checker (`checkEmail`). Email's criteria sit mid-prompt (the `CRITICAL` +
@@ -1131,6 +1132,17 @@ target-resolve → **map (pass-1)** → draft → shape-gate → persist → not
 - **Cluster** (`cluster.ts`): one Haiku call (`callHaikuWithFallback`, `source:
   "wiki_gardener_cluster"`) with the interest profile injected augment-only.
   Output JSON clusters `{topicKey, kind, domain, label, docIds[], rationale}`.
+  This call and the map call below ask for 16,000 tokens and 180 s
+  (`GARDENER_ANSWER_ROOM`): thinking counts inside the limit, and at the router's
+  4,096 all 21 cluster answers from 2026-09-06 to 2026-12-28 were cut, which read as
+  21 weeks with nothing to propose.
+  **An answer that could not be read is not an empty list.** `parseClusters` and
+  `parseDocPageMap` return null for no JSON, no list, or a list with no usable entry.
+  A run that then ends with no draft throws ("the model gave no readable answer about
+  …"), so run health and the failure alert see it; a run with something to draft
+  drafts it and its alert ends "(not complete: …)". The same holds for the backlog
+  drain: it ends in error and keeps its journal, so the batch comes back through
+  Recover instead of becoming one source page per document.
   The prompt also inlines the **existing concept/entity page titles + aliases**
   (from the wiki index, loaded pre-cluster; source pages excluded, capped at
   500, marked as data not instructions) with a rule to reuse the canonical
@@ -1259,7 +1271,7 @@ target-resolve → **map (pass-1)** → draft → shape-gate → persist → not
 - **Weekly-run drop-tally snapshot (drain parity).** `checkWikiGardener` wires the
   runner's `onTally` hook (fires once after clustering, before the draft loop) and
   persists a `WeeklyGardenerRun` (`{finishedAt, clustersFound, kept, dropped,
-  dropTally, evictedTopics}`) to `watcher_snapshots` key **`gardener:lastRun`** via
+  dropTally, evictedTopics, unread?}`) to `watcher_snapshots` key **`gardener:lastRun`** via
   the existing `setWatcherSnapshot` — DISTINCT from the drain's `backlog:lastRun`
   (`LastBacklogRun`), whose `attemptedDocs`/`fallbackDrafted` shape would collide.
   Written in a `finally` around the run (success AND throw-after-clustering — the

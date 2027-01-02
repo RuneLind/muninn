@@ -835,6 +835,14 @@ describe("fetchFromCollection + checkX capture", () => {
     expect(upsertCalls[0]!.score).toBe(0.91);
   });
 
+  test("a gate list that scores no candidate is a failed gate, tried again, not an empty one", async () => {
+    const before = captureGateCalls().length;
+    gateResult = JSON.stringify([{ id: 1, rating: 0.9 }]);
+    await checkX(baseWatcher({ config: { collection: "x-feed", windowDays: 1, captureCandidates: true } }));
+    expect(captureGateCalls().length - before).toBe(2);
+    expect(upsertCalls).toHaveLength(0);
+  });
+
   test("the limit clause reaches the gate prompt with the resolved K", async () => {
     gateResult = "[]";
     await checkX(

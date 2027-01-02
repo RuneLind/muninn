@@ -158,7 +158,9 @@ async function main() {
   // ── One Haiku cluster call ────────────────────────────────────────────────────
   console.log("\nCalling the cluster model (one Haiku call)…");
   const clusterRaw = await seams.callCluster(clusterPrompt);
-  const parsed = parseClusters(clusterRaw);
+  const answer = parseClusters(clusterRaw);
+  if (answer === null) console.log(`The answer could not be read (${clusterRaw.length} characters). It ends: …${clusterRaw.slice(-200)}`);
+  const parsed = answer ?? [];
   console.log(`Model proposed ${parsed.length} well-formed cluster(s).`);
 
   // ── Verdict: filter → resolve → gate (mirrors runGardener) ────────────────────
@@ -174,7 +176,9 @@ async function main() {
   if (candidatePages.length > 0) {
     console.log(`\nCalling the doc→page map model (one Haiku call, ${candidatePages.length} candidate pages)…`);
     const mapRaw = await seams.callDocPageMap(buildDocPageMapPrompt(docs, candidatePages));
-    const mappings = parseDocPageMap(mapRaw);
+    const mapAnswer = parseDocPageMap(mapRaw);
+    if (mapAnswer === null) console.log(`The map answer could not be read (${mapRaw.length} characters). It ends: …${mapRaw.slice(-200)}`);
+    const mappings = mapAnswer ?? [];
     console.log(`Model proposed ${mappings.length} raw mapping(s).`);
     const needle = process.env.TARGET_DOC ?? "Claude prepares for the END GAME";
     for (const m of mappings) {

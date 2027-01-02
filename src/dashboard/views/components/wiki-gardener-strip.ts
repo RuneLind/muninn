@@ -95,6 +95,8 @@ export interface WeeklyGardenerRun {
   dropped: number;
   dropTally: BacklogDropTally;
   evictedTopics: { topicKey: string; reason: string; size: number }[];
+  /** What the model gave no readable answer about. Absent on an ordinary run. */
+  unread?: string[];
 }
 
 /**
@@ -1169,8 +1171,9 @@ const WEEKLY_REASON_SHORT: Record<string, string> = {
  * — 23 dropped", the `(cap)` naming the dominant drop reason so a cap-eviction is
  * legible at a glance (the incident that showed nothing on the page). The FULL
  * evicted-topic list rides in a `title` tooltip — lossless + inspectable — since the
- * snapshot stores the structured (untruncated) tail. Empty when no weekly run has
- * completed a clustering pass. Follows `backlogZeroDraftReasonHtml`'s copy
+ * snapshot stores the structured (untruncated) tail. What the model gave no readable
+ * answer about is named, so a failed run does not read as an empty week. Empty when no
+ * weekly run has completed a clustering pass. Follows `backlogZeroDraftReasonHtml`'s copy
  * conventions (`.bk-run-note`, "last … run …") but does NOT reuse it.
  */
 export function weeklyRunHtml(run: WeeklyGardenerRun | null | undefined): string {
@@ -1178,12 +1181,14 @@ export function weeklyRunHtml(run: WeeklyGardenerRun | null | undefined): string
   const clustersFound = Math.max(0, numOr(run.clustersFound, 0));
   const kept = Math.max(0, numOr(run.kept, 0));
   const dropped = Math.max(0, numOr(run.dropped, 0));
+  const unread = Array.isArray(run.unread) ? run.unread : [];
+  const gap = unread.length ? `no readable answer about ${unread.join(" and ")}` : "";
   if (clustersFound <= 0) {
-    return ` <span class="bk-run-note">last weekly run: no clusters found</span>`;
+    return ` <span class="bk-run-note">${esc(`last weekly run: ${gap || "no clusters found"}`)}</span>`;
   }
   const foundPhrase = `${clustersFound} cluster${clustersFound === 1 ? "" : "s"} found`;
   if (dropped <= 0) {
-    return ` <span class="bk-run-note">last weekly run: ${foundPhrase}, all ${kept} kept</span>`;
+    return ` <span class="bk-run-note">${esc(`last weekly run: ${foundPhrase}, all ${kept} kept${gap && `; ${gap}`}`)}</span>`;
   }
   const t = run.dropTally;
   const counts: [string, number][] = t
@@ -1201,7 +1206,7 @@ export function weeklyRunHtml(run: WeeklyGardenerRun | null | undefined): string
     null,
   );
   const qualifier = dominant ? ` (${WEEKLY_REASON_SHORT[dominant[0]] ?? dominant[0]})` : "";
-  const line = `last weekly run: ${foundPhrase}, ${kept} kept${qualifier} — ${dropped} dropped`;
+  const line = `last weekly run: ${foundPhrase}, ${kept} kept${qualifier} — ${dropped} dropped${gap && `; ${gap}`}`;
   const topics = Array.isArray(run.evictedTopics) ? run.evictedTopics : [];
   const titleAttr = topics.length
     ? ` title="${esc(topics.map((e) => `${e.topicKey} (${e.reason}, n:${e.size})`).join(", "))}"`

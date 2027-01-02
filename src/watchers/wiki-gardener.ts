@@ -193,19 +193,28 @@ export interface GardenerSeamContext {
    * `wiki_gardener_draft` row). Optional — absent ⇒ every tracer call is a no-op.
    */
   tracer?: Tracer;
-  /** Test seam for the draft call — production callers omit it. */
+  /** Test seams for the draft call and the two list calls — production callers omit them. */
   oneShot?: typeof executeOneShot;
+  haiku?: typeof callHaikuWithFallback;
 }
+
+/**
+ * Room for the cluster and map answers. Thinking counts inside `maxTokens`, and at the default 4,096
+ * all 21 cluster answers from 2026-09-06 to 2026-12-28 were cut before the list was done. The two go
+ * together: at the measured 250 tokens a second, 16,000 take longer than the default 60 seconds.
+ */
+const GARDENER_ANSWER_ROOM = { maxTokens: 16_000, timeoutMs: 180_000 } as const;
 
 export function buildGardenerSeams(ctx: GardenerSeamContext): SharedGardenerSeams {
   const { botConfig, config, apiUrl, wikiDir, profileUserId, tracer } = ctx;
   const oneShot = ctx.oneShot ?? executeOneShot;
+  const haiku = ctx.haiku ?? callHaikuWithFallback;
   const name = botConfig.name;
   const collections = (botConfig.wikiCollections ?? []).filter((c) => c && c.trim());
   const seams: SharedGardenerSeams = {
     fetchDoc: (collection, id) => fetchSummaryDoc(apiUrl, collection, id, DOC_FETCH_TIMEOUT_MS),
     callCluster: async (prompt) => {
-      const { result, backend } = await callHaikuWithFallback(prompt, {
+      const { result, backend } = await haiku(prompt, {
         source: "wiki_gardener_cluster",
         entrypoint: `${name}-watcher`,
         botName: name,
@@ -216,6 +225,7 @@ export function buildGardenerSeams(ctx: GardenerSeamContext): SharedGardenerSeam
         // `tracer.traceId`; NULL without it) — the #267 join, now for the
         // gardener cluster/triage rows too.
         tracer,
+        ...GARDENER_ANSWER_ROOM,
       });
       // Surface the ACTUAL Haiku backend on the OPEN `cluster` stage span under a
       // DISTINCT `haikuBackend` attr (not `connector`). The gardener trace also
@@ -230,13 +240,14 @@ export function buildGardenerSeams(ctx: GardenerSeamContext): SharedGardenerSeam
       // Pass-1 doc→page map — same backend + thinking conventions as `callCluster`
       // (a cheap Haiku call). Its `wiki_gardener_map` haiku_usage row joins the
       // trace via the threaded tracer, exactly like the cluster row.
-      const { result, backend } = await callHaikuWithFallback(prompt, {
+      const { result, backend } = await haiku(prompt, {
         source: "wiki_gardener_map",
         entrypoint: `${name}-watcher`,
         botName: name,
         connector: botConfig.connector,
         haikuBackend: botConfig.haikuBackend,
         tracer,
+        ...GARDENER_ANSWER_ROOM,
       });
       // Same `haikuBackend`-not-`connector` reasoning as `callCluster` above —
       // annotate the OPEN `map` stage span.
@@ -337,6 +348,7 @@ export function buildWeeklyGardenerRun(
   keptClusters: number,
   dropped: ClusterDropEntry[],
   now: number = Date.now(),
+  unread: string[] = [],
 ): WeeklyGardenerRun {
   return {
     finishedAt: now,
@@ -345,6 +357,7 @@ export function buildWeeklyGardenerRun(
     dropped: dropTally.clusters_dropped,
     dropTally,
     evictedTopics: dropped.map((d) => ({ topicKey: d.topicKey, reason: d.reason, size: d.size })),
+    ...(unread.length > 0 ? { unread } : {}),
   };
 }
 
@@ -399,7 +412,7 @@ export async function checkWikiGardener(
   // review-gate strip can render "N found, K kept, D dropped" (the cap-eviction the
   // page showed nothing about). Undefined when the run early-returns at the harvest
   // floor (never clustered) or is skipped for an in-flight drain.
-  let weeklyTally: { dropTally: ClusterDropTally; kept: number; dropped: ClusterDropEntry[] } | undefined;
+  let weeklyTally: { dropTally: ClusterDropTally; kept: number; dropped: ClusterDropEntry[]; unread: string[] } | undefined;
 
   // Acquire the per-bot gardener mutex — if a manual backlog run is draining the
   // same wiki, skip this weekly fire (the in-flight batch covers the newest docs).
@@ -415,8 +428,8 @@ export async function checkWikiGardener(
       draftTimeoutMs: DRAFT_TIMEOUT_MS,
       now: () => Date.now(),
       tracer,
-      onTally: (dropTally, kept, dropped) => {
-        weeklyTally = { dropTally, kept, dropped };
+      onTally: (dropTally, kept, dropped, unread) => {
+        weeklyTally = { dropTally, kept, dropped, unread };
       },
 
       listDocs: async (collection) => {
@@ -477,7 +490,7 @@ export async function checkWikiGardener(
         await setWatcherSnapshot(
           watcher.id,
           WIKI_GARDENER_WEEKLY_RUN_KEY,
-          buildWeeklyGardenerRun(weeklyTally.dropTally, weeklyTally.kept, weeklyTally.dropped),
+          buildWeeklyGardenerRun(weeklyTally.dropTally, weeklyTally.kept, weeklyTally.dropped, Date.now(), weeklyTally.unread),
         );
       } catch (err) {
         log.warn("Wiki-gardener: persisting weekly-run snapshot failed for \"{name}\": {error}", {

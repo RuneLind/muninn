@@ -1256,7 +1256,7 @@ async function runGate(
 
   if (config.quietMode && isSkipResult(result)) return "SKIP_ALL";
 
-  return parseGateScores(result);
+  return parseGateScores(result, candidates.length);
 }
 
 // --- Candidate capture (Claude Learning Center, Phase B) ---

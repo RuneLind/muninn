@@ -189,7 +189,7 @@ export async function runDiscovery(
   try {
     const answer = await deps.rankCall(prompt, bot, tracer);
     try {
-      scores = indexScoresByN(parseGateScores(answer), fresh.length);
+      scores = indexScoresByN(parseGateScores(answer, fresh.length), fresh.length);
     } catch {
       tracer?.end("rank", { error: "unparseable" }, "error");
       tracer?.finish("error");
