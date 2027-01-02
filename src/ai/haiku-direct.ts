@@ -19,6 +19,7 @@ import { resolveAgentCwd } from "./agent-cwd.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
 import { allEnded, runsOn, untilAborted } from "../utils/abort.ts";
 import { withoutProviderText } from "./failure.ts";
+import { answerStop } from "./answer-stop.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
 // The refusal every path here ends at, re-exported so a caller catching it does
@@ -340,6 +341,7 @@ export async function callHaikuDirect(
     outputTokens,
     model: response.model,
     backend: "anthropic",
+    stop: answerStop(response.stop_reason),
   };
 }
 
@@ -404,6 +406,7 @@ export async function callHaikuViaCopilot(
   let inputTokens = 0;
   let outputTokens = 0;
   let reportedModel = model;
+  let finishReason: string | undefined;
 
   const unsubscribe = session.on((event) => {
     if (event.type === "assistant.usage") {
@@ -412,6 +415,7 @@ export async function callHaikuViaCopilot(
         + (event.data.cacheWriteTokens ?? 0);
       outputTokens += event.data.outputTokens ?? 0;
       if (event.data.model) reportedModel = event.data.model;
+      finishReason = event.data.finishReason;
     }
   });
 
@@ -439,6 +443,7 @@ export async function callHaikuViaCopilot(
       outputTokens,
       model: reportedModel,
       backend: "copilot",
+      stop: answerStop(finishReason),
     };
   } finally {
     unsubscribe();

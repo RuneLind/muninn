@@ -163,6 +163,7 @@ export class StreamParser {
   /** The tools the `init` event listed. */
   private offeredTools?: Set<string>;
   private hasResult = false;
+  private stopReason?: string;
   /** The CLI's word for the API error it wrote as an assistant message. */
   private errorReason?: string;
   /** Reference timestamp (performance.now()) for computing tool startOffsetMs */
@@ -416,6 +417,7 @@ export class StreamParser {
     this.durationMs = event.duration_ms ?? 0;
     this.durationApiMs = event.duration_api_ms ?? 0;
     this.numTurns = event.num_turns ?? 1;
+    if (typeof event.stop_reason === "string") this.stopReason = event.stop_reason;
 
     if (event.usage) {
       this.cacheReadTokens = event.usage.cache_read_input_tokens ?? 0;
@@ -454,6 +456,7 @@ export class StreamParser {
       cacheReadTokens: this.cacheReadTokens || undefined,
       cacheCreationTokens: this.cacheCreationTokens || undefined,
       toolCalls: this.toolCalls.length > 0 ? this.toolCalls : undefined,
+      stopReason: this.stopReason,
     };
   }
 

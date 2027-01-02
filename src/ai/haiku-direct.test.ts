@@ -116,6 +116,7 @@ type FakeUsage = {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   model?: string;
+  finishReason?: string;
 };
 
 const copilotCalls: Array<{
@@ -349,6 +350,20 @@ describe("callHaikuDirect response handling", () => {
     expect(result.inputTokens).toBe(10);
     expect(result.outputTokens).toBe(5);
     expect(result.model).toBe("claude-haiku-4-5-20251001");
+  });
+
+  test("both SDK backends say whether the answer was cut", async () => {
+    process.env.ANTHROPIC_API_KEY = "key";
+    const anthropic = async (stop_reason?: string) => {
+      sdkResponse = { ...(sdkResponse as object), stop_reason } as typeof sdkResponse;
+      return (await callHaikuDirect("p", { source: "test" })).stop;
+    };
+    expect([await anthropic("end_turn"), await anthropic("max_tokens"), await anthropic()]).toEqual(["end", "cut", "unknown"]);
+    const copilot = async (finishReason?: string) => {
+      copilotUsageEvents = [{ inputTokens: 7, outputTokens: 3, model: "claude-haiku-4.5", finishReason }];
+      return (await callHaikuViaCopilot("p", { source: "test" })).stop;
+    };
+    expect([await copilot("stop"), await copilot("length"), await copilot()]).toEqual(["end", "cut", "unknown"]);
   });
 
   test("ignores non-text blocks", async () => {

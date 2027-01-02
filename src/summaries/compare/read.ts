@@ -191,6 +191,8 @@ export interface ReadRun {
   removed: number;
   /** huginn gives no vectors now: no route, or a call past its time limit, which may still run there. */
   noVectors: boolean;
+  /** Summaries still to be read; null when this run did not look at all of them. */
+  left: number | null;
 }
 
 /** One run over all six collections, or over the documents in `only` and with nothing removed. */
@@ -199,7 +201,7 @@ export async function readSummaries(
   memory: ReadMemory,
   opts: { limit: number; only?: readonly SummaryDocKey[]; signal?: AbortSignal },
 ): Promise<ReadRun> {
-  const run: ReadRun = { read: [], stored: 0, failed: 0, removed: 0, noVectors: false };
+  const run: ReadRun = { read: [], stored: 0, failed: 0, removed: 0, noVectors: false, left: null };
   const only = opts.only && new Set(opts.only.map(keyOf));
   const listings = await deps.list(
     SUMMARY_SOURCES.map((s) => s.collection).filter((c) => !opts.only || opts.only.some((d) => d.collection === c)),
@@ -236,6 +238,7 @@ export async function readSummaries(
       }
     }
   }
+  if (!only && listings.errors.length === 0) run.left = todo.length - run.read.length;
   if (run.stored > 0) memory.told.delete("route");
   if (run.stored || run.removed) {
     log.info("Summary points: {stored} stored, {removed} removed, {left} left for later", {

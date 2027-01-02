@@ -9,7 +9,8 @@ import { getLog } from "../../logging.ts";
 import { createLoop, settleWithin, type LoopHandle, type LoopTimers } from "../../utils/loop.ts";
 import { onSummaryDocumentDeleted } from "../document-deleted.ts";
 import { onSummaryDocumentStored } from "../document-stored.ts";
-import { huginnReadDeps, keyOf, newReadMemory, readSummaries, type ReadDeps } from "./read.ts";
+import type { createSummaryJudge } from "./judge.ts";
+import { huginnReadDeps, keyOf, newReadMemory, readSummaries, type ReadDeps, type ReadRun } from "./read.ts";
 
 const log = getLog("summaries", "compare");
 
@@ -22,7 +23,7 @@ const STOP_WAIT_MS = 10_000;
 
 export interface SummaryPointsJob {
   /** What the loop does each minute: a full run once an hour, else a look for what was just stored, else nothing. */
-  tick(signal?: AbortSignal): Promise<void>;
+  tick(signal?: AbortSignal): Promise<ReadRun | null>;
   /** huginn confirmed a write of this document. */
   stored(key: SummaryDocKey): void;
   deleted(key: SummaryDocKey): Promise<void>;
@@ -37,13 +38,14 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
       const start = deps.now();
       for (const [key, w] of waiting) if (start - w.since > LOOK_FOR_MS) waiting.delete(key);
       const full = start - lastFullRun >= FULL_RUN_EVERY_MS;
-      if (!full && waiting.size === 0) return;
+      if (!full && waiting.size === 0) return null;
       if (full) lastFullRun = start;
       const run = await readSummaries(deps, memory, { limit: DOCUMENTS_PER_RUN, signal, ...(full ? {} : { only: [...waiting.values()] }) });
       // One stored again while the run was on may have been read before that.
       for (const key of run.read) if ((waiting.get(key)?.since ?? start) < start) waiting.delete(key);
       // Not each minute then: the next hourly run tries again.
       if (run.noVectors) waiting.clear();
+      return run;
     },
     stored(key) {
       waiting.set(keyOf(key), { ...key, since: deps.now() });
@@ -62,7 +64,7 @@ let unsubscribe: (() => void)[] = [];
 export function startSummaryPointsJob(
   config: Pick<Config, "knowledgeApiUrl" | "schedulerEnabled">,
   summarizer: Pick<BotConfig, "summaryCompare"> | undefined,
-  opts: { deps?: ReadDeps; timers?: LoopTimers } = {},
+  opts: { deps?: ReadDeps; timers?: LoopTimers; judge?: ReturnType<typeof createSummaryJudge> } = {},
 ): boolean {
   if (loop && !loop.state().stopped) return true;
   if (!config.schedulerEnabled || summarizer?.summaryCompare !== true) return false;
@@ -81,7 +83,10 @@ export function startSummaryPointsJob(
     log,
     after: loop,
     ...(opts.timers ? { timers: opts.timers } : {}),
-    run: (signal) => job.tick(signal),
+    run: async (signal) => {
+      const read = await job.tick(signal);
+      await opts.judge?.(read?.left ?? null, signal);
+    },
   });
   loop.start();
   return true;

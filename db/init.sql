@@ -1225,6 +1225,19 @@ CREATE TABLE summary_compares (
   -- The embedding model the points' vectors came from.
   model         TEXT NOT NULL,
   read_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- The comparison with what was saved before (migration 105). `failed` with no next
+  -- try is given up. `compare_tries` holds the last day's tries, for the daily limit.
+  compare_state    TEXT NOT NULL DEFAULT 'waiting' CHECK (compare_state IN ('waiting', 'done', 'failed')),
+  compare_attempts INTEGER NOT NULL DEFAULT 0,
+  compare_next_at  TIMESTAMPTZ,
+  compare_error    TEXT,
+  compare_error_text TEXT,
+  compare_tries    TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
+  compared_at      TIMESTAMPTZ,
+  compare_models   TEXT[],
+  points_counted   INTEGER,
+  points_had       INTEGER,
+  points_part      INTEGER,
   PRIMARY KEY (collection, doc_id)
 );
 
@@ -1235,6 +1248,16 @@ CREATE TABLE summary_points (
   heading    TEXT NOT NULL,
   text       TEXT NOT NULL,
   embedding  halfvec(768) NOT NULL,
+  -- What the reader had of it before, its new words, and a copy of the older point it
+  -- rests on. NULL: not compared, or the older summary was deleted since (migration 105).
+  verdict        TEXT CHECK (verdict IN ('had', 'part', 'new', 'opens')),
+  news           TEXT[],
+  older_collection TEXT,
+  older_doc_id   TEXT,
+  older_heading  TEXT,
+  older_text     TEXT,
+  older_author   TEXT,
+  older_day      DATE,
   PRIMARY KEY (collection, doc_id, n),
   FOREIGN KEY (collection, doc_id) REFERENCES summary_compares (collection, doc_id) ON DELETE CASCADE
 );

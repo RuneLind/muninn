@@ -2,6 +2,7 @@ import { getDb } from "../db/client.ts";
 import { getLog } from "../logging.ts";
 import { pickPrimaryModel } from "../ai/result-parser.ts";
 import { StreamParser, type StreamProgressCallback } from "../ai/stream-parser.ts";
+import { answerStop, type AnswerStop } from "../ai/answer-stop.ts";
 import { resolveAgentCwd } from "../ai/agent-cwd.ts";
 import { assertHaikuCliAvailable, type HaikuCliFallback } from "../ai/haiku-cli-unavailable.ts";
 import { buildInlineMcpConfig, gmailServerKeys, loadRawMcpServers, mergedBotSettings, unreadableBotConfigs } from "../ai/mcp-config-utils.ts";
@@ -49,6 +50,8 @@ export interface HaikuResult {
   numTurns?: number;
   /** Total cost in USD (from the CLI result event). Undefined for direct-SDK backends. */
   costUsd?: number;
+  /** Whether the answer came to its own end or was cut at the token limit. Every backend sets it. */
+  stop?: AnswerStop;
 }
 
 /**
@@ -527,6 +530,7 @@ export function claudeResultToHaiku(r: ClaudeResult, effectiveModel: string): Ha
     toolCalls: r.toolCalls ?? [],
     numTurns: r.numTurns,
     costUsd: r.costUsd,
+    stop: answerStop(r.stopReason),
   };
 }
 
@@ -570,6 +574,7 @@ export function parseLegacyHaikuOutput(stdout: string, effectiveModel: string): 
     backend: "cli",
     numTurns: parsed.num_turns ?? 1,
     costUsd: parsed.total_cost_usd ?? parsed.cost_usd ?? 0,
+    stop: answerStop(parsed.stop_reason),
   };
 }
 

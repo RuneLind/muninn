@@ -119,6 +119,8 @@ export interface ClaudeResult {
   /** Cache-creation input tokens (cumulative across turns). Subset of inputTokens. */
   cacheCreationTokens?: number;
   toolCalls?: ToolCall[];
+  /** The CLI's `stop_reason` of the last turn, as it gave it. */
+  stopReason?: string;
 }
 
 export interface ChatMessage {

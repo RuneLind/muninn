@@ -560,6 +560,15 @@ describe("toolCalls: 'saw zero tools' vs 'could not see the run'", () => {
     const haiku = claudeResultToHaiku(streamed!, "claude-haiku-4-5-20251001");
     expect(haiku.toolCalls?.map((t) => t.name)).toEqual(["mcp__gmail__search_emails"]);
   });
+
+  test("the result event's stop_reason says whether the answer was cut, on the stream and on the legacy parse", async () => {
+    const stops = async (stop_reason?: string) => {
+      const line = JSON.stringify({ type: "result", subtype: "success", result: "[]", stop_reason });
+      const { result } = await readAndParseHaikuStream(ndjsonStream([line]), performance.now(), undefined, "jarvis");
+      return [claudeResultToHaiku(result!, "m").stop, parseLegacyHaikuOutput(line, "m").stop];
+    };
+    expect([await stops("end_turn"), await stops("max_tokens"), await stops()]).toEqual([["end", "end"], ["cut", "cut"], ["unknown", "unknown"]]);
+  });
 });
 
 describe("trackUsage never takes down the call it is reporting on", () => {

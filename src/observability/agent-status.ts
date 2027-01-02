@@ -79,7 +79,9 @@ export type AgentKind =
   /** The work map's nightly organize (`src/wiki/work-map/`). */
   | "work_map"
   /** The decision triage's nightly pass (`src/wiki/decision-triage/`). */
-  | "decision_triage";
+  | "decision_triage"
+  /** What the reader had before of a new summary (`src/summaries/compare/`). */
+  | "summary_compare";
 
 /**
  * Kinds eligible for the single-pane waterfall (`getProgress`/`subscribeProgress`

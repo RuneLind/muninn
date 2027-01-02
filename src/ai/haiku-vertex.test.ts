@@ -181,7 +181,7 @@ describe("callHaikuViaVertex", () => {
     });
     expect(result).toEqual({
       result: "hello", inputTokens: 11, outputTokens: 7,
-      model: "google/gemini-2.5-flash-lite", backend: "vertex",
+      model: "google/gemini-2.5-flash-lite", backend: "vertex", stop: "end",
     });
   });
 
@@ -281,6 +281,14 @@ describe("callHaikuViaVertex", () => {
     const result = await callHaikuViaVertex("q", { source: "test" },
       { env: ENV, provider: countingProvider() });
     expect(result).toMatchObject({ inputTokens: 19, outputTokens: 86 });
+  });
+
+  test("says whether the answer was cut", async () => {
+    const stopOf = async (finish_reason?: string) => {
+      stubFetch([{ status: 200, body: { choices: [{ message: { content: "Blue" }, finish_reason }], model: "m" } }]);
+      return (await callHaikuViaVertex("q", { source: "test" }, { env: ENV, provider: countingProvider() })).stop;
+    };
+    expect([await stopOf("stop"), await stopOf("length"), await stopOf()]).toEqual(["end", "cut", "unknown"]);
   });
 });
 

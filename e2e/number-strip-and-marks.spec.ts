@@ -382,12 +382,12 @@ test("every kind of job is as wide as the next, with wider letters too", async (
     const box = document.createElement("div");
     box.id = "probe";
     const kindChip = (window as unknown as { kindChip: (kind: string) => string }).kindChip;
-    box.innerHTML = ["chat", "scheduled_task", "watcher", "gardener_drain", "capture", "research", "digest", "factcheck", "extractor", "profile", "work_map", "decision_triage"].map(kindChip).join("");
+    box.innerHTML = ["chat", "scheduled_task", "watcher", "gardener_drain", "capture", "research", "digest", "factcheck", "extractor", "profile", "work_map", "decision_triage", "summary_compare"].map(kindChip).join("");
     document.body.append(box);
     return [...box.children].map((e) => e.getBoundingClientRect().width);
   });
   expect(new Set(await widths())).toEqual(new Set([84]));
-  await expect(names).toHaveText(["Chat", "Task", "Watcher", "Gardener", "Capture", "Research", "Digest", "Fact check", "Extractor", "Profile", "Work map", "Triage"]);
+  await expect(names).toHaveText(["Chat", "Task", "Watcher", "Gardener", "Capture", "Research", "Digest", "Fact check", "Extractor", "Profile", "Work map", "Triage", "Compare"]);
   await page.addStyleTag({ content: WIDER });
   expect(new Set(await widths())).toEqual(new Set([84]));
 });

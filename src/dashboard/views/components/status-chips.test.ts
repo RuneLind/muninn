@@ -30,7 +30,7 @@ test("a kind nobody has named here is written as a word, with no colour", () => 
 });
 
 test("a job with no name of its own is called by its kind, never «Run»", () => {
-  const longer: Record<string, string> = { digest: "Wiki digest", decision_triage: "Decision triage" };
+  const longer: Record<string, string> = { digest: "Wiki digest", decision_triage: "Decision triage", summary_compare: "Summary compare" };
   for (const [kind, { name }] of Object.entries(JOB_KINDS)) expect(page.jobName(kind)).toBe(longer[kind] ?? name);
   expect([page.jobName(), page.jobName("night_watch")]).toEqual(["Chat", "Night watch"]);
 });
