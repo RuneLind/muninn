@@ -2770,6 +2770,8 @@ test("a thread made from the drawer closes it, as one that is picked does", asyn
       await made();
       await expect(page.locator(".chat-title")).toContainText(called);
       expect([how, await drawersNow(page)]).toEqual([how, FREE]);
+      // The title is the new thread's at once; the old answers, and their buttons, stay until its messages are read.
+      await expect(page.locator(".msg-bot")).toHaveCount(0);
       // The browser takes the focus from a hidden button with its next frame.
       await expect.poll(async () => [how, await focusNow(page)]).toEqual([how, picked[by]]);
       expect([how, (await tabs(page, "Tab", "chatInput")).at(-1)]).toEqual([how, "chatInput"]);
