@@ -89,6 +89,9 @@ export interface CheckedClaim {
   mark: ClaimMark;
   /** Always set on `full`, `half` and `red`, never on the others. */
   place?: ClaimPlace;
+  /** On `full` and `half` only: whether call 2 gave nothing usable for the claim. False is stored
+   *  too, so that a row from before this field is not taken for one that was read. */
+  unread?: boolean;
 }
 
 interface CheckFacts {
@@ -103,8 +106,8 @@ type Outcome =
 
 export type LeftOutReason = "other_source" | "no_wiki_text";
 
-/** `time_up`: the limit was reached. `first_call`: call 1 failed or gave no list,
- *  with time left. `internal`: a fault in our own code, and no word on the model. */
+/** `time_up`: the limit was reached. `first_call`: call 1 failed or gave nothing
+ *  usable, with time left. `internal`: a fault in our own code, and no word on the model. */
 export type FailedReason = "first_call" | "time_up" | "internal";
 
 export type AnswerSourcesResult = CheckFacts & (Outcome | { status: "failed"; reason: FailedReason });
@@ -256,14 +259,15 @@ function failsAfter(ms: number): { over: Promise<never>; clear: () => void } {
   return { over, clear: () => clearTimeout(timer) };
 }
 
-/** One call that must answer with a list, asked once more when it holds none. */
-async function askForList(
+/** One call that must answer with a list, asked once more when it holds none or `read` finds nothing usable in it. */
+async function askForList<T>(
   input: AnswerSourcesInput,
   deadline: number,
   label: string,
   systemPrompt: string,
   prompt: string,
-): Promise<{ list: Record<string, unknown>[]; model: string }> {
+  read: (list: Record<string, unknown>[]) => T | null,
+): Promise<{ answer: T; model: string }> {
   const oneShot: typeof executeOneShot = async (...args) => {
     // The connector stops its request at `timeoutMs`; this ends the wait for one that does not.
     const { over, clear } = failsAfter(args[3].timeoutMs!);
@@ -286,8 +290,9 @@ async function askForList(
       oneShot,
     });
     const list = listIn(reply.result);
-    if (list) return { list, model: reply.model };
-    if (attempt === 2) throw new CheckCallError("source check: no list in the reply");
+    const answer = list && read(list);
+    if (answer) return { answer, model: reply.model };
+    if (attempt === 2) throw new CheckCallError(`source check: ${list ? "nothing usable" : "no list"} in the reply`);
   }
 }
 
@@ -332,27 +337,30 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
   if (!sent.length) return { status: "done", claims: [] };
 
   input.onStep?.(1);
-  const first = await askForList(input, deadline, "claude:source-places", PLACES_SYSTEM, placesPrompt(input, sent, pages));
-  setModel(first.model);
-
   const read = (entry: Record<string, unknown>): { mark: ClaimMark; at?: ReturnType<typeof pieceAt> } => {
     const fit = typeof entry.fit === "string" ? entry.fit : "";
     if (fit === "none" || fit === "opens") return { mark: fit };
     const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry.at) : undefined;
     return at ? { mark: PLACED_MARKS[fit]!, at } : { mark: "unchecked" };
   };
-  const found = claims.map(({ n, text }, i) => {
-    const [one, ...more] = i < sent.length ? first.list.filter((x) => isNumber(x.c, n)).map(read) : [];
+  const readAll = (list: readonly Record<string, unknown>[]) => claims.map(({ n, text }, i) => {
+    const [one, ...more] = i < sent.length ? list.filter((x) => isNumber(x.c, n)).map(read) : [];
     // Two entries that say different things: nobody knows which one is meant.
     const agree = one && more.every((other) => other.mark === one.mark && other.at?.piece === one.at?.piece);
     return { n, text, ...(agree ? one : { mark: "unchecked" as const, at: undefined }) };
   });
+  // A reply that leaves every claim unchecked has checked nothing.
+  const { answer: found, model } = await askForList(input, deadline, "claude:source-places", PLACES_SYSTEM, placesPrompt(input, sent, pages), (list) => {
+    const all = readAll(list);
+    return all.some((f) => f.mark !== "unchecked") ? all : null;
+  });
+  setModel(model);
 
   const placed = found.flatMap((f) => (f.at && f.mark !== "red" ? [{ n: f.n, claim: f.text, page: f.at.page.name, piece: f.at.piece }] : []));
   if (placed.length) input.onStep?.(2);
   // Without this answer no mark is full, and the check still stands.
   const second = placed.length
-    ? await askForList(input, deadline, "claude:source-words", WORDS_SYSTEM, wordsPrompt(input, placed)).then((r) => r.list, () => null)
+    ? await askForList(input, deadline, "claude:source-words", WORDS_SYSTEM, wordsPrompt(input, placed), (list) => list).then((r) => r.answer, () => null)
     : null;
 
   return {
@@ -378,6 +386,7 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
           around,
           hash: page.hash,
         },
+        ...(mark === "red" ? {} : { unread: named === null }),
       };
     }),
   };

@@ -122,7 +122,7 @@ const SECOND = [
 describe("the links in an answer", () => {
   const PATH = "/wiki?wiki=library&relPath=concepts%2FLoans.md";
   const HERE = `https://wiki.example${PATH}`;
-  const found = async (text: string) => (await run({ answer: `You may keep a book for three weeks, says ${text}` }, [])).result.status === "done";
+  const found = async (text: string) => (await run({ answer: `You may keep a book for three weeks, says ${text}` }, [])).result.status !== "left_out";
 
   test.each([
     `${HERE}.`, `${HERE}, and more`, `**${HERE}**`, `**${HERE}**.`, `«${HERE}»`, `«${HERE}», and more`, `"${HERE}"`, `'${HERE}'`, `<${HERE}|Loans>`,
@@ -208,6 +208,7 @@ describe("checkAnswerSources", () => {
         around: { before: "", sentence: "You may keep a book for three weeks.", after: "\nA film is lent for one week.", moreBefore: false, moreAfter: false },
         hash: expect.stringMatching(/^[0-9a-f]{64}$/),
       },
+      unread: false,
     });
     expect(claimsIn(result)[2]!.place).toMatchObject({ sentence: "| Book | 5 kr |", row: { columns: ["Thing", "Fee"], cells: ["Book", "5 kr"] }, around: { before: "", after: "" } });
     // A claim that the page goes against is never sent to call 2.
@@ -289,6 +290,8 @@ describe("checkAnswerSources", () => {
   });
 
   describe("a reply that is broken", () => {
+    /** With it in the list, the reply checked something. */
+    const USABLE = { c: 3, at: null, fit: "none" };
     test.each([
       ["no entry for the claim", [{ c: 2, at: "1-2", fit: "same" }]],
       ["a word for the fit that we did not offer", [{ c: 1, at: "1-1", fit: "exact" }]],
@@ -299,8 +302,45 @@ describe("checkAnswerSources", () => {
       ["a first entry that is broken and a second that is not", [{ c: 1, at: "1-0", fit: "same" }, { c: 1, at: "1-1", fit: "same" }]],
       ["a list of something else", [1, null, "same"]],
     ])("call 1 gives %s: not checked", async (_, first) => {
-      const { result } = await run({}, first, SECOND);
+      const { result } = await run({}, [...first, USABLE], SECOND);
       expect(claimsIn(result)[0]).toEqual({ n: 1, text: "You may keep a book for three weeks, says Loans.", mark: "unchecked" });
+    });
+
+    const UNUSABLE: [string, unknown][] = [
+      ["an unknown word for the fit", [1, 2, 3].map((c) => ({ c, at: "1-1", fit: "exact" }))],
+      ["pieces that do not exist", [1, 2, 3].map((c) => ({ c, at: "1-99", fit: "same" }))],
+      ["claim numbers that match none", [{ c: 0, fit: "none" }, { c: 4, at: "1-1", fit: "same" }, { c: "a", fit: "none" }]],
+      ["two entries for each claim that say different things", [1, 2, 3].flatMap((c) => [{ c, fit: "none" }, { c, fit: "opens" }])],
+      ["an empty list", []],
+    ];
+    test.each(UNUSABLE)("call 1 gives nothing usable, %s: it is asked once more, and has failed when that one is no better", async (_, first) => {
+      const good = await run({}, first, FIRST, SECOND);
+      expect([marks(good.result), good.calls.length]).toEqual([["full", "half", "red"], 3]);
+      expect(good.calls[1]!.prompt).toBe(good.calls[0]!.prompt);
+      const bad = await run({}, first, first, FIRST, SECOND);
+      expect([bad.result, bad.calls.length]).toEqual([expect.objectContaining({ status: "failed", reason: "first_call" }), 2]);
+      expect(bad.result).not.toHaveProperty("claims");
+    });
+
+    test.each(UNUSABLE.slice(0, 1))("no list and then %s share the one second try, and a check never makes more than four calls", async (_, first) => {
+      for (const replies of [["No.", first], [first, "No."]]) {
+        const { result, calls } = await run({}, ...replies, FIRST, SECOND);
+        expect([result.status, calls.length]).toEqual(["failed", 2]);
+      }
+      const { result, calls } = await run({}, first, FIRST, "No.", "No.", SECOND);
+      expect([marks(result), calls.length]).toEqual([["half", "half", "red"], 4]);
+    });
+
+    test.each(["none", "opens"] as const)("one claim with «%s» is a usable reply, and the rest is not checked", async (fit) => {
+      const { result, calls } = await run({}, [{ c: 2, at: null, fit }, { c: 1, at: "1-1", fit: "exact" }]);
+      expect(marks(result)).toEqual(["unchecked", fit, "unchecked"]);
+      expect(calls).toHaveLength(1);
+    });
+
+    test("a usable entry for a claim that was not sent does not count", async () => {
+      const answer = `${Array.from({ length: 14 }, (_, i) => `- Rule number ${i + 1}`).join("\n")}\n\n**Sources**\n- ${link("Loans")}`;
+      const last = [{ c: 14, at: null, fit: "none" }];
+      expect((await run({ answer }, last, last)).result).toMatchObject({ status: "failed", reason: "first_call" });
     });
 
     test("call 1 says that there is no place, or that the claim only opens a list", async () => {
@@ -316,7 +356,7 @@ describe("checkAnswerSources", () => {
       ["a piece that does not exist", { c: 1, at: "1-99", fit: "same" }],
     ])("call 1 gives a second entry for the claim, with %s: not checked", async (_, other) => {
       for (const first of [[FIRST[0], other], [other, FIRST[0]]]) {
-        const { result } = await run({}, first, [{ n: 1, not: [] }]);
+        const { result } = await run({}, [...first, USABLE], [{ n: 1, not: [] }]);
         expect(claimsIn(result)[0]).toEqual({ n: 1, text: "You may keep a book for three weeks, says Loans.", mark: "unchecked" });
       }
     });
@@ -333,6 +373,9 @@ describe("checkAnswerSources", () => {
       const { result } = await run({}, FIRST, second, second);
       expect(marks(result)).toEqual(["half", "half", "red"]);
       expect(missing(result)[0]).toEqual([]);
+      const skipped = Array.isArray(second) && second.length === 1 && "n" in second[0]! && second[0]!.n === 2;
+      // A red claim is never sent to call 2.
+      expect(claimsIn(result).map((c) => c.unread)).toEqual([true, !skipped, undefined]);
     });
 
     test("call 2 names only words that are not in the claim: full", async () => {
@@ -400,7 +443,7 @@ describe("checkAnswerSources", () => {
     });
 
     test.each([[true], [[1]]])("%p is not the number of claim 1, in either reply", async (one) => {
-      expect(marks((await run({}, [{ c: one, at: "1-1", fit: "same" }], SECOND)).result)[0]).toBe("unchecked");
+      expect(marks((await run({}, [{ c: one, at: "1-1", fit: "same" }, USABLE], SECOND)).result)[0]).toBe("unchecked");
       expect(marks((await run({}, [FIRST[0]], [{ n: one, not: [] }])).result)[0]).toBe("half");
       expect(marks((await run({}, [{ ...FIRST[0], c: "1" }], [{ n: "1", not: [] }])).result)[0]).toBe("full");
     });
@@ -440,6 +483,15 @@ describe("checkAnswerSources", () => {
       const { result, calls } = await run({}, "No.", "No.", FIRST);
       expect(result).toMatchObject({ status: "failed", reason: "first_call", model: "set-model" });
       expect(calls).toHaveLength(2);
+    });
+
+    test.each<[string, unknown]>([
+      ["no list", "No."],
+      ["nothing usable", [{ c: 1, at: "1-1", fit: "exact" }]],
+      ["nothing usable", []],
+    ])("the log tells the two apart: %s in the reply", async (what, first) => {
+      const log = await loggedOn("nais", () => run({}, first, first));
+      expect(log).toContain(`Source check failed: first_call (source check: ${what} in the reply)`);
     });
 
     test("a failed call is logged by its kind on nais too, with no word of the error", async () => {
@@ -907,7 +959,7 @@ describe("over the wire", () => {
       get: (t, key) => (typeof t[key as keyof Tracer] === "function" ? (...args: unknown[]) => (seen.push(key, args), "span") : t[key as keyof Tracer]),
     });
     try {
-      upstream.script(strayCall, answerStep("[]"));
+      upstream.script(strayCall, answerStep(JSON.stringify([{ c: 1, fit: "none" }])));
       await withoutWaits(() => run({ bot: bot(), oneShot: undefined, tracer }));
       expect(upstream.requests).toHaveLength(2);
       const all = JSON.stringify(seen);

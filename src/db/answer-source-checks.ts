@@ -22,6 +22,8 @@ export interface StoredSourceClaim {
     missing: string[];
     around: { sentence?: string };
   };
+  /** Absent on a row from before it was stored. */
+  unread?: boolean;
 }
 
 export interface SourceCheckToStore {
@@ -103,6 +105,9 @@ export interface SourceCheckReport {
   medianMs: number | null;
   slowestMs: number | null;
   marks: Record<string, number>;
+  /** The full and half marks by what came of call 2: `without` of the `known` got no
+   *  usable reading. `unknown`: from a row that does not say. */
+  secondReading: { without: number; known: number; unknown: number };
   answersWithRed: number;
   /** All red marks of the period; `reds` holds the newest of them. */
   redCount: number;
@@ -123,19 +128,25 @@ export async function getSourceCheckReport(days: number, maxClaims: number): Pro
         percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE state <> 'left_out' AND ms > 0) AS median,
         max(ms) FILTER (WHERE state <> 'left_out' AND ms > 0) AS slowest
       FROM answer_source_checks c WHERE ${since}`,
-    sql`SELECT e->>'mark' AS mark, count(*)::int AS count FROM answer_source_checks c, jsonb_array_elements(c.claims) e WHERE ${since} GROUP BY 1`,
+    sql`
+      SELECT e->>'mark' AS mark, count(*)::int AS count, count(*) FILTER (WHERE e ? 'unread')::int AS known,
+        count(*) FILTER (WHERE e->'unread' = 'true')::int AS without
+      FROM answer_source_checks c, jsonb_array_elements(c.claims) e WHERE ${since} GROUP BY 1`,
     sql`
       SELECT c.message_id, c.created_at, m.bot_name, e, count(*) OVER ()::int AS total
       FROM answer_source_checks c JOIN messages m ON m.id = c.message_id, jsonb_array_elements(c.claims) e
       WHERE ${since} AND e->>'mark' = 'red'
       ORDER BY c.created_at DESC, c.message_id, (e->>'n')::int LIMIT ${RED_MARKS_LISTED}`,
   ]);
+  const placed = marks.filter((r) => r.mark === "full" || r.mark === "half");
+  const sum = (of: "count" | "known" | "without"): number => placed.reduce((n, r) => n + r[of], 0);
   return {
     outcomes: outcomes.map((r) => ({ state: r.state, reason: r.reason, count: r.count })),
     longAnswers: totals!.long,
     medianMs: totals!.median === null ? null : Number(totals!.median),
     slowestMs: totals!.slowest === null ? null : Number(totals!.slowest),
     marks: Object.fromEntries(marks.map((r) => [r.mark, r.count])),
+    secondReading: { without: sum("without"), known: sum("known"), unknown: sum("count") - sum("known") },
     answersWithRed: totals!.with_red,
     redCount: reds[0]?.total ?? 0,
     reds: reds.map((r) => {

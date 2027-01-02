@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./page-scripts.ts";
 import { COMPONENT_NAMES } from "../src/format/component-spec.ts";
 import { ANSWER } from "./answer-fixture.ts";
 import { colorParser, faint, paintedMeasure, THEMES, token } from "./contrast.ts";
@@ -102,7 +103,7 @@ test("on /answer-checks failed checks and red marks have their tones, and a labe
     await r.fulfill({ response, body: (await response.text()).replace('"failed":"', '"failed":"<b>') });
   });
   await page.goto("/answer-checks");
-  await expect(page.locator(".s-tile-label")).toHaveText(["Checks", "<b>Failed", "Left out", "Time, median", "Answers with a red mark", /^Answers with over/]);
+  await expect(page.locator(".s-tile-label")).toHaveText(["Checks", "<b>Failed", "Left out", "Time at the model, median", "Answers with a red mark", /^Answers with over/]);
   const tones = () => page.locator(".s-tile").evaluateAll((all) => all.map((e) => e.className));
   expect(await tones()).toEqual(["s-tile", "s-tile s-tile-warning", "s-tile", "s-tile", "s-tile s-tile-error", "s-tile"]);
   await expect(page.locator(".s-tile-sub")).toHaveText(["slowest 17.5 s", "2 of 8", "the rest is not checked"]);

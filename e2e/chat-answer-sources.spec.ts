@@ -432,14 +432,14 @@ test("a screen reader meets nothing at a claim without a mark, and the mark's na
     return {
       answer: said.some((n) => n.role === "StaticText" && n.name.includes("These are the rules")),
       unseen: said.filter((n) => /^\p{Cf}+$/u.test(n.name)).length,
-      marks: said.filter((n) => n.role === "button" && /^(Source \d|No source|Does not match)/.test(n.name)).map((n) => n.name).toSorted(),
+      marks: said.filter((n) => n.role === "button" && /^(Source \d|Found no source|Does not match)/.test(n.name)).map((n) => n.name).toSorted(),
     };
   };
   expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [] });
   release();
   await expect(note(page)).toHaveAttribute("data-state", "done");
   expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [
-    "Does not match the page Loans at the library, section Late fees", "No source for this",
+    "Does not match the page Loans at the library, section Late fees", "Found no source for this",
     "Source 1: the page Loans at the library, section Loans", "Source 1: the page Loans at the library, section Loans",
     "Source 2: the page Loans at the library, section Loans, says only a part of this", "Source 3: the page Loans at the library, section Late fees",
   ] });

@@ -58,7 +58,7 @@ test("an answer comes first, and then its marks: the events, the row, the page a
     "Source 1: the page Loans at the library, section Loans",
     "Source 2: the page Loans at the library, section Loans, says only a part of this",
     "Does not match the page Loans at the library, section Late fees",
-    "No source for this",
+    "Found no source for this",
     "Source 3: the page Loans at the library, section Late fees",
   ]);
   expect(page.all(".src-slot").map((s) => s.textContent).join("")).toBe("");
