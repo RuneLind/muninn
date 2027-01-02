@@ -208,14 +208,20 @@ let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Close abandoned turns now and every {@link DISCUSS_SWEEP_MS} (idempotent,
  *  unref'd): a turn whose process died is closed within the stale bound plus
- *  one sweep, whether or not its discussion is continued. */
-export function startDiscussTurnSweep(close: typeof closeAbandonedDiscussTurns = closeAbandonedDiscussTurns): void {
+ *  one sweep, whether or not its discussion is continued. `told` gets the
+ *  closed turns' ids, to show their stored messages on open /chat pages. */
+export function startDiscussTurnSweep(
+  told: (turnIds: string[]) => Promise<void> = async () => {},
+  close: typeof closeAbandonedDiscussTurns = closeAbandonedDiscussTurns,
+): void {
   if (sweepTimer) return;
   const log = getLog("wiki", "discuss");
   const tick = () => {
     close(DISCUSS_STALE_RUNNING_MS)
-      .then((ids) => {
-        if (ids.length > 0) log.info("closed {n} abandoned discuss turn(s)", { n: ids.length, turnIds: ids });
+      .then(async (ids) => {
+        if (ids.length === 0) return;
+        log.info("closed {n} abandoned discuss turn(s)", { n: ids.length, turnIds: ids });
+        await told(ids);
       })
       .catch((err) => log.warn("discuss turn sweep failed: {error}", { error: loggedError(err) }));
   };
@@ -530,6 +536,8 @@ const refuse = (status: DiscussRefusal["status"], body: DiscussRefusal["body"], 
  *  user and bot (the engine never imports chat state). Every call is
  *  best-effort; a throw is logged and the turn goes on. */
 export interface DiscussMirror {
+  /** Turns of the thread that this one's start closed as abandoned: shown before its question. */
+  abandoned?(turnIds: string[]): Promise<void>;
   userMessage(m: { id: string; text: string; createdAt: number }): void;
   delta(text: string): void;
   tool(m: { name: string; displayName: string; input: string; label: string; detail: string }): void;
@@ -924,7 +932,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     };
 
     let threadId: string;
-    let turn: { id: string; seq: number; userMessageId: string | null };
+    let turn: { id: string; seq: number; userMessageId: string | null; abandoned?: string[] };
     const question = p.body.question.trim();
     const userText = threadUserMessage(question, p.body.selection);
     try {
@@ -980,6 +988,9 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
         log.warn("discuss chat mirror failed: {error}", { error: loggedError(err, String(err)) });
       }
     };
+    if (turn.abandoned) {
+      await mirror?.abandoned?.(turn.abandoned).catch((err) => log.warn("discuss chat mirror failed: {error}", { error: loggedError(err, String(err)) }));
+    }
     if (turn.userMessageId) {
       const id = turn.userMessageId;
       mirrored((m) => m.userMessage({ id, text: userText, createdAt: Date.now() }));
