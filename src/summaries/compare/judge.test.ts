@@ -12,6 +12,7 @@ import { EMBED_MODEL } from "./embed-client.ts";
 import { startSummaryPointsJob, stopSummaryPointsJob } from "./job.ts";
 import { COMPARISONS_A_DAY, createSummaryJudge, judgeSummary, nextTryAt, UNREAD_MAX, type JudgeDeps } from "./judge.ts";
 import type { ModelQuestion } from "./looks.ts";
+import { newReadMemory, readSummaries, type ReadDeps } from "./read.ts";
 
 setupTestDb();
 
@@ -60,6 +61,7 @@ const points = async (docId: string) =>
   (await getDb()`
     SELECT n, verdict, news, older_collection, older_doc_id, older_heading, older_text, older_author, older_day::text
     FROM summary_points WHERE doc_id = ${docId} ORDER BY n`).map((r) => ({ ...r }));
+const summaryIds = async () => (await getDb()`SELECT doc_id FROM summary_compares ORDER BY doc_id`).map((r) => r.doc_id);
 const verdictsOf = async (docId: string) => (await points(docId)).map((p: Record<string, unknown>) => p.verdict);
 
 async function logs(run: () => Promise<unknown>): Promise<string[]> {
@@ -212,6 +214,27 @@ describe("new points and deleted summaries", () => {
     expect(await points("new")).toEqual(before);
   });
 
+  test("moved in huginn's listing: the new id is read before the old one's verdicts are looked at", async () => {
+    const ferns = "ferns are said here in a line that is long enough";
+    await save("old", "2026-12-01", [ferns]);
+    await save("new", "2026-12-20", [ferns]);
+    const { deps, w } = world();
+    await judgeSummary(key("new"), deps);
+    const memory = newReadMemory();
+    const listed = [["moved/old", "https://example.com/old", "2026-12-01"], ["new", "https://example.com/new", "2026-12-20"]];
+    const huginn: ReadDeps = {
+      now: () => w.now,
+      list: async (collections) => ({
+        byCollection: Object.fromEntries(collections.map((c) => [c, c === C ? listed.map(([id, url, day]) => ({ id: id!, url: url!, date: day!, modifiedTime: day! })) : []])),
+        errors: [],
+      }),
+      readFile: async () => `- ${ferns}\n`,
+      embed: async (texts) => texts.map(() => Float32Array.from({ length: 768 }, (_, i) => (i === 0 ? 1 : 0))),
+    };
+    for (let hour = 0; hour < 3; hour++) await readSummaries(huginn, memory, { limit: 25 });
+    expect(await summaryIds()).toEqual(["moved/old", "new"]);
+    expect((await points("new")).map((p: Record<string, unknown>) => [p.verdict, p.older_doc_id])).toEqual([["had", "moved/old"]]);
+  });
   test("one that moved to another category keeps them, under its new id", async () => {
     await judged();
     await save("moved/old", "2026-12-01", ["ferns", "moss"], { url: "https://example.com/old" });
