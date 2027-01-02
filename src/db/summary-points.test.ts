@@ -91,9 +91,9 @@ describe("nearestOlderPoints", () => {
     await storeSummaryPoints(later());
     await getDb()`UPDATE summary_points SET n = 100 + (n * 17) % 41 WHERE doc_id = 'a'`;
     // The index gives them in rising order; without it they come as they lie.
-    await closeDb();
-    initDb({ databaseUrl: `${TEST_DATABASE_URL}?enable_indexscan=off&enable_bitmapscan=off` } as Config);
     try {
+      await closeDb();
+      initDb({ databaseUrl: `${TEST_DATABASE_URL}?enable_indexscan=off&enable_bitmapscan=off` } as Config);
       expect(await near()).toEqual([100, 101, 102, 103, 104, 105].map((n) => `a:${n}`));
     } finally {
       await replaceTestDbPool();
