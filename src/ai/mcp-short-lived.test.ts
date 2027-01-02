@@ -4,6 +4,7 @@
  * before and after.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -350,6 +351,35 @@ describe("a server is reached as the bot's connector reaches it", () => {
       expect(keys).toContain("${MCP_SHORT_NONE}");
     } finally {
       delete process.env.MCP_SHORT_KEY;
+    }
+  });
+
+  test("an address that is not valid is refused without the address, in the error and in what the check logs", async () => {
+    process.env.MCP_SHORT_KEY = "nokkelen";
+    const records: LogRecord[] = [];
+    await configure({ reset: true, sinks: { test: (r) => records.push(r) }, loggers: [
+      { category: ["muninn"], sinks: ["test"], lowestLevel: "debug" }, { category: ["logtape", "meta"], lowestLevel: null },
+    ] });
+    try {
+      const servers: Record<string, RawMcpServerEntry> = {};
+      for (const type of ["http", "sse"]) {
+        for (const address of ["http://mcp.test:${MCP_SHORT_KEY}/a", "mcp.test/a?key=${MCP_SHORT_KEY}", "http://[mcp.test/a?key=nokkelen"]) {
+          servers[`s${Object.keys(servers).length}`] = { type, url: address };
+          for (const c of [...CONNECTORS, "openai-compat" as const]) {
+            const err = await pingMcpServer({ type, url: address }, dir, 2_000, c).catch((e) => e);
+            expect(err.message, `${c} ${address}`).toBe(`invalid url for ${type}`);
+            expect(err.cause).toBeUndefined();
+            expect(Bun.inspect(err) + err.stack).not.toMatch(/nokkelen|mcp\.test/);
+          }
+        }
+      }
+      const { failedServers } = (await loadToolsForCheck(bot("feil", servers), 2_000))!;
+      expect(failedServers).toHaveLength(6);
+      expect(records.map((r) => r.properties.server).sort()).toEqual(failedServers.sort());
+      expect(JSON.stringify(records)).not.toMatch(/nokkelen|mcp\.test/);
+    } finally {
+      delete process.env.MCP_SHORT_KEY;
+      await reset();
     }
   });
 

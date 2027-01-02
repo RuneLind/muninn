@@ -38,7 +38,7 @@ const fillInAll = (map: Record<string, string> | undefined) =>
  * server in the bot folder, and go from HTTP to SSE ({@link refusesHttp}, 2.1.358 and the SDK's 2.1.352);
  * the CLI alone knows `streamable-http`, which the other connectors' own code
  * drops. `openai-compat` sends no headers and speaks Streamable HTTP to `sse`
- * entries too. Throws on an entry with no url or command.
+ * entries too. Throws on an entry with no url or command, or a url that is not valid.
  */
 export function mcpTarget(raw: RawMcpServerEntry, botDir: string, connector: ConnectorType = "claude-cli"): McpTarget {
   const claude = connector === "claude-cli" || connector === "claude-sdk";
@@ -48,8 +48,11 @@ export function mcpTarget(raw: RawMcpServerEntry, botDir: string, connector: Con
   const http = entry.type === "http" || (connector === "claude-cli" && entry.type === "streamable-http");
   if (http || entry.type === "sse") {
     if (!entry.url) throw new Error(`missing url for ${entry.type}`);
+    // `new URL` would quote the address in its error, and a filled-in one can hold a key.
+    const url = URL.parse(entry.url);
+    if (!url) throw new Error(`invalid url for ${entry.type}`);
     const bare = connector === "openai-compat";
-    return { url: new URL(entry.url), sse: !http && !bare, orSse: http && claude, headers: bare ? {} : entry.headers ?? {} };
+    return { url, sse: !http && !bare, orSse: http && claude, headers: bare ? {} : entry.headers ?? {} };
   }
   if (!entry.command) throw new Error("missing command");
   return {

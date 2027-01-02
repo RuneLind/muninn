@@ -1,9 +1,9 @@
 /**
- * The console sink, read from a child process's stdout and stderr: an
- * in-process test would have to reconfigure the global LogTape instance.
+ * The console and file sinks, read from a child process's output and its log
+ * folder: an in-process test would have to reconfigure the global LogTape instance.
  */
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runProc } from "./utils/run-proc.ts";
@@ -12,14 +12,19 @@ import { testTempDirSync } from "./test/temp-dir.ts";
 const dir = testTempDirSync(path.join(tmpdir(), "muninn-logging-"));
 const MODULE = path.resolve(import.meta.dir, "logging.ts");
 
-async function runLogging(name: string, options: string, body: string, env?: Record<string, string>) {
+/** Runs `body` in a child after `setupLogging(<args>)`. */
+async function runChild(name: string, args: string, body: string, env?: Record<string, string>) {
   const file = path.join(dir, `${name}.ts`);
   writeFileSync(file, `import { setupLogging, getLog } from ${JSON.stringify(MODULE)};
-await setupLogging("none"${options});
+await setupLogging(${args});
 const log = getLog("ai", "executor");
 ${body}
 `);
-  const r = await runProc([process.execPath, "--no-env-file", file], 10_000, "logging-child", { processGroup: true, cwd: dir, env: { ...process.env, FORCE_COLOR: undefined, ...env } });
+  return runProc([process.execPath, "--no-env-file", file], 10_000, "logging-child", { processGroup: true, cwd: dir, env: { ...process.env, FORCE_COLOR: undefined, ...env } });
+}
+
+async function runLogging(name: string, options: string, body: string, env?: Record<string, string>) {
+  const r = await runChild(name, `"none"${options}`, body, env);
   expect(r.exitCode).toBe(0);
   return r;
 }
@@ -171,5 +176,49 @@ log.info("done", { ms: performance.now() - start });`);
     const [long, done] = lines(r.stdout).map((l) => JSON.parse(l));
     expect(long.message).toBe("[person] " + "{a".repeat(50_000));
     expect(done.ms).toBeLessThan(1_000); // measured: 55 ms, and 2,800 ms when each `{` was looked up to the end
+  });
+});
+
+describe("file sink", () => {
+  /** The child's log files by name, each as its lines' messages; a line that is no JSON fails the test. */
+  async function logged(name: string, body: string) {
+    const logDir = path.join(dir, `${name}-logs`);
+    const r = await runChild(name, JSON.stringify(logDir), body);
+    const files = existsSync(logDir) ? readdirSync(logDir).sort() : [];
+    return { r, days: files.map((f) => lines(readFileSync(path.join(logDir, f), "utf8")).map((l) => JSON.parse(l).message as string)) };
+  }
+
+  test.each([
+    ["killed", `log.error("the last line"); process.kill(process.pid, "SIGKILL"); await Bun.sleep(5_000);`],
+    ["exited", `log.error("the last line"); process.exit(1);`],
+  ])("a process that is %s right after a line leaves the line in the file", async (how, body) => {
+    const { r, days } = await logged(how, body);
+    expect(r.exitCode).not.toBe(0);
+    expect(days).toEqual([["the last line"]]);
+  });
+
+  test("a line is in the file before the next statement of a process that goes on", async () => {
+    const { r } = await logged("goes-on", `
+log.error("the newest line");
+const { readdirSync, readFileSync } = await import("node:fs");
+const logs = ${JSON.stringify(path.join(dir, "goes-on-logs"))};
+process.stdout.write("FILE:" + readFileSync(logs + "/" + readdirSync(logs)[0], "utf8"));`);
+    expect(r.stdout).toContain('FILE:{"ts":');
+  });
+
+  test("lines in a quick row are all there, in order, when the process is killed after the last", async () => {
+    const { days } = await logged("row", `
+for (let i = 0; i < 300; i++) log.info("line {i} {pad}", { i, pad: "æ".repeat(i) });
+process.kill(process.pid, "SIGKILL"); await Bun.sleep(5_000);`);
+    expect(days).toEqual([Array.from({ length: 300 }, (_, i) => `line ${i} ${"æ".repeat(i)}`)]);
+  });
+
+  test("a line from before midnight stays in its own day's file", async () => {
+    const { days } = await logged("midnight", `
+const Real = Date; let now = new Real(2030, 0, 1, 23, 59, 59).getTime();
+globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } };
+log.info("opens the file of the day the process started");
+log.info("before"); now += 2_000; log.info("after"); now += 6_000; log.info("later");`);
+    expect(days.slice(-2)).toEqual([[expect.any(String), "before"], ["after", "later"]]);
   });
 });
