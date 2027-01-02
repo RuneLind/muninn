@@ -316,7 +316,7 @@ export function makeSourcePanel(host: Host) {
     if (current()?.dataset.msgId === pressed.id) listed()?.classList.add("is-on");
   }
 
-  /** A claim's place in the list, the pressed one's when none is named: its card, or its line among the claims with no source. */
+  /** A claim's place in the list, the pressed one's when none is named: its card, or its line among those the check found no source for. */
   function listed(index = pressed?.index): HTMLElement | null {
     if (index === undefined) return null;
     return [...list.querySelectorAll<HTMLElement>("[data-claims]")].find((n) => (JSON.parse(n.dataset.claims!) as number[]).includes(index))

@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import * as checksDb from "../db/answer-source-checks.ts";
 import type { StoredMarks, StoredSourceClaim } from "../db/answer-source-checks.ts";
+import { MAX_CHECKED_CLAIMS } from "./limits.ts";
 import { shownCheck, shownChecks, shownClaims, shownMarks } from "./shown.ts";
 
 const at = (sentence: string, heading = "Loans", relPath = "concepts/Loans.md"): StoredSourceClaim["place"] =>
@@ -52,11 +53,16 @@ describe("shownCheck", () => {
   ])("the answer is cut into other claims now, %s: not checked", (_what, stored) => expect(shownCheck(stored, ANSWER)).toEqual({ state: "none" }));
   // Stored before a first reply with nothing usable counted as a failed check.
   const unread = (...texts: string[]): StoredMarks => ({ state: "done", reason: null, claims: texts.map((t, i) => claim(i + 1, t, "unchecked")) });
+  const LONG = Array.from({ length: MAX_CHECKED_CLAIMS + 2 }, (_, i) => `Rule number ${i + 1}`);
+  const LIST = LONG.map((t) => `- ${t}`).join("\n");
   test.each<[string, StoredMarks, string, object]>([
     ["every claim", unread("A book: three weeks", "A film: one week"), ANSWER, { state: "failed", reason: "first_call" }],
     ["every claim, and the answer has other claims now", unread("A book: three weeks", "A film: two weeks"), ANSWER, { state: "none" }],
     ["one claim of two", { ...unread(), claims: [claim(1, "A book: three weeks", "unchecked"), claim(2, "A film: one week", "opens")] }, ANSWER,
       { state: "done", marks: [{ mark: "unchecked" }, { mark: "opens" }], claims: [{ text: "A book: three weeks" }, { text: "A film: one week" }] }],
+    ["every claim of more than are checked", unread(...LONG), LIST, { state: "failed", reason: "first_call" }],
+    ["all but the last claim that is checked, and those past it", { ...unread(), claims: LONG.map((t, i) => claim(i + 1, t, i === MAX_CHECKED_CLAIMS - 1 ? "none" : "unchecked")) }, LIST,
+      { state: "done", marks: LONG.map((_, i) => ({ mark: i === MAX_CHECKED_CLAIMS - 1 ? "none" : "unchecked" })), claims: LONG.map((text) => ({ text })) }],
     ["no claim, as there is none", unread(), "Yes.", { state: "done", marks: [], claims: [] }],
   ])("stored as done and not checked: %s", (_what, stored, content, shown) => expect(shownCheck(stored, content)).toEqual(shown as ReturnType<typeof shownCheck>));
   test("failed and left out keep their reason", () => {

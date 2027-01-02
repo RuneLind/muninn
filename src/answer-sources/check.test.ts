@@ -485,6 +485,15 @@ describe("checkAnswerSources", () => {
       expect(calls).toHaveLength(2);
     });
 
+    test.each<[string, unknown]>([
+      ["no list", "No."],
+      ["nothing usable", [{ c: 1, at: "1-1", fit: "exact" }]],
+      ["nothing usable", []],
+    ])("the log tells the two apart: %s in the reply", async (what, first) => {
+      const log = await loggedOn("nais", () => run({}, first, first));
+      expect(log).toContain(`Source check failed: first_call (source check: ${what} in the reply)`);
+    });
+
     test("a failed call is logged by its kind on nais too, with no word of the error", async () => {
       const log = await loggedOn("nais", () => run({}, new Error("429: Nordmann asked too often")));
       expect(log).toContain("Source check failed: first_call (source check: other)");

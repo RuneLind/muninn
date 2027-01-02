@@ -87,13 +87,13 @@ test("every text of the line, in both languages, and the page gets those of the 
 });
 
 test.each([
-  ["nais", ["Tid hos modellen, midterste", "tregeste", "Påstander uten andre lesing"], { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
-  ["default", ["Time at the model, median", "slowest", "Claims without the second reading"], { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
+  ["nais", ["Median tid hos modellen", "tregeste"], { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
+  ["default", ["Time at the model, median", "slowest"], { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
 ] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, labels, reasons, usual, others) => {
   const html = renderAnswerChecksPage(true, profile);
   const texts = JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!);
   expect(texts.reasons).toMatchObject(reasons);
-  expect([texts.time, texts.slowest, texts.unread]).toEqual([...labels]);
+  expect([texts.time, texts.slowest]).toEqual([...labels]);
   const intro = /<p class="ac-intro">(.*?)<\/p>/s.exec(html)![1]!;
   for (const words of [usual, ...others]) expect(intro).toContain(words);
 });
@@ -177,6 +177,8 @@ test("what the source panel says of a check that has no numbers to show", async 
   expect(panel()).toBe(CHECKING);
   release();
   await shows(page, "done");
+  // Every claim is checked, so nothing is said of it, not even an empty line.
+  expect(page.all("#inspectorSources .src-head .src-line")).toHaveLength(0);
   const messageId = (await answerRows(thread.id)).at(-1)!.id as string;
   const tell = async (check: { state: string; reason?: string; marks?: object[]; claims?: object[] }) => {
     const [before, conv] = [page.$(".msg-source-note")!.textContent, await conversation()];

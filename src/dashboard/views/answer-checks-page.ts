@@ -13,6 +13,14 @@ export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 /** `queue`: no place in the queue. `done`: made, so it has no reason. */
 type Reasons = Record<FailedReason | LeftOutReason | "queue" | "done", string>;
 
+const MARK_NAMES = {
+  nb: { full: "Siden sier alt", half: "Siden sier en del", red: "Passer ikke med siden", none: "Fant ingen kilde", opens: "Åpner bare en liste", unchecked: "Ikke sjekket" },
+  en: { full: "The page says all of it", half: "The page says a part", red: "Does not match the page", none: "Found no source", opens: "Only opens a list", unchecked: "Not checked" },
+};
+
+/** The text under the marks. In a pair, the first is for the number 1; what stands between `**` is bold. */
+type Second = { how: string } & Record<"without" | "mark" | "all" | "older", [one: string, more: string]>;
+
 const TEXTS = {
   nb: {
     intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går.",
@@ -24,15 +32,18 @@ const TEXTS = {
     checks: "Sjekker",
     failed: "Feilet",
     leftOut: "Utelatt",
-    time: "Tid hos modellen, midterste",
+    time: "Median tid hos modellen",
     slowest: "tregeste",
     withRed: "Svar med rødt merke",
     long: `Svar med over ${MAX_CHECKED_CLAIMS} påstander`,
     longSub: "resten er ikke sjekket",
-    unread: "Påstander uten andre lesing",
-    unreadOf: "som skulle sammenlignes",
-    unreadUnknown: "eldre er ikke talt",
-    unreadNote: "«Påstander uten andre lesing»: stedet ble funnet, men ordene i påstanden ble ikke sammenlignet med det, fordi det andre kallet feilet, tiden gikk ut eller påstanden ble hoppet over. Merket er da «Siden sier en del», også når siden kan si alt.",
+    second: {
+      how: "Sjekken leser to ganger: først finner den stedet, så sammenligner den ordene i påstanden med det.",
+      without: ["For **{n} av {of}** påstand ble ordene ikke sammenlignet.", "For **{n} av {of}** påstander ble ordene ikke sammenlignet."],
+      mark: [`Den står som «${MARK_NAMES.nb.half}», også når siden kan si alt.`, `De står som «${MARK_NAMES.nb.half}», også når siden kan si alt.`],
+      all: ["Ordene ble sammenlignet for **{n}** påstand.", "Ordene ble sammenlignet for alle **{n}** påstandene."],
+      older: ["{n} eldre påstand er ikke talt med.", "{n} eldre påstander er ikke talt med."],
+    } satisfies Second,
     outcomes: "Hvordan det gikk",
     marks: "Merker",
     reasons: {
@@ -44,7 +55,7 @@ const TEXTS = {
       other_source: "Utelatt: svaret brukte en annen kilde",
       no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot",
     } satisfies Reasons,
-    markNames: { full: "Siden sier alt", half: "Siden sier en del", red: "Passer ikke med siden", none: "Fant ingen kilde", opens: "Åpner bare en liste", unchecked: "Ikke sjekket" },
+    markNames: MARK_NAMES.nb,
     reds: "Røde merker",
     redsNone: "Ingen røde merker i perioden.",
     newest: "Viser de nyeste",
@@ -77,10 +88,13 @@ const TEXTS = {
     withRed: "Answers with a red mark",
     long: `Answers with over ${MAX_CHECKED_CLAIMS} claims`,
     longSub: "the rest is not checked",
-    unread: "Claims without the second reading",
-    unreadOf: "to be compared",
-    unreadUnknown: "older not counted",
-    unreadNote: "“Claims without the second reading”: the place was found, but the words of the claim were not compared with it, because the second call failed, the time ran out or the claim was skipped. The mark is then “The page says a part”, also when the page may say all of it.",
+    second: {
+      how: "The check reads twice: first it finds the place, then it compares the words of the claim with it.",
+      without: ["For **{n} of {of}** claim the words were not compared.", "For **{n} of {of}** claims the words were not compared."],
+      mark: [`It counts as “${MARK_NAMES.en.half}”, also when the page may say all of it.`, `They count as “${MARK_NAMES.en.half}”, also when the page may say all of it.`],
+      all: ["The words were compared for **{n}** claim.", "The words were compared for all **{n}** claims."],
+      older: ["{n} older claim is not counted.", "{n} older claims are not counted."],
+    } satisfies Second,
     outcomes: "How it went",
     marks: "Marks",
     reasons: {
@@ -92,7 +106,7 @@ const TEXTS = {
       other_source: "Left out: the answer used another source",
       no_wiki_text: "Left out: no wiki text to check against",
     } satisfies Reasons,
-    markNames: { full: "The page says all of it", half: "The page says a part", red: "Does not match the page", none: "Found no source", opens: "Only opens a list", unchecked: "Not checked" },
+    markNames: MARK_NAMES.en,
     reds: "Red marks",
     redsNone: "No red marks in this period.",
     newest: "Showing the newest",
@@ -149,6 +163,8 @@ export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile 
     .ac-tables table { width: 100%; border-collapse: collapse; font-size: 13px; }
     .ac-tables th, .ac-tables td { text-align: left; padding: 5px 0; border-top: 1px solid var(--border-primary); color: var(--text-secondary); font-weight: 400; }
     .ac-tables td { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+    .ac-second { font-size: 13px; line-height: 1.5; color: var(--text-muted); margin-top: 16px; }
+    .ac-second b { color: var(--text-primary); white-space: nowrap; }
     .ac-red { background: var(--bg-panel); border: 1px solid var(--border-primary); border-left: 3px solid var(--status-error); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
     .ac-meta { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; overflow-wrap: anywhere; }
     .ac-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px 20px; margin-bottom: 10px; }
@@ -213,6 +229,21 @@ const CLIENT = `(function() {
     return n;
   }
 
+  /** What came of the second reading. Null when no row says: one from before it was stored is never counted as read. */
+  function secondReading(d) {
+    var s = d.secondReading, w = t.second;
+    if (!s || !s.known) return null;
+    var one = function(pair, count) { return pair[count === 1 ? 0 : 1]; };
+    var says = [w.how].concat(
+      s.without
+        ? [one(w.without, s.known).replace('{n}', s.without).replace('{of}', s.known), one(w.mark, s.without)]
+        : [one(w.all, s.known).replace('{n}', s.known)],
+      s.unknown ? [one(w.older, s.unknown).replace('{n}', s.unknown)] : []);
+    var p = el('p', 'ac-second');
+    says.join(' ').split('**').forEach(function(text, i) { p.appendChild(i % 2 ? el('b', '', text) : document.createTextNode(text)); });
+    return p;
+  }
+
   function redMark(r) {
     var card = el('article', 'ac-red');
     var where = [new Date(r.createdAt).toLocaleString(document.documentElement.lang), r.botName, [r.title, r.heading].filter(Boolean).join(' › ')].filter(Boolean).join(' · ');
@@ -249,8 +280,6 @@ const CLIENT = `(function() {
     if (wasOn) wasOn.hidden = !d.outcomes.length;
     var of = function(state) { return d.outcomes.filter(function(o) { return o.state === state; }).reduce(function(n, o) { return n + o.count; }, 0); };
     var done = of('done'), failed = of('failed'), leftOut = of('left_out');
-    // Left out when no check says: one from before it was stored is never counted as read.
-    var second = d.secondReading || { known: 0 };
     var tiles = el('div', 'summary-tiles');
     tiles.innerHTML = [
       { label: t.checks, value: done + failed + leftOut },
@@ -259,12 +288,10 @@ const CLIENT = `(function() {
       { label: t.time, value: seconds(d.medianMs), sub: t.slowest + ' ' + seconds(d.slowestMs) },
       { label: t.withRed, value: done ? Math.round(100 * d.answersWithRed / done) + ' %' : '–', sub: d.answersWithRed + ' ' + t.of + ' ' + done, tone: d.answersWithRed ? 'error' : '' },
       { label: t.long, value: d.longAnswers, sub: t.longSub }
-    ].concat(second.known ? [{
-      label: t.unread, value: second.without, tone: second.without ? 'warning' : '',
-      sub: t.of + ' ' + second.known + ' ' + t.unreadOf + (second.unknown ? ', ' + second.unknown + ' ' + t.unreadUnknown : '')
-    }] : []).map(window.tileHtml).join('');
+    ].map(window.tileHtml).join('');
     var marks = table(t.marks, Object.keys(t.markNames).map(function(m) { return [t.markNames[m], d.marks[m] || 0]; }));
-    if (second.without) marks.appendChild(el('p', 'ac-note', t.unreadNote));
+    var second = secondReading(d);
+    if (second) marks.appendChild(second);
     var reds = under(el('section'), el('h3', '', t.reds + ' (' + d.redCount + ')'));
     if (!d.redCount) reds.appendChild(el('p', 'ac-note', t.redsNone));
     if (d.redCount > d.reds.length) reds.appendChild(el('p', 'ac-note', t.newest + ' ' + d.reds.length + ' ' + t.of + ' ' + d.redCount + '.'));

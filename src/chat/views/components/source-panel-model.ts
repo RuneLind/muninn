@@ -15,7 +15,7 @@ export interface SourceCard {
 export interface PanelAnswer {
   reds: SourceCard[];
   sources: SourceCard[];
-  /** Claims with no source, by their index in the answer. */
+  /** Claims the check found no source for, by their index in the answer. */
   without: { index: number; text: string }[];
   pages: number;
   /** Whether the answer has more claims than are checked. */
