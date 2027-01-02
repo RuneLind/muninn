@@ -9,7 +9,8 @@ What is new in a summary: each of its points is compared with the points of ever
 - **A moved document keeps its `saved_at`**: another category is a new id with the same url. It takes the time from the row in its collection whose id is no longer listed, and that row stays until the new id is read.
 - **A copy of the same video is never a neighbour** (`copyKeyOf`).
 - **A document is removed when two full runs in a row do not find it** (kept in memory; a restart starts over). A delete made in muninn removes it at once.
-- **Nothing is removed on a doubtful listing**: one that failed, is empty, or lacks more than 20 documents and more than 2% of those the table has for that collection. After a real clear-out of that size, delete the rows by hand.
-- **A huginn that is late is not asked again at once**: a call given up on still runs there, so the run ends and the next hourly one goes on.
+- **Nothing is removed on a doubtful listing**: one that failed, is empty, or lacks more than 20 documents and more than 2% of those the table has for that collection. After a real clear-out of that size, delete the rows by hand: a warning, once for each reason until the listing is believed again, is the only sign that they wait.
+- **A huginn that is late is not asked again at once**: a call given up on still runs there, so the run ends and the next hourly one goes on. Only what was saved while that run was on is still looked for each minute.
+- **A stop ends the run at once**: every call to huginn takes the run's signal, and nothing is written or removed after it. A new `await` before a write needs a new look at the signal.
 - **The pokes**: every writer of a summary document calls `notifySummaryDocumentStored` (`../document-stored.ts`) once huginn has confirmed the write. A new writer does the same; without it the document waits for the hourly run.
 - The first read of everything is `scripts/fill-summary-points.ts`, not the job.

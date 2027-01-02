@@ -10,8 +10,9 @@ import { notifySummaryDocumentStored } from "../document-stored.ts";
 import type { ListedCollectionDoc } from "../list-collections.ts";
 import { SUMMARY_SOURCES } from "../sources.ts";
 import { EMBED_MODEL, EmbedRouteMissing } from "./embed-client.ts";
+import { copyKeyOf } from "./saved-at.ts";
 import { createSummaryPointsJob, startSummaryPointsJob, stopSummaryPointsJob } from "./job.ts";
-import type { ReadDeps } from "./read.ts";
+import { huginnReadDeps, type ReadDeps } from "./read.ts";
 
 setupTestDb();
 
@@ -195,11 +196,104 @@ describe("reading", () => {
     expect(await stored()).toHaveLength(2);
   });
 
+  test("the newest first, when there are more than one run reads", async () => {
+    const { w, job } = world();
+    for (let i = 10; i < 40; i++) {
+      w.write(`${i}.md`, point("one"));
+      w.index.get(YT)!.push({ id: `${i}.md`, modifiedTime: "", date: `2026-09-${i - 9}`.replace(/-(\d)$/, "-0$1") });
+    }
+    await job.tick();
+    expect(w.readFiles).toEqual(Array.from({ length: 25 }, (_, i) => `${39 - i}.md`));
+  });
+
+  test("an id that leaves its collection is not read", async () => {
+    const { w, job } = world();
+    w.add("../other/a.md", point("one"));
+    w.add("b.md", point("one"));
+    await job.tick();
+    expect(w.readFiles).toEqual(["b.md"]);
+  });
+
+  test("the same points under another url and author: both are moved", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one"));
+    await job.tick();
+    w.files.set(`${YT}/a.md`, `---\nauthor: "Someone else"\n---\n\n${point("one")}`);
+    w.list("a.md", "2026-10-12T09:00:00", YT, "https://youtu.be/abcDEF12_-3");
+    w.now += 60 * MINUTE;
+    await job.tick();
+    const [row] = await getDb()`SELECT url, copy_key, author FROM summary_compares`;
+    expect(row).toEqual({ url: "https://youtu.be/abcDEF12_-3", copy_key: copyKeyOf("https://youtu.be/abcDEF12_-3"), author: "Someone else" });
+    expect(w.embedded).toHaveLength(1);
+  });
+
+  test("the log names up to three of the documents it could not read", async () => {
+    const { w, job } = world();
+    for (const id of ["a.md", "b.md", "c.md"]) w.add(id, point("poison"));
+    expect(await logs(() => job.tick())).toEqual([
+      `Summary points: 3 documents could not be read (${YT}/a.md, ${YT}/b.md, ${YT}/c.md), first: no vectors for this one`,
+    ]);
+    w.add("d.md", point("poison"));
+    w.now += 60 * MINUTE;
+    expect(await logs(() => job.tick())).toEqual([
+      `Summary points: 4 documents could not be read (${YT}/d.md, ${YT}/a.md, ${YT}/b.md, …), first: no vectors for this one`,
+    ]);
+  });
+
+  test("a huginn past its time limit is told as slow, not as away, also after another failure", async () => {
+    const { w, deps, job } = world();
+    w.list("no-file.md");
+    for (const id of ["a.md", "b.md"]) w.add(id, point("one"));
+    deps.embed = async () => {
+      throw new KnowledgeApiError("Knowledge API unreachable", 503, undefined, undefined, "late");
+    };
+    expect(await logs(() => job.tick())).toEqual([
+      `Summary points: huginn was too slow with the vectors of ${YT}/a.md, so this run ended there`,
+      `Summary points: 1 documents could not be read (${YT}/no-file.md), first: huginn did not serve the source file`,
+    ]);
+    expect(w.readFiles).toEqual(["no-file.md", "a.md"]);
+  });
+
   test("a stop ends the run between two documents", async () => {
     const { w, job } = world();
     w.add("a.md", point("one"));
     await job.tick(AbortSignal.abort());
     expect(w.readFiles).toEqual([]);
+  });
+
+  for (const when of ["the vectors are made", "the time it was saved is looked up"]) {
+    test(`a stop while ${when}: nothing is stored`, async () => {
+      const { w, deps, job } = world();
+      const stop = new AbortController();
+      w.add("a.md", point("one"));
+      const embed = deps.embed;
+      deps.embed = async (texts) => {
+        if (when === "the vectors are made") stop.abort();
+        else deps.now = () => (stop.abort(), w.now);
+        return embed(texts);
+      };
+      await job.tick(stop.signal);
+      expect(stop.signal.aborted).toBe(true);
+      expect(w.embedded).toHaveLength(1);
+      expect(await stored()).toEqual([]);
+    });
+  }
+
+  test("a stop while a file with the same points is read: its row is not touched", async () => {
+    const { w, deps, job } = world();
+    const stop = new AbortController();
+    w.add("a.md", point("one"));
+    await job.tick();
+    w.list("a.md", "2026-10-12T09:00:00");
+    w.now += 60 * MINUTE;
+    const readFile = deps.readFile;
+    deps.readFile = async (key) => {
+      stop.abort();
+      return readFile(key);
+    };
+    await job.tick(stop.signal);
+    expect(w.readFiles).toHaveLength(2);
+    expect((await getDb()`SELECT modified_time FROM summary_compares`)[0]!.modified_time).toBe("2026-10-10T11:00:00");
   });
 });
 
@@ -382,6 +476,40 @@ describe("removing", () => {
     });
   }
 
+  test("each reason not to remove is said once, until the listing is believed again", async () => {
+    const made = await filled(60);
+    const { w } = made;
+    const all = w.index.get(YT)!;
+    const said = await logs(async () => {
+      for (const listing of ["failed", "half", "failed", "half", "all", "half"]) {
+        if (listing === "failed") w.failing.add(YT);
+        else w.failing.clear();
+        w.index.set(YT, listing === "half" ? all.slice(30) : all);
+        await hour(made);
+      }
+    });
+    const line = (gone: number, why: string) => `Summary points: nothing is removed from ${YT}, where ${gone} of 60 are not listed: ${why}`;
+    const many = line(30, "too many at once to be believed");
+    expect(said).toEqual([line(60, "its listing failed"), many, many]);
+    expect(await left()).toBe(60);
+  });
+
+  test("a stop while the collections are listed: nothing is removed", async () => {
+    const made = await filled(3);
+    const { deps, job, w } = made;
+    keep(w, 2);
+    await hour(made);
+    const stop = new AbortController();
+    const list = deps.list;
+    deps.list = async (collections) => {
+      stop.abort();
+      return list(collections);
+    };
+    await job.tick(stop.signal);
+    expect(w.listed).toHaveLength(2);
+    expect(await left()).toBe(3);
+  });
+
   test("one collection in doubt does not hold back another", async () => {
     const made = await filled(3);
     const { w } = made;
@@ -480,6 +608,51 @@ describe("told that something was stored", () => {
     });
   }
 
+  test("a late answer drops what was told before its run, not what was told during it", async () => {
+    const { w, deps, job } = await afterFirstRun();
+    w.add("before.md", point("one"));
+    job.stored({ collection: YT, docId: "before.md" });
+    const embed = deps.embed;
+    deps.embed = async () => {
+      w.add("meanwhile.md", point("one"));
+      job.stored({ collection: YT, docId: "meanwhile.md" });
+      throw new KnowledgeApiError("late", 503, undefined, undefined, "late");
+    };
+    w.now += MINUTE;
+    await job.tick();
+    deps.embed = embed;
+    w.now += MINUTE;
+    await job.tick();
+    expect(await stored()).toEqual(["meanwhile.md:1"]);
+  });
+
+  test("stored again while it was being read: it is read once more", async () => {
+    const { w, deps, job } = await afterFirstRun();
+    w.add("a.md", point("one"));
+    job.stored({ collection: YT, docId: "a.md" });
+    const embed = deps.embed;
+    deps.embed = async (texts) => {
+      w.add("a.md", point("two"), "2026-10-10T12:01:00");
+      job.stored({ collection: YT, docId: "a.md" });
+      return embed(texts);
+    };
+    w.now += MINUTE;
+    await job.tick();
+    deps.embed = embed;
+    w.now += MINUTE;
+    await job.tick();
+    expect((await getDb()`SELECT text FROM summary_points`)[0]!.text).toStartWith("two");
+  });
+
+  test("deleted before it was read: no look for it", async () => {
+    const { w, job } = await afterFirstRun();
+    job.stored({ collection: YT, docId: "a.md" });
+    await job.deleted({ collection: YT, docId: "a.md" });
+    w.now += MINUTE;
+    await job.tick();
+    expect(w.listed).toEqual([]);
+  });
+
   test("a look removes nothing", async () => {
     const { w, job } = world();
     for (const id of ["a.md", "b.md"]) w.add(id, point("one"));
@@ -520,6 +693,41 @@ describe("startSummaryPointsJob", () => {
       notifySummaryDocumentStored({ collection: YT, id: "a.md" });
       expect(ticks).toEqual([]);
       expect(w.listed).toEqual([]);
+    });
+  }
+
+  for (const [what, hangs, asked] of [
+    ["a listing", "/documents", 1],
+    ["a file", "/api/document/", SUMMARY_SOURCES.length + 1],
+    ["the vectors", "/api/embed", SUMMARY_SOURCES.length + 2],
+  ] as const) {
+    test(`a stop while huginn never answers with ${what}: over at once, nothing more is asked or said`, async () => {
+      const paths: string[] = [];
+      const huginn = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const { pathname } = new URL(req.url);
+          paths.push(pathname);
+          if (pathname.includes(hangs)) return new Promise<Response>(() => {});
+          if (pathname.startsWith("/api/document/")) return new Response(point("one"), { headers: { "content-type": "text/markdown" } });
+          return Response.json({ documents: pathname.includes(YT) ? [{ id: "a.md", modifiedTime: "1" }] : [] });
+        },
+      });
+      try {
+        const { ticks, fake } = timers();
+        const said = await logs(async () => {
+          startSummaryPointsJob(config, on, { deps: huginnReadDeps(`http://127.0.0.1:${huginn.port}`), timers: fake });
+          ticks[0]!();
+          await until(() => paths.length === asked);
+          const from = performance.now();
+          await stopSummaryPointsJob();
+          expect(performance.now() - from).toBeLessThan(2_000);
+        });
+        expect(said).toEqual([]);
+        expect(paths).toHaveLength(asked);
+      } finally {
+        void huginn.stop(true); // waits for the answer that never comes
+      }
     });
   }
 
