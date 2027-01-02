@@ -20,8 +20,6 @@ interface Marked {
 }
 
 export interface Painted {
-  /** How many of the points stand in the text. */
-  found: number;
   folded: number;
   undo: () => void;
 }
@@ -64,7 +62,6 @@ export function paint(roots: readonly Element[], points: readonly NewPoint[], fo
   for (const run of runs) undo.push(...foldRun(run, marked));
   undo.push(...sayOnHeadings([...marked.values()], runs));
   return {
-    found: found.length,
     folded: runs.length,
     undo: () => {
       for (const u of undo.reverse()) u();

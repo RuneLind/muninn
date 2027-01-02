@@ -102,6 +102,9 @@ export async function readPoints(
   return { points: pointsOf(sourceTextOfRaw(raw)), author: author === undefined ? null : textOrNull(String(decodeFrontmatterScalar(author))) };
 }
 
+/** What a row's `points_hash` holds: equal for the same points under the same headings. */
+export const pointsHashOf = (points: readonly SummaryPoint[]): string => sha256(JSON.stringify(points.map((p) => [p.heading, p.text])));
+
 /** The capture prompts by copy key, the earliest first, read from the database once, when first asked for. */
 export function capturePromptTimes(): () => Promise<Map<string, number[]>> {
   let times: Promise<Map<string, number[]>> | null = null;
@@ -127,7 +130,7 @@ export async function readSummary(
 ): Promise<"stored" | "same"> {
   const { points, author } = await readPoints(doc, deps, signal);
   const page = { ...doc, author, copyKey: copyKeyOf(doc.url), day: dayOf(doc.date) };
-  const pointsHash = sha256(JSON.stringify(points.map((p) => [p.heading, p.text])));
+  const pointsHash = pointsHashOf(points);
   const before = await getReadSummary(doc);
   const same = before?.pointsHash === pointsHash && before.model === EMBED_MODEL;
   const vectors = same || points.length === 0 ? [] : await deps.embed(points.map((p) => p.text), signal);

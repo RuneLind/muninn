@@ -40,7 +40,7 @@ export interface NewListAnswer {
 }
 
 export interface NewDocAnswer {
-  /** No finished comparison, and one can be on its way. */
+  /** No finished comparison of the text that stands there now, and the job is to make one. */
   waiting: boolean;
   comparison: (NewCounts & { points: NewPoint[] }) | null;
   error?: string;

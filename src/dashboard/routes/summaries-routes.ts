@@ -229,7 +229,7 @@ export function registerSummariesRoutes(
   // ▶ Find on YouTube: queries → yt-dlp search → known-video dedup → ranked list. Captures nothing.
   registerSummariesDiscoverRoutes(app, config);
   // What is new in each summary, for the lists and the open summary.
-  registerSummariesNewRoutes(app);
+  registerSummariesNewRoutes(app, KNOWLEDGE_API_URL);
 
   app.get("/api/summaries/stats", async (c) => {
     const botName = c.req.query("bot") || "jarvis";

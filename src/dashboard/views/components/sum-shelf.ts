@@ -233,7 +233,7 @@ export function sumShelfHtml(): string {
         <div class="source-filter" id="sourceFilter"></div>
         <!-- Category browsing demoted to a filter. -->
         <select class="shelf-cat-select" id="shelfCategoryFilter" aria-label="Filter by category"></select>
-        <!-- Shown when a summary on the page is compared (sum-new-client.ts). -->
+        <!-- Shown when any saved summary is compared, on the page or not (sum-new-client.ts). -->
         <button type="button" class="shelf-new-first" id="shelfNewFirst" aria-pressed="false" title="Within each day" hidden>Most new first</button>
       </div>
       <div class="shelf-lead" id="shelfLead"></div>

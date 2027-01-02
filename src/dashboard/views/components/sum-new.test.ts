@@ -108,8 +108,8 @@ describe("the marks", () => {
     const body = drawn(md);
     const before = body.innerHTML;
     const painted = paint([body], judged(md, ["had", "part:pump needs", "had", "had", "had", "new", "had", "part:painted the", "new"]), true);
-    expect(painted).toMatchObject({ found: 9 });
-    expect(body.innerHTML).not.toBe(before);
+    // Nine points, two of them in one paragraph.
+    expect(body.querySelectorAll(".sum-new-pt")).toHaveLength(8);
     painted.undo();
     expect(body.innerHTML).toBe(before);
     expect(body.querySelector("li")!.childNodes).toHaveLength(1);
@@ -185,7 +185,8 @@ describe("the folds", () => {
 
   test("a paragraph with another line in it than the point does not fold", () => {
     const body = drawn(`${A}\nShort line.`);
-    expect(paint([body], judged(A, ["had"]), true)).toMatchObject({ found: 1, folded: 0 });
+    expect(paint([body], judged(A, ["had"]), true)).toMatchObject({ folded: 0 });
+    expect(body.querySelector(".sum-new-had")).not.toBeNull();
   });
 
   test("a numbered list keeps its numbers", () => {
@@ -209,7 +210,7 @@ describe("the folds", () => {
     const { document } = new Window();
     document.body.innerHTML = `<aside class="sum-tldr"><p>${A}</p></aside>`;
     const lede = document.querySelector("aside") as unknown as Element;
-    expect(paint([lede], judged(A, ["had"]), true)).toMatchObject({ found: 1, folded: 0 });
+    expect(paint([lede], judged(A, ["had"]), true)).toMatchObject({ folded: 0 });
     expect(lede.querySelector(".sum-new-had")).not.toBeNull();
   });
 });

@@ -98,8 +98,6 @@ interface Open {
   docId: string;
   main: HTMLElement;
   asked: number;
-  /** When the comparison that is drawn was made. */
-  drawn?: number;
 }
 let open: Open | null = null;
 let painted: Painted | null = null;
@@ -122,39 +120,36 @@ export function sumNewOnClose(): void {
 
 async function ask(at: Open): Promise<void> {
   at.asked++;
+  /** Null: the ask failed, and the next one can go better. */
   let answer: NewDocAnswer | null = null;
   try {
     const res = await fetch(`/api/summaries/new/doc?source=${encodeURIComponent(at.source)}&docId=${encodeURIComponent(at.docId)}`, { cache: "no-store" });
-    if (res.ok) answer = (await res.json()) as NewDocAnswer;
-  } catch { /* asked again below, or the text stays as it is */ }
-  if (at !== open || !answer) return;
-  const { comparison, waiting } = answer;
-  if (comparison && comparison.comparedAt !== at.drawn) {
-    at.drawn = show(at, comparison) ? comparison.comparedAt : undefined;
-    // The lists were read before this comparison was made.
-    if (at.drawn && counts.get(keyOf(at.source, at.docId))?.comparedAt !== at.drawn) void sumNewLoadShares();
-  }
-  // Another is on its way, or this one is, in all or in part, of the text before.
-  const isOfThisText = painted !== null && painted.found === comparison?.points.length;
-  if ((waiting || (comparison && !isOfThisText)) && at.asked < ASK_TIMES) timer = setTimeout(() => void ask(at), ASK_AGAIN_MS);
+    // Refused, and so will the next one be.
+    if (res.status >= 400 && res.status < 500) return;
+    const data = (await res.json()) as NewDocAnswer;
+    if (res.ok && !data.error) answer = data;
+  } catch { /* answer stays null */ }
+  if (at !== open) return;
+  if (answer) show(at, answer.comparison);
+  // The lists were read before this comparison was made.
+  if (answer?.comparison && counts.get(keyOf(at.source, at.docId))?.comparedAt !== answer.comparison.comparedAt) void sumNewLoadShares();
+  if ((!answer || answer.waiting) && at.asked < ASK_TIMES) timer = setTimeout(() => void ask(at), ASK_AGAIN_MS);
 }
 
-/** False, and nothing is drawn, when the points are not of this text: the summary was made again since. */
-function show(at: Open, comparison: NonNullable<NewDocAnswer["comparison"]>): boolean {
-  const { points } = comparison;
+/** Draws what the server gave, in place of what is drawn: it only gives a comparison of the text that stands there now. */
+function show(at: Open, comparison: NewDocAnswer["comparison"]): void {
+  painted?.undo();
+  painted = null;
   at.main.querySelector("#sumNewLine")?.remove();
   document.getElementById("sumNewFrom")?.remove();
+  if (!comparison || newShare(comparison) === null) return;
+  const { points } = comparison;
   const roots = [...at.main.querySelectorAll(".sum-tldr, #sumArticleBody")];
   const draw = () => {
     painted?.undo();
-    painted = paint(roots, points, !showAll.get());
+    return (painted = paint(roots, points, !showAll.get()));
   };
-  draw();
-  if (!painted || newShare(comparison) === null || painted.found * 2 < points.length) {
-    painted?.undo();
-    painted = null;
-    return false;
-  }
+  const { folded } = draw();
 
   const has = (v: string) => at.main.querySelector(`.sum-new-${v}`) !== null;
   const line = document.createElement("div");
@@ -164,7 +159,7 @@ function show(at: Open, comparison: NonNullable<NewDocAnswer["comparison"]>): bo
     `<p>${escHtml(countsText(comparison)).replace(/^\d+ of \d+ points?|^All \d+ points/, "<b>$&</b>")}</p>` +
     `<div class="sum-new-key" aria-hidden="true">${([["new", "new to your library"], ["part", "new in part"], ["had", "you had it"]] as const)
       .filter(([v]) => has(v)).map(([v, words]) => `<span><i class="sum-new-bar sum-new-bar-${v}"></i>${words}</span>`).join("")}</div>` +
-    `<div class="sum-new-switch" role="group" aria-label="Points you had"${painted.folded || (showAll.get() && has("had")) ? "" : " hidden"}>` +
+    `<div class="sum-new-switch" role="group" aria-label="Points you had"${folded || (showAll.get() && has("had")) ? "" : " hidden"}>` +
     `<button type="button" data-all="0">Fold what I had</button><button type="button" data-all="1">Show all</button></div>`;
   const press = () => {
     for (const b of line.querySelectorAll("button")) b.setAttribute("aria-pressed", String((b.dataset.all === "1") === showAll.get()));
@@ -191,7 +186,6 @@ function show(at: Open, comparison: NonNullable<NewDocAnswer["comparison"]>): bo
       "</ul>";
     document.getElementById("docSimilarPanel")?.before(panel);
   }
-  return true;
 }
 
 /** Wired once, on the panel: a link to an older summary opens it in place, and a copied selection has no marks. */

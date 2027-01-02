@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -78,26 +78,33 @@ const sql = postgres(TEST_DB, { max: 1, onnotice: () => {} });
 const clean = () => sql`DELETE FROM summary_compares WHERE doc_id LIKE 'harbour/%'`;
 const url = (id: string) => `https://example.test/${encodeURIComponent(id)}`;
 
+/** What the job reads from the text. In a process of its own: Playwright runs on node, which cannot load `read.ts`. */
+function jobReads(text: string): { points: { heading: string; text: string }[]; hash: string } {
+  const code = `
+    import { pointsOf } from "./src/summaries/compare/points.ts";
+    import { pointsHashOf } from "./src/summaries/compare/read.ts";
+    const points = pointsOf(await Bun.stdin.text());
+    console.log(JSON.stringify({ points, hash: pointsHashOf(points) }));`;
+  return JSON.parse(execFileSync("bun", ["-e", code], { cwd: REPO_ROOT, input: text, env: { ...process.env, DATABASE_URL: TEST_DB }, encoding: "utf8" }));
+}
+
 /** Stores a finished comparison: a verdict for each of the points the job would read from the text. */
 async function compared(id: string, text: string, verdicts: string[], at = new Date("2026-12-02T10:00:00Z")): Promise<void> {
-  const points = text.split("\n").flatMap((line) => {
-    const clean = line.replace(/^(?:- |\d\. )/, "").replace(/[*🚤⚓]/gu, "").trim();
-    return /^[#|`]|^start-the/.test(line) || clean.length < 35 ? [] : [clean];
-  });
+  const { points, hash } = jobReads(text);
   expect(points).toHaveLength(verdicts.length);
   const kinds = verdicts.map((v) => v.split(":")[0]!);
   const count = (kind: string) => kinds.filter((k) => k === kind).length;
   await sql`DELETE FROM summary_compares WHERE doc_id = ${id}`;
   await sql`
     INSERT INTO summary_compares (collection, doc_id, url, saved_at, modified_time, points_hash, point_count, model, compare_state, compared_at, points_counted, points_had, points_part)
-    VALUES ('youtube-summaries', ${id}, ${url(id)}, '2026-12-02', 'm', 'h', ${points.length}, 'm', 'done', ${at}, ${points.length - count("opens")}, ${count("had")}, ${count("part")})`;
+    VALUES ('youtube-summaries', ${id}, ${url(id)}, '2026-12-20', 'm', ${hash}, ${points.length}, 'm', 'done', ${at}, ${points.length - count("opens")}, ${count("had")}, ${count("part")})`;
   for (const [n, verdict] of verdicts.entries()) {
     const [kind, ...news] = verdict.split(":");
     // One of the older summaries is not there any more.
     const older = kind === "new" ? null : n === 2 ? "harbour/Gone.md" : OLD;
     await sql`
       INSERT INTO summary_points (collection, doc_id, n, heading, text, embedding, verdict, news, older_collection, older_doc_id, older_url, older_heading, older_text, older_author, older_day)
-      VALUES ('youtube-summaries', ${id}, ${n}, '', ${points[n]!}, array_fill(0.1, ARRAY[768])::halfvec, ${kind!}, ${news},
+      VALUES ('youtube-summaries', ${id}, ${n}, ${points[n]!.heading}, ${points[n]!.text}, array_fill(0.1, ARRAY[768])::halfvec, ${kind!}, ${news},
         ${older && "youtube-summaries"}, ${older}, ${older && url(older)}, ${older && ""}, ${older && `What was said before, number ${n}.`}, ${older && "A. Keeper"}, ${older && "2026-10-21"})`;
   }
 }
@@ -329,22 +336,56 @@ test("made again while it is open: the old marks go at once, and the new ones co
   await expect(page.locator(`.sum-latest-row[data-doc-id="${PUMP}"] .sum-new-share`)).toHaveText("100% new");
 });
 
-test("made again with most of its points kept: the newer comparison replaces the older one by itself", async ({ page }) => {
+test("made again with a line more, and every old one kept: nothing is drawn until the new comparison is there", async ({ page }) => {
   await page.clock.install({ time: NOW });
-  const again = PUMP_TEXT.replace("The tide comes in through the old drains under the market.", "A new drain was dug under the market hall in the spring.");
+  const again = `${PUMP_TEXT}\n4. A new drain is dug under the market hall before the next winter.`;
   texts[PUMP] = again;
-  await open(page, PUMP);
+  await open(page, PUMP, { marked: false });
+  const second = page.waitForResponse((r) => r.url().includes("/api/summaries/new/doc"));
+  await page.clock.runFor(31_000);
+  await (await second).finished();
+  await expect(main(page)).toContainText("A new drain is dug");
+  await expect(page.locator("#docPanelBody [class*='sum-new']:not(.sum-latest-row *)")).toHaveCount(0);
+  await compared(PUMP, again, [...PUMP_VERDICTS, "new"], new Date("2026-12-02T11:00:00Z"));
+  await page.clock.runFor(31_000);
+  await expect(page.locator("#sumNewLine p")).toContainText("5 of 12 points");
+  await expect(main(page).locator(".sum-new-pt.sum-new-new", { hasText: "A new drain is dug" })).toBeVisible();
+});
+
+test("an ask that fails is made again, and none after the comparison is there", async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  // A stored point that stands nowhere in the text has no mark, and nothing else.
+  await sql`UPDATE summary_points SET text = 'Words that stand nowhere in the whole text' WHERE doc_id = ${PUMP} AND n = 10`;
+  let asked = 0;
+  await page.route("**/api/summaries/new/doc?*", (route) => {
+    asked++;
+    if (asked === 1) return route.abort();
+    if (asked === 2) return route.fulfill({ status: 500, body: "no" });
+    if (asked === 3) return route.fulfill({ json: { waiting: false, comparison: null, error: "What is new could not be read." } });
+    return route.continue();
+  });
+  await page.goto(`${BASE}/summaries?doc=${encodeURIComponent(PUMP)}&source=youtube`);
+  for (const times of [1, 2, 3]) {
+    await expect.poll(() => asked).toBe(times);
+    await expect(page.locator("#sumNewLine")).toHaveCount(0);
+    await page.clock.runFor(31_000);
+  }
   await expect(page.locator("#sumNewLine p")).toContainText("4 of 11 points");
-  await fold(page, "2 points you had: Two seals wear out").click();
-  // Nothing new yet: what the reader opened stays open.
-  await page.clock.runFor(31_000);
-  await expect(point(page, "Two seals wear out")).toBeVisible();
-  await compared(PUMP, again, PUMP_VERDICTS.with(5, "new"), new Date("2026-12-02T11:00:00Z"));
-  await page.clock.runFor(31_000);
-  await expect(page.locator("#sumNewLine p")).toContainText("5 of 11 points");
-  await expect(page.locator("#sumNewLine")).toHaveCount(1);
-  await expect(page.locator("#sumNewFrom")).toHaveCount(1);
-  await expect(main(page).locator(".sum-new-pt.sum-new-new", { hasText: "A new drain was dug" })).toBeVisible();
+  await expect(main(page).locator(".sum-new-pt")).toHaveCount(10);
+  // The question to the server after it: an ask made before that is counted by then.
+  const later = async () => {
+    await page.clock.runFor(95_000);
+    await page.evaluate(() => fetch("/api/live"));
+    return asked;
+  };
+  expect(await later()).toBe(4);
+
+  // Refused: the same question gets the same answer.
+  await page.route("**/api/summaries/new/doc?*", (route) => (asked++, route.fulfill({ status: 400, json: { error: "no" } })));
+  await page.reload();
+  await expect.poll(() => asked).toBe(5);
+  await expect(page.locator("#sumArticleBody")).toBeVisible();
+  expect(await later()).toBe(5);
 });
 
 test("what is copied or printed has no marks", async ({ page, context }) => {

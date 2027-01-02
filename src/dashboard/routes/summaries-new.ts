@@ -2,7 +2,8 @@
  * What is new in each summary, for `/summaries`.
  *
  *  - `GET /api/summaries/new`: the counts of every finished comparison, for the two lists.
- *  - `GET /api/summaries/new/doc?source=&docId=`: one summary's points with their verdicts.
+ *  - `GET /api/summaries/new/doc?source=&docId=`: one summary's points with their verdicts, when
+ *    they are of the text that stands there now.
  *
  * Both are empty unless the summarizer bot has `"summaryCompare": true`, and answer a failed
  * lookup with 200 and `error`, as the fact-check badges do: the page is then as without them.
@@ -11,7 +12,10 @@
 import type { Hono } from "hono";
 import { discoverAllBots, resolveSummarizerBot } from "../../bots/config.ts";
 import { getSummaryNew, listSummaryNewCounts } from "../../db/summary-new.ts";
+import type { SummaryDocKey } from "../../db/summary-points.ts";
 import { getLog } from "../../logging.ts";
+import { JUDGE_SINCE } from "../../summaries/compare/judge.ts";
+import { huginnReadDeps, pointsHashOf, readPoints } from "../../summaries/compare/read.ts";
 import { getSummarySource, isSafeDocId, SUMMARY_SOURCES } from "../../summaries/sources.ts";
 import type { NewDocAnswer, NewListAnswer } from "../views/components/sum-new-words.ts";
 
@@ -21,20 +25,23 @@ export interface SummariesNewDeps {
   isOn: () => boolean;
   list: typeof listSummaryNewCounts;
   doc: typeof getSummaryNew;
+  /** Of the points the job would read from the document now. */
+  hashNow: (key: SummaryDocKey) => Promise<string>;
 }
 
-const DEFAULT_DEPS: SummariesNewDeps = {
+export const defaultDeps = (knowledgeApiUrl: string): SummariesNewDeps => ({
   isOn: () => resolveSummarizerBot(discoverAllBots())?.summaryCompare === true,
   list: listSummaryNewCounts,
   doc: getSummaryNew,
-};
+  hashNow: async (key) => pointsHashOf((await readPoints(key, huginnReadDeps(knowledgeApiUrl))).points),
+});
 
 const SOURCE_OF = new Map(SUMMARY_SOURCES.map((s) => [s.collection, s]));
 
 /** `ai/agents/Some Title.md` → `Some Title`. */
 const titleOf = (docId: string) => docId.slice(docId.lastIndexOf("/") + 1).replace(/\.md$/, "");
 
-export function registerSummariesNewRoutes(app: Hono, deps: SummariesNewDeps = DEFAULT_DEPS): void {
+export function registerSummariesNewRoutes(app: Hono, knowledgeApiUrl: string, deps: SummariesNewDeps = defaultDeps(knowledgeApiUrl)): void {
   const failed = (what: string, err: unknown): string => {
     const error = err instanceof Error ? err.message : String(err);
     log.warn("What is new in {what} could not be read: {error}", { what, error });
@@ -67,10 +74,15 @@ export function registerSummariesNewRoutes(app: Hono, deps: SummariesNewDeps = D
     const empty: NewDocAnswer = { waiting: false, comparison: null };
     try {
       if (!deps.isOn()) return c.json(empty);
-      const { waiting, comparison } = await deps.doc({ collection: source.collection, docId });
-      if (!comparison) return c.json({ ...empty, waiting });
+      const key = { collection: source.collection, docId };
+      const stored = await deps.doc(key, JUDGE_SINCE);
+      // Not read yet: the job reads it first, and then knows whether it compares it.
+      if (!stored) return c.json({ ...empty, waiting: true });
+      const isOfThisText = stored.pointsHash === (await deps.hashNow(key));
+      const { comparison } = stored;
+      if (!comparison || !isOfThisText) return c.json({ ...empty, waiting: stored.byJob && (stored.isDue || !isOfThisText) });
       return c.json({
-        waiting,
+        waiting: false,
         comparison: {
           ...comparison,
           points: comparison.points.map(({ older, ...point }) => {
