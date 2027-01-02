@@ -13,16 +13,16 @@ export interface SummaryDocKey {
 
 /** What the job needs to know about a document it has read. */
 export interface ReadSummary extends SummaryDocKey {
+  url: string | null;
+  /** Epoch ms. Kept from the first read: a later one never moves it. */
+  savedAt: number;
   modifiedTime: string;
   model: string;
 }
 
 export interface SummaryToStore extends ReadSummary {
-  url: string | null;
   copyKey: string | null;
   author: string | null;
-  /** Epoch ms. Kept from the first read: a later one never moves it. */
-  savedAt: number;
   pointsHash: string;
   points: { heading: string; text: string; embedding: Float32Array }[];
 }
@@ -39,8 +39,15 @@ export interface OlderPoint extends SummaryDocKey {
 }
 
 export async function listReadSummaries(): Promise<ReadSummary[]> {
-  const rows = await getDb()`SELECT collection, doc_id, modified_time, model FROM summary_compares`;
-  return rows.map((r) => ({ collection: r.collection, docId: r.doc_id, modifiedTime: r.modified_time, model: r.model }));
+  const rows = await getDb()`SELECT collection, doc_id, url, saved_at, modified_time, model FROM summary_compares`;
+  return rows.map((r) => ({
+    collection: r.collection,
+    docId: r.doc_id,
+    url: r.url,
+    savedAt: new Date(r.saved_at).getTime(),
+    modifiedTime: r.modified_time,
+    model: r.model,
+  }));
 }
 
 export async function getSummaryPointsHash(key: SummaryDocKey): Promise<{ pointsHash: string; model: string } | null> {
@@ -139,12 +146,12 @@ export async function nearestOlderPoints(
   return out;
 }
 
-/** When each url was first sent to a model by a capture, epoch ms. */
-export async function firstCapturePrompts(): Promise<{ url: string; at: number }[]> {
+/** When each url was sent to a model by a capture, epoch ms, the earliest first. */
+export async function capturePrompts(): Promise<{ url: string; at: number }[]> {
   const rows = await getDb()`
-    SELECT source_url, min(created_at) AS at FROM prompt_snapshots
+    SELECT source_url, created_at AS at FROM prompt_snapshots
     WHERE kind = 'capture' AND source_url IS NOT NULL
-    GROUP BY source_url`;
+    ORDER BY created_at`;
   return rows.map((r) => ({ url: r.source_url, at: new Date(r.at).getTime() }));
 }
 

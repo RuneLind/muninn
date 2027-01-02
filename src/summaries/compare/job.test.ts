@@ -36,9 +36,12 @@ function world() {
     write(id: string, body: string, collection = YT) {
       files.set(`${collection}/${id}`, `---\ndate: "2026-10-10"\nauthor: "Someone"\n---\n\n${body}`);
     },
-    list(id: string, modifiedTime = "2026-10-10T11:00:00", collection = YT) {
-      const docs = index.get(collection)!.filter((d) => d.id !== id);
-      index.set(collection, [...docs, { id, modifiedTime, date: "2026-10-10", url: `https://example.com/${id}` }]);
+    list(id: string, modifiedTime = "2026-10-10T11:00:00", collection = YT, url = `https://example.com/${id}`) {
+      w.unlist(id, collection);
+      index.get(collection)!.push({ id, modifiedTime, date: "2026-10-10", url });
+    },
+    unlist(id: string, collection = YT) {
+      index.set(collection, index.get(collection)!.filter((d) => d.id !== id));
     },
     add(id: string, body: string, modifiedTime?: string, collection = YT) {
       w.write(id, body, collection);
@@ -70,6 +73,12 @@ function world() {
 
 const stored = async () =>
   (await getDb()`SELECT doc_id, point_count FROM summary_compares ORDER BY doc_id`).map((r) => `${r.doc_id}:${r.point_count}`);
+
+const savedAt = async (docId: string) => (await getDb()`SELECT saved_at FROM summary_compares WHERE doc_id = ${docId}`)[0]?.saved_at;
+
+const prompted = (url: string, at: string) => getDb()`
+  INSERT INTO prompt_snapshots (trace_id, system_prompt, user_prompt, kind, source_url, created_at)
+  VALUES (${crypto.randomUUID()}, '', '', 'capture', ${url}, ${new Date(at)})`;
 
 async function logs(run: () => Promise<unknown>): Promise<string[]> {
   const records: LogRecord[] = [];
@@ -194,6 +203,95 @@ describe("reading", () => {
   });
 });
 
+describe("when it was saved", () => {
+  const POSTS = "anthropic-summaries";
+  const candidate = (docId: string, at: string) => getDb()`
+    INSERT INTO summary_candidates (source, url, title, score, status, doc_id, updated_at)
+    VALUES ('anthropic', ${docId}, 't', 1, 'summarized', ${docId}, ${new Date(at)})`;
+
+  test("the first near prompt about the video, however its url was written", async () => {
+    const { w, job } = world();
+    w.write("a.md", point("one"));
+    w.list("a.md", undefined, YT, "https://www.youtube.com/watch?v=abcDEF12_-3");
+    await prompted("https://youtu.be/abcDEF12_-3", "2026-10-10T10:30:00Z");
+    await prompted("https://www.youtube.com/live/abcDEF12_-3", "2026-10-10T10:20:00Z");
+    await prompted("https://www.youtube.com/watch?v=abcDEF12_-3", "2026-08-01T10:00:00Z");
+    await job.tick();
+    expect(await savedAt("a.md")).toEqual(new Date("2026-10-10T10:20:00Z"));
+  });
+
+  test("a post, and no video: its candidate's time, else a prompt also long after the day", async () => {
+    const { w, job } = world();
+    w.now = new Date("2026-12-24T12:00:00").getTime();
+    for (const id of ["a.md", "b.md", "video.md"]) {
+      w.add(id, point("one"), undefined, id === "video.md" ? YT : POSTS);
+      await prompted(`https://example.com/${id}`, "2026-12-20T10:00:00Z");
+    }
+    await candidate("a.md", "2026-10-12T10:00:00Z");
+    await candidate("video.md", "2026-10-12T10:00:00Z");
+    await job.tick();
+    expect(await savedAt("a.md")).toEqual(new Date("2026-10-12T10:00:00Z"));
+    expect(await savedAt("b.md")).toEqual(new Date("2026-12-20T10:00:00Z"));
+    expect(await savedAt("video.md")).toEqual(new Date("2026-10-10T00:00:00"));
+  });
+
+  test("moved to another category: it keeps its time, and the old row stays until the new one is read", async () => {
+    const { w, job } = world();
+    const hours = async (n: number) => {
+      for (; n > 0; n--, w.now += 60 * MINUTE) await job.tick();
+    };
+    w.add("ai/a.md", point("one"));
+    w.add("ai/b.md", point("one"), "2026-10-10T09:00:00");
+    await hours(1);
+    w.unlist("ai/a.md");
+    w.write("code/a.md", point("poison"));
+    w.list("code/a.md", "2026-10-20T09:00:00", YT, "https://example.com/ai/a.md");
+    await hours(3);
+    expect(await stored()).toEqual(["ai/a.md:1", "ai/b.md:1"]);
+    w.write("code/a.md", point("one"));
+    await hours(2);
+    expect(await stored()).toEqual(["ai/b.md:1", "code/a.md:1"]);
+    expect(await savedAt("code/a.md")).toEqual(new Date("2026-10-10T11:00:00"));
+  });
+
+  test("a look after a save takes the time over too; of two rows left behind, the earlier", async () => {
+    const { w, job } = world();
+    const url = "https://example.com/page";
+    for (const [id, hour] of [["1.md", "10"], ["2.md", "09"], ["3.md", "11"]] as const) {
+      w.write(id, point("one"));
+      w.list(id, `2026-10-10T${hour}:00:00`, YT, url);
+    }
+    await job.tick();
+    for (const id of ["1.md", "2.md", "3.md"]) w.unlist(id);
+    w.write("new.md", point("one"));
+    w.list("new.md", undefined, YT, url);
+    job.stored({ collection: YT, docId: "new.md" });
+    w.now += MINUTE;
+    await job.tick();
+    expect(await savedAt("new.md")).toEqual(new Date("2026-10-10T09:00:00"));
+  });
+
+  test("not from a copy that is still listed, another collection, or a page with no url", async () => {
+    const { w, job } = world();
+    const url = "https://example.com/page";
+    for (const [id, collection, at] of [["copy.md", YT, url], ["article.md", "x-articles", url], ["no-url.md", YT, ""]] as const) {
+      w.write(id, point("one"), collection);
+      w.list(id, "2026-10-10T09:00:00", collection, at);
+    }
+    await job.tick();
+    w.unlist("article.md", "x-articles");
+    w.unlist("no-url.md");
+    for (const [id, at] of [["new.md", url], ["new-no-url.md", ""]] as const) {
+      w.write(id, point("one"));
+      w.list(id, undefined, YT, at);
+    }
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(await savedAt("new.md")).toEqual(new Date("2026-10-10T11:00:00"));
+    expect(await savedAt("new-no-url.md")).toEqual(new Date("2026-10-10T11:00:00"));
+  });
+});
+
 describe("removing", () => {
   async function filled(count: number) {
     const made = world();
@@ -205,13 +303,54 @@ describe("removing", () => {
   }
   const keep = (w: ReturnType<typeof world>["w"], n: number) => w.index.set(YT, w.index.get(YT)!.slice(0, n));
   const left = async () => (await stored()).length;
-
-  test("a document huginn no longer lists goes", async () => {
-    const { w, job } = await filled(3);
-    keep(w, 2);
+  const hour = async ({ w, job }: ReturnType<typeof world>) => {
     await job.tick();
+    w.now += 60 * MINUTE;
+  };
+
+  test("a document huginn no longer lists goes when a second full run misses it too", async () => {
+    const made = await filled(3);
+    keep(made.w, 2);
+    await hour(made);
+    expect(await left()).toBe(3);
+    await hour(made);
     expect(await stored()).toEqual(["1.md:0", "2.md:0"]);
   });
+
+  test("a copy that was read already keeps no row of another copy back", async () => {
+    const made = world();
+    const { w } = made;
+    for (const id of ["1.md", "2.md"]) {
+      w.write(id, point("one"));
+      w.list(id, undefined, YT, "https://example.com/page");
+    }
+    await hour(made);
+    w.unlist("1.md");
+    w.write("2.md", point("poison"));
+    w.list("2.md", "2026-10-10T13:00:00", YT, "https://example.com/page");
+    await hour(made);
+    await hour(made);
+    expect(await stored()).toEqual(["2.md:1"]);
+  });
+
+  for (const [name, between] of [
+    ["a run that lists it", (w, all) => w.index.set(YT, all)],
+    ["a listing that failed", (w) => w.failing.add(YT)],
+  ] as [string, (w: ReturnType<typeof world>["w"], all: ListedCollectionDoc[]) => void][]) {
+    test(`missed twice with ${name} in between: it stays`, async () => {
+      const made = await filled(3);
+      const { w } = made;
+      const all = w.index.get(YT)!;
+      keep(w, 2);
+      await hour(made);
+      between(w, all);
+      await hour(made);
+      w.failing.clear();
+      keep(w, 2);
+      await hour(made);
+      expect(await left()).toBe(3);
+    });
+  }
 
   for (const [name, break_] of [
     ["failed", (w) => w.failing.add(YT)],
@@ -221,7 +360,7 @@ describe("removing", () => {
       const { w, job } = await filled(3);
       break_(w);
       const said = await logs(async () => {
-        for (let i = 0; i < 2; i++, w.now += 60 * MINUTE) await job.tick();
+        for (let i = 0; i < 3; i++, w.now += 60 * MINUTE) await job.tick();
       });
       expect(await left()).toBe(3);
       expect(said.filter((l) => l.includes("nothing is removed from"))).toEqual([expect.stringContaining(`listing ${name}`)]);
@@ -235,21 +374,24 @@ describe("removing", () => {
     [1049, 21, false],
   ] as const) {
     test(`${gone} of ${known} gone at once: ${removed ? "removed" : "not believed"}`, async () => {
-      const { w, job } = await filled(known);
-      keep(w, known - gone);
-      await job.tick();
+      const made = await filled(known);
+      keep(made.w, known - gone);
+      await hour(made);
+      await hour(made);
       expect(await left()).toBe(removed ? known - gone : known);
     });
   }
 
   test("one collection in doubt does not hold back another", async () => {
-    const { w, job } = await filled(3);
+    const made = await filled(3);
+    const { w } = made;
     await getDb()`
       INSERT INTO summary_compares (collection, doc_id, saved_at, modified_time, points_hash, point_count, model)
       VALUES ('x-articles', 'gone.md', now(), '', '', 0, ''), ('x-articles', 'here.md', now(), '2026-10-10T11:00:00', '', 0, ${EMBED_MODEL})`;
     w.list("here.md", undefined, "x-articles");
     w.failing.add(YT);
-    await job.tick();
+    await hour(made);
+    await hour(made);
     expect(await stored()).toEqual(["1.md:0", "2.md:0", "3.md:0", "here.md:0"]);
   });
 });

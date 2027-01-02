@@ -73,7 +73,7 @@ export function startSummaryPointsJob(
     onSummaryDocumentStored(({ collection, id }) => job.stored({ collection, docId: id })),
     onSummaryDocumentDeleted(({ collection, id }) => {
       job.deleted({ collection, docId: id }).catch((err) =>
-        log.warn("The points of a deleted summary stay until the next full run: {error}", { error: err instanceof Error ? err.message : String(err) }),
+        log.warn("The points of a deleted summary stay until two full runs have missed it: {error}", { error: err instanceof Error ? err.message : String(err) }),
       );
     }),
   ];
