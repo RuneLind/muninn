@@ -643,23 +643,26 @@ describe("a source that fails costs its own part", () => {
   const ALERTS = ["alerts", "sentAtOnce", "doneAlerts"] as const;
   const COUNTS = ["drafts", "failedRuns", "lateWatchers"] as const;
   test("the owner is asked for first, then the saves, the mails and the counts, and what is late holds up the rest only for a time", async () => {
-    /** When each was asked for, in ms, when all take 100 but for `late`, which never answer. */
-    const asked = async (late: readonly string[]) => {
+    /** When each was asked for, in ms, when all take 100 but for the owner, and for `late`, which never answer. */
+    const asked = async (late: readonly string[], ownerMs = 100) => {
       const at: [string, number][] = [];
       const w = Object.fromEntries((["owner", "saves", ...ALERTS, ...COUNTS] as const).map((name) => [name, async (...args: unknown[]) => {
         at.push([name, performance.now()]);
-        return late.includes(name) ? never() : after(100, await (world(full)[name] as (...args: unknown[]) => unknown)(...args));
+        return late.includes(name) ? never() : after(name === "owner" ? ownerMs : 100, await (world(full)[name] as (...args: unknown[]) => unknown)(...args));
       }]));
       const lost = unread((await timed(w)).day);
       return { ...Object.fromEntries(at.map(([name, ms]) => [name, Math.round(ms - at[0]![1])])), lost };
     };
     const from = (saves: number, alerts: number, counts: number) => ({ owner: 0, saves, ...Object.fromEntries([...ALERTS.map((name) => [name, alerts]), ...COUNTS.map((name) => [name, counts])]) });
     expect(await asked([])).toEqual({ ...from(100, 200, 300), lost: [] });
-    expect(await asked(["owner"])).toMatchObject({ owner: 0, saves: 300, drafts: 3_500 });
-    expect(await asked(["saves"])).toEqual({ ...from(100, 2_000, 4_000), lost: ["saves"] });
-    expect(await asked(["alerts"])).toEqual({ ...from(100, 200, 4_000), lost: ["news", "heldUnread"] });
-    expect(await asked(["sentAtOnce"])).toEqual({ ...from(100, 200, 4_000), lost: ["sentUnread"] });
-    expect(await asked(["doneAlerts"])).toEqual({ ...from(100, 200, 4_000), lost: ["doneUnread"] });
+    expect(Object.keys(await asked([]))).toEqual(["owner", "saves", ...ALERTS, "lateWatchers", "drafts", "failedRuns", "lost"]);
+    expect(await asked([], 3_000)).toEqual({ ...from(3_000, 3_100, 3_200), lost: [] });
+    expect(await asked(["owner"])).toEqual({ ...Object.fromEntries([["owner", 0], ["saves", 3_500], ...COUNTS.map((name) => [name, 3_600] as const)]), lost: ["news", "heldUnread", "sentUnread", "doneUnread"] });
+    expect(await asked(["saves"])).toEqual({ ...from(100, 2_400, 2_500), lost: ["saves"] });
+    expect(await asked(["saves"], 3_000)).toEqual({ ...from(3_000, 3_250, 3_350), lost: ["saves"] });
+    expect(await asked(["alerts"])).toEqual({ ...from(100, 200, 450), lost: ["news", "heldUnread"] });
+    expect(await asked(["sentAtOnce"])).toEqual({ ...from(100, 200, 450), lost: ["sentUnread"] });
+    expect(await asked(["doneAlerts"])).toEqual({ ...from(100, 200, 450), lost: ["doneUnread"] });
   });
   test("the held alerts, those sent at once and the marks can be slow at the same time", async () => {
     const got = await timed(ALERTS.reduce((w, name) => slow(w, name, 3_000), full));
@@ -675,7 +678,7 @@ describe("a source that fails costs its own part", () => {
         rows: [at("Old", "2026-05-20T00:01"), at("Before", "2026-06-08T23:59"), at("First", "2026-06-09T00:01"), at("Last", "2026-06-09T23:59"), at("New", "2026-06-10T00:01")],
       };
       for (const [wanted, shown] of [[undefined, ["First", "Last"]], ["2026-06-09", ["First", "Last"]], ["2026-06-08", ["Before"]], ["2026-05-20", ["Old"]], ["2099-01-01", ["New as it was called"]]] as const) {
-        const { saves } = (await timed(slow(slow(w, "owner", 3_000), "saves", 3_000), { wanted, now: oslo(now, offset) })).day;
+        const { saves } = (await timed(slow(slow(w, "owner", 2_000), "saves", 2_000), { wanted, now: oslo(now, offset) })).day;
         expect([timeZone, wanted, saves && [saves.lead, ...saves.also].flatMap((s) => s?.title ?? []).sort()]).toEqual([timeZone, wanted, [...shown]]);
       }
     }
@@ -824,13 +827,38 @@ describe("a headline's vector", () => {
   });
 });
 
-test("a count that runs is shared by all who ask, and is made again afterwards, also after an error", async () => {
-  let made = 0;
-  let fails = false;
-  const count = sharedWhileRunning(async () => { const nth = ++made; await Promise.resolve(); if (fails) throw new Error("away"); return nth; });
-  expect(await Promise.all([count(), count()])).toEqual([1, 1]);
-  fails = true;
-  expect((await Promise.allSettled([count(), count()])).map((r) => r.status)).toEqual(["rejected", "rejected"]);
-  fails = false;
-  expect(await count()).toBe(3);
+describe("a count that is shared", () => {
+  afterEach(() => void jest.useRealTimers());
+  test("a count that runs is shared by all who ask, and is made again afterwards, also after an error", async () => {
+    let made = 0;
+    let fails = false;
+    const count = sharedWhileRunning(async () => { const nth = ++made; await Promise.resolve(); if (fails) throw new Error("away"); return nth; });
+    expect(await Promise.all([count(), count()])).toEqual([1, 1]);
+    fails = true;
+    expect((await Promise.allSettled([count(), count()])).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    fails = false;
+    expect(await count()).toBe(3);
+  });
+  test("a count that runs for four seconds is asked for once more, not twice, and its late answer leaves the newer one shared", async () => {
+    jest.useFakeTimers();
+    const answers: ((n: number) => void)[] = [];
+    const count = sharedWhileRunning(() => new Promise<number>((resolve) => answers.push(resolve)));
+    const asked = async (ms: number) => { jest.advanceTimersByTime(ms); const answer = count(); return [answers.length, answer] as const; };
+    const old = [count(), (await asked(3_950))[1]];
+    expect(answers).toHaveLength(1);
+    const [made, newer] = await asked(50);
+    expect(made).toBe(2);
+    const [most, third] = await asked(3_950);
+    expect([most, (await asked(50))[0]]).toEqual([2, 2]);
+    answers[0]!(1);
+    expect(await Promise.all(old)).toEqual([1, 1]);
+    const [again, newest] = await asked(0);
+    expect(again).toBe(3);
+    answers[1]!(2);
+    expect(await Promise.all([newer, third])).toEqual([2, 2]);
+    const [still, same] = await asked(0);
+    expect(still).toBe(3);
+    answers[2]!(3);
+    expect(await Promise.all([newest, same])).toEqual([3, 3]);
+  });
 });

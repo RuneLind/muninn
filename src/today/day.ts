@@ -52,16 +52,17 @@ const TOLD_DAYS = 7;
  * When each step gives up, in ms from when the page was asked for. Each ends before the next, so a source that
  * never answers leaves time for what needs its answer: one second for the reads, a quarter for the files.
  * A read that hangs keeps its connection, and the pool has five. With one left, two reads at once would put one
- * behind a read that hangs. So the page asks in turns: the owner, the saves, the alerts, the counts. Each turn
- * starts when the one before has answered, or at the time set here when that is late.
+ * behind a read that hangs. So the page asks in turns: the owner, the saves, the alerts, the counts.
+ * The saves wait until the owner has answered or given up.
  */
 const OWNER_END_MS = 3_500;
-const SAVES_START_MS = 300;
-const ALERTS_START_MS = 2_000;
-const COUNTS_START_MS = 4_000;
 const READS_END_MS = 4_500;
 const TODAYS_FILES_END_MS = 4_750;
 const PAGE_END_MS = 5_000;
+/** The alerts wait for late saves until here, which leaves them two seconds. */
+const ALERTS_START_MS = 2_400;
+/** The least a turn waits for the one before, and the most the counts wait for the alerts: longer, and loads close together fill the pool first. */
+const TURN_MS = 250;
 /** The page from the shelf always gets this long, also when the rest used all the time. */
 const SHELF_MIN_MS = 500;
 /** An older page is also read for the next load, behind this one, so its time is its own. */
@@ -189,7 +190,7 @@ export interface DaySources {
   doneAlerts: typeof listDoneAlerts;
   drafts(botName: string): Promise<string[]>;
   failedRuns(): Promise<number>;
-  /** As `failedRuns`, for all pages one query while it runs (`sharedWhileRunning`). */
+  /** As `failedRuns`, shared between pages (`sharedWhileRunning`). */
   lateWatchers(): Promise<number>;
   embed: Embed;
   /** Null when the wiki has no map, or one of another kind. */
@@ -224,10 +225,24 @@ export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
   };
 }
 
-/** One query for all who ask while it runs: on a table that does not answer, each page would leave one more behind. */
+/** An older query is not shared. Less than a page's time, so that the load after a page that gave up asks anew. */
+const SHARED_MS = 4_000;
+
+/** One query for all who ask while it runs: on a table that does not answer, each page would leave one more behind.
+ *  An old one can itself stand behind a query that hangs, so then one more is asked for, and never a third. */
 export function sharedWhileRunning<T>(read: () => Promise<T>): () => Promise<T> {
-  let running: Promise<T> | null = null;
-  return () => (running ??= read().finally(() => (running = null)));
+  let running: { answer: Promise<T>; since: number } | null = null;
+  let unanswered = 0;
+  return () => {
+    if (running && (unanswered > 1 || performance.now() - running.since < SHARED_MS)) return running.answer;
+    unanswered++;
+    const mine = { since: performance.now(), answer: read().finally(() => {
+      unanswered--;
+      if (running === mine) running = null;
+    }) };
+    running = mine;
+    return mine.answer;
+  };
 }
 
 export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
@@ -264,8 +279,6 @@ export interface DayRequest {
 export async function assembleDay({ bot, collection, wanted, now, newsDays }: DayRequest, sources: DaySources): Promise<Day> {
   const begun = performance.now();
   const left = (end: number) => Math.max(0, begun + end - performance.now());
-  /** When all of `reads` have answered, and at `end` at the latest. */
-  const behind = (reads: Promise<unknown>[], end: number) => inTime(Promise.all(reads), left(end)).then(() => {}, () => {});
   /** Null when `read` fails or has not answered at `end`. */
   const part = async <T>(name: string, read: () => Promise<T>, end = READS_END_MS): Promise<T | null> => {
     try {
@@ -279,12 +292,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   // `Date.UTC` reads a year under 100 as 19xx.
   const wantedDay = wanted && isCalendarDay(wanted) && wanted >= "1000" ? wanted : null;
   const mapRead = part("theme map", () => sources.themeMap(bot.wikiDir));
-  // A late owner does not hold up the saves, so their time zone is not used here: three days to each side hold the day shown in every zone.
-  const near = wantedDay === null ? now : Math.min(Date.parse(wantedDay), now);
-  const ownerRead = part("owner", () => sources.owner(bot.name), OWNER_END_MS);
-  const savedRead = behind([ownerRead], SAVES_START_MS).then(() => part("saves", () => sources.saves(bot.name, near - 3 * DAY_MS, near + 3 * DAY_MS)));
-
-  const owner = await ownerRead;
+  const owner = await part("owner", () => sources.owner(bot.name), OWNER_END_MS);
   const timeZone = knownTimeZone(owner?.timeZone ?? "");
   const today = localDay(now, timeZone);
   const yesterday = addDays(today, -1);
@@ -299,20 +307,22 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   const first = asked ?? yesterday;
   const from = startOf(first);
   const to = startOf(addDays(asked ?? today, 1));
+  const savedRead = part("saves", () => sources.saves(bot.name, from, to));
   // Without an owner nothing says whose alerts these are, and nobody is shown another person's mails.
   const userId = owner?.userId ?? null;
-  const alertsTurn = behind([savedRead], ALERTS_START_MS);
+  const alertsTurn = inTime(savedRead, Math.max(left(ALERTS_START_MS), TURN_MS)).catch(() => {});
   const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : alertsTurn.then(() => part(name, () => read(userId))));
   const heldRead = ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOf(addDays(first, -TOLD_DAYS)), to));
   const sentRead = ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to));
   // Unread, it hides nothing: a mail that is back is better than one that is lost.
   const doneRead = ofOwner("done alerts", (id) => sources.doneAlerts(bot.name, id, from, to));
-  const countsTurn = behind([savedRead, heldRead, sentRead, doneRead], COUNTS_START_MS);
+  const countsTurn = alertsTurn.then(() => inTime(Promise.all([heldRead, sentRead, doneRead]), TURN_MS)).catch(() => {});
   const count = <T>(name: string, read: () => Promise<T>) => countsTurn.then(() => part(name, read, PAGE_END_MS));
+  // With one connection left the first of the counts gets it.
+  const lateWatchersRead = count("watchers", sources.lateWatchers);
   // How things are now, so nothing for an older day.
   const draftsRead = first >= yesterday ? count("drafts", () => sources.drafts(bot.name)) : [];
   const failedRunsRead = count("failed runs", sources.failedRuns);
-  const lateWatchersRead = count("watchers", sources.lateWatchers);
   const saved = await savedRead;
 
   const savesOf = async (day: string, end: number) => {

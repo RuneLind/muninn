@@ -424,13 +424,14 @@ describe("the real sources", () => {
   describe("while tables do not answer", () => {
     const FIRST = ["owner", "saves", "alerts", "sentAtOnce", "doneAlerts"] as const;
     const lateWatchers = days.sharedWhileRunning(async () => (await getAllWatchers()).length);
-    const load = () => {
+    const load = (over: Partial<days.DaySources> = {}) => {
       const counting = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()] as const;
       const real: days.DaySources = {
         ...daySources, shelf: async () => null,
         failedRuns: () => (counting[0].resolve(null), daySources.failedRuns()),
         lateWatchers: () => (counting[1].resolve(null), lateWatchers()),
         drafts: (bot) => { const answer = daySources.drafts(bot); counting[2].resolve(answer); return answer; },
+        ...over,
       };
       const answers = FIRST.map(() => Promise.withResolvers<unknown>());
       const sources = { ...real, ...Object.fromEntries(FIRST.map((name, i) => [name, (...args: unknown[]) => {
@@ -439,7 +440,7 @@ describe("the real sources", () => {
         return answer;
       }])) };
       const page = days.assembleDay({ bot: { name: "harbour", wikiDir: path.join(wikis, "harbour") }, collection: null, now: Date.parse("2026-06-10T12:00:00Z"), newsDays: 90 }, sources);
-      return { page, onlyTheTwoHang: Promise.all(counting.map((c) => c.promise)), answered: async () => (await Promise.all(answers.map(async ({ promise }, i) => ((await within(promise, 1_000)).state === "resolved" ? [] : [FIRST[i]!])))).flat() };
+      return { page, onlyTheTwoHang: Promise.all(counting.map((c) => c.promise)), answered: async (names: readonly string[] = FIRST, ms = 1_000) => (await Promise.all(answers.map(async ({ promise }, i) => (!names.includes(FIRST[i]!) || (await within(promise, ms)).state === "resolved" ? [] : [FIRST[i]!])))).flat() };
     };
     const whole = { saves: { also: [{}] }, news: { fresh: [] }, failedRuns: 0, lateWatchers: 0, alerts: { mails: [{ text: "Berth 4" }], heldUnread: false, sentUnread: false, doneUnread: false } };
     beforeEach(async () => {
@@ -464,16 +465,46 @@ describe("the real sources", () => {
         for (const { page } of loads) expect(await page).toMatchObject(whole);
       }
     });
-    test("with one free connection the owner, the saves and the held alerts take it one after the other", async () => {
+    test.each([0, 0.6])("with one free connection the owner, who needs %d seconds, the saves and the held alerts take it one after the other", async (seconds) => {
       const lock = await holdLock("traces");
       const others = Array.from({ length: 4 }, () => getDb()`SELECT count(*) FROM traces`.execute());
-      const { page, answered } = load();
+      const slowOwner = async () => ({ userId: (await getDb()`SELECT 'u1' AS id, pg_sleep(${seconds})`)[0]!.id, timeZone: "Europe/Oslo" });
+      const { page, answered } = load(seconds > 0 ? { owner: slowOwner } : {});
       try {
-        expect((await answered()).filter((name) => name !== "sentAtOnce" && name !== "doneAlerts")).toEqual([]);
+        expect(await answered(["owner", "saves", "alerts"], 3_000)).toEqual([]);
       } finally {
         await lock.release();
         await Promise.all(others);
         expect(await page).toMatchObject(whole);
+      }
+    });
+    test.each(["failedRuns", "lateWatchers"] as const)("%s, asked for when the pool is full for a moment and a query on another table hangs, is back at the next load", async (name) => {
+      const lock = await holdLock("memories");
+      const hangs = getDb()`SELECT count(*) FROM memories`.execute();
+      const count = name === "failedRuns" ? daySources.failedRuns : lateWatchers;
+      const stuck = Promise.withResolvers<{ answer: Promise<number> }>();
+      const first = load({ [name]: async () => {
+        // The other counts have answered by now, so these take the four free connections, and the count goes behind the one that hangs.
+        await Bun.sleep(100);
+        const full = Array.from({ length: 4 }, () => getDb()`SELECT pg_sleep(0.1)`.execute());
+        const answer = count();
+        void Promise.all(full).then(() => stuck.resolve({ answer }));
+        return answer;
+      } });
+      const now = performance.now.bind(performance);
+      const clock = spyOn(performance, "now");
+      const pages = [first.page];
+      try {
+        expect((await within((await stuck.promise).answer, 100)).state).toBe("still waiting");
+        // The first page has given up by then.
+        clock.mockImplementation(() => now() + 5_000);
+        pages.push(load().page);
+        expect((await within(pages[1]!, 2_000)).state).toBe("resolved");
+        expect(await pages[1]).toMatchObject(whole);
+      } finally {
+        clock.mockRestore();
+        await lock.release();
+        await Promise.all([hangs, ...pages]);
       }
     });
     test("two pages within the same silence leave one query on each table, not two", async () => {
