@@ -1,6 +1,6 @@
 /** `scripts/compare-summaries.ts` as a process, on a real database, with a made-up `claude` that notes each call. */
 import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { getDb } from "../../db/client.ts";
@@ -61,6 +61,8 @@ describe("--out", () => {
     const r = await script(`--since 2026-12-18 --out ${dir}/file/out.json`);
     expect(r.error).toStartWith("compare-summaries: --out cannot be written: ");
     expect([r.code, calls()]).toEqual([2, 0]);
+    mkdirSync(`${out}.part`); // the name each answer is written under first
+    expect([(await script(`--since 2026-12-18 --out ${out}`)).code, calls()]).toEqual([2, 0]);
   });
 
   test("that fails later makes the exit code 1, and what stood in it is there until the first answer", async () => {
@@ -78,7 +80,29 @@ describe("--out", () => {
   });
 });
 
+test("--out gets each new answer in one step: no write empties what stands there", async () => {
+  await save("newer", "2026-12-21", 1);
+  claude(`[ -s '${out}' ] && ln '${out}' '${dir}/held'`); // the file as it is when the next answer comes
+  expect((await script(`--since 2026-12-18 --out ${out}`)).code).toBe(0);
+  const ids = async (file: string) => (await Bun.file(file).json()).map((c: { docId: string }) => c.docId);
+  expect([await ids(out), await ids(`${dir}/held`)]).toEqual([["newer", "new"], ["newer"]]);
+  expect(readdirSync(dir).filter((f) => f.startsWith("out.json"))).toEqual(["out.json"]);
+});
+
+test("--limit judges the newest and leaves the rest", async () => {
+  await save("newer", "2026-12-21", 1);
+  const r = await script("--since 2026-12-18 --limit 1");
+  expect(r.said).toContain("1 of 1 summaries judged");
+  expect([r.code, calls()]).toEqual([0, 1]);
+});
+
 describe("a wrong choice", () => {
+  test("an empty --out: 2, and no model is asked", async () => {
+    const r = await script("--since 2026-12-18 --out ");
+    expect(r.error).toStartWith("compare-summaries: --out cannot be written: ");
+    expect([r.code, calls()]).toEqual([2, 0]);
+  });
+
   const wrong: [args: string, code: number, error: string][] = [
     ["--since 2026-12-18 --collection youtube-sumaries", 1, "no summary was saved since 2026-12-18 in «youtube-sumaries»"],
     ["--since 2026-12-21 --until 2026-12-22", 1, "no summary was saved from 2026-12-21 to 2026-12-22"],

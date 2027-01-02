@@ -11,13 +11,13 @@
  * The days are the days the summaries were saved, both ends with them. Newest first;
  * a summary with a finished comparison is left out unless `--again` is there.
  * `--dry-run` says which ones and about what it costs on the CLI backend, and asks no model. `--out`
- * writes every verdict with its texts to a JSON file. The job's daily limit does not
- * count what is judged here.
+ * writes every verdict of this run with its texts to a JSON file, in place of what an earlier
+ * run wrote there. The job's daily limit does not count what is judged here.
  *
  * Exit 0 when all of them were judged, or were already; 2 on a wrong argument or an `--out`
  * that cannot be written; 1 otherwise, also when nothing matches the choice.
  */
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import type { HaikuBackend } from "../src/ai/haiku-direct.ts";
@@ -133,11 +133,14 @@ function lookLine(look: number, reports: LookReport[]): string {
   ].join("; ");
 }
 
+const partOf = (file: string) => `${file}.part`;
+
 /** Opened to append, so that what an earlier run wrote is still there if this one writes nothing. */
 function checkWritable(file: string): void {
   try {
     mkdirSync(dirname(file), { recursive: true });
-    closeSync(openSync(file, "a"));
+    for (const f of [file, partOf(file)]) closeSync(openSync(f, "a"));
+    rmSync(partOf(file));
   } catch (err) {
     die(`--out cannot be written: ${message(err)}`, 2);
   }
@@ -159,8 +162,11 @@ async function judge(chosen: Chosen, a: Args): Promise<number> {
       const r = await judgeSummary(key, deps, stop.signal);
       if (!r) continue;
       done.push(r);
-      // Written after each one: a run that is stopped keeps what it paid for.
-      if (a.out) await Bun.write(a.out, JSON.stringify(done, null, 1));
+      // After each one, and beside the file first: a stop or a full disk leaves what was written before.
+      if (a.out) {
+        writeFileSync(partOf(a.out), JSON.stringify(done, null, 1));
+        renameSync(partOf(a.out), a.out);
+      }
       const c = r.counts;
       const what = c ? `${c.counted} points: ${c.had} had, ${c.part} in part` : (r.error?.text ?? "its points changed under way");
       console.log(`${done.length} of ${chosen.length}  ${r.outcome}  ${what}  ${key.collection}/${key.docId}`);

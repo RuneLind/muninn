@@ -155,7 +155,10 @@ export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?:
     const points = await pointsToJudge(summary);
     const judged = await judgePoints(
       { title: titleOf(key.docId), author: summary.author, day: todayOslo(summary.savedAt), points },
-      (question) => deps.ask(question, run.tracer).catch((err: unknown) => { throw (modelError = err); }),
+      (question) => deps.ask(question, run.tracer).catch((err: unknown) => {
+        run.callFailed();
+        throw (modelError = err);
+      }),
       { signal, observer },
     );
     signal?.throwIfAborted();
@@ -190,8 +193,11 @@ function openRun(summary: SummaryToJudge, botName = "") {
   const tracer = new Tracer("summary-compare", { botName: botName || undefined, attributes: facts });
   const request = agentStatus.startRequest(botName, "calling_claude", undefined, identity);
   const span = (look: number) => `look-${look}`;
+  /** Calls that failed or were given up: by it `/agents` knows that the price is not the whole. */
+  let modelErrors = 0;
   return {
     tracer,
+    callFailed: () => void modelErrors++,
     lookStarted: (look: number, asked: number) => void tracer.start(span(look), { points: asked }),
     lookEnded(r: LookReport, failed: boolean) {
       const { models, look: _look, ...numbers } = r;
@@ -209,7 +215,7 @@ function openRun(summary: SummaryToJudge, botName = "") {
         costUsd: sumTold(looks.map((l) => l.costUsd)),
       };
       const status = outcome === "failed" ? "error" : "ok";
-      finishAgentRunTrace(tracer, identity, status, { ...usage, outcome, ...counts, ...(error ? { code: error.code, error: error.text, cause: error.cause } : {}) });
+      finishAgentRunTrace(tracer, identity, status, { ...usage, modelErrors, outcome, ...counts, ...(error ? { code: error.code, error: error.text, cause: error.cause } : {}) });
       agentStatus.completeRequest(request, { ...usage, status, traceId: tracer.traceId });
     },
   };

@@ -4,6 +4,7 @@ import { configure, reset, type LogRecord } from "@logtape/logtape";
 import type { TransactionSql } from "postgres";
 import { ModelCallError, ModelConnectionError, ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import { FAILURE_SENTENCES } from "../../ai/failure-text.ts";
+import { assembleAgentsLedger } from "../../dashboard/agents-ledger.ts";
 import { getDb } from "../../db/client.ts";
 import { deleteSummaries, forgetSummary, nearestOlderPoints, storeSummaryPoints, touchSummary, type SummaryDocKey } from "../../db/summary-points.ts";
 import { lockVerdicts, storeVerdicts, summariesSavedBetween, summaryToJudge } from "../../db/summary-verdicts.ts";
@@ -70,6 +71,7 @@ const touch = (docId: string, over: Partial<Parameters<typeof touchSummary>[0]>)
     ...key(docId), modifiedTime: "later", url: `https://example.com/${docId}`, day: "2026-12-20",
     savedAt: new Date("2026-12-20T10:00:00Z").getTime(), copyKey: docId, author: "Ann", ...over,
   });
+const gaveUp = () => new ModelCallError("Claude error: too long", undefined, "max_output_tokens");
 const verdictsOf = async (docId: string) => (await points(docId)).map((p: Record<string, unknown>) => p.verdict);
 
 async function logs(run: () => Promise<unknown>): Promise<string[]> {
@@ -192,9 +194,13 @@ describe("one summary", () => {
       CREATE FUNCTION test_refuse_verdict() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'read ECONNRESET'; END $$;
       CREATE TRIGGER test_refuse_verdict BEFORE UPDATE OF verdict ON summary_points FOR EACH ROW WHEN (NEW.verdict IS NOT NULL) EXECUTE FUNCTION test_refuse_verdict()`);
     onTestFinished(async () => { await getDb().unsafe("DROP FUNCTION test_refuse_verdict CASCADE"); });
-    const told = await logs(async () => expect(await judgeSummary(key("new"), world().deps)).toMatchObject({ outcome: "failed", error: { code: "error" } }));
-    expect((await row("new")).text).toStartWith("PostgresError P0001");
-    expect(told.find((l) => l.startsWith("A summary could not"))).toEndWith((await row("new")).text);
+    for (const gaveUpFirst of [false, true]) {
+      const { w, deps } = world();
+      w.before = async () => { if (gaveUpFirst && w.asked.length === 1) throw gaveUp(); };
+      const told = await logs(async () => expect(await judgeSummary(key("new"), deps)).toMatchObject({ outcome: "failed", error: { code: "error" } }));
+      expect((await row("new")).text).toStartWith("PostgresError P0001");
+      expect(told.find((l) => l.startsWith("A summary could not"))).toEndWith((await row("new")).text);
+    }
   });
 });
 
@@ -695,6 +701,23 @@ test("two backends in one look, and a look whose call failed: the trace names bo
   expect(second!.a).toMatchObject({ calls: 1, backends: [] });
   for (const a of [root!.a, second!.a]) for (const name of ["inputTokens", "outputTokens", "costUsd"]) expect(a).not.toHaveProperty(name);
   expect(second!.a).not.toHaveProperty("connector");
+});
+
+test("on /agents a known part of the price is never the whole: a call failed, or was given up and asked again", async () => {
+  await save("old", "2026-12-01", ["ferns"]);
+  await save("new", "2026-12-20", ["ferns"]);
+  const seen: unknown[] = [];
+  for (const fails of [null, new Error("no answer"), gaveUp()]) {
+    const { w, deps } = world();
+    w.before = async (q) => { if (fails && q.look === 2 && w.asked.length === 2) throw fails; };
+    await getDb()`TRUNCATE traces`;
+    const r = await judgeSummary(key("new"), deps);
+    const end = Date.now() + 5000;
+    while ((await getDb()`SELECT 1 FROM traces WHERE attributes ? 'outcome'`).length === 0 && Date.now() < end) await Bun.sleep(10);
+    const [run] = (await assembleAgentsLedger(7)).rows;
+    seen.push([r!.outcome, run!.costUsd, run!.partlyPricedRuns]);
+  }
+  expect(seen).toEqual([["done", 0.03, 0], ["failed", 0.01, 1], ["done", 0.02, 1]]);
 });
 
 describe("what it waits for, with the reader", () => {
