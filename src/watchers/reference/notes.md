@@ -511,7 +511,7 @@ dispatch test**, or deleting its branch is invisible.
 
 ### Time-of-day scheduling
 
-Watchers with `config.hour`/`config.minute` start at/after that time, at most once per Oslo day. The rule is in `src/watchers/schedule.ts` (`isScheduledTimeDue`), and the pages that show the next start (`/agents`, `/wiki/gardener`, the dashboard's Watchers card) read it through `computeWatcherNextRun` in the same file.
+Watchers with `config.hour`/`config.minute` start at/after that time, at most once per Oslo day. Text counts as the number (`"10"`), and an hour that is none (`"abc"`, 24) as midnight. The rule is in `src/watchers/schedule.ts` (`isScheduledTimeDue`), and the pages that show the next start (`/agents`, `/wiki/gardener`, the dashboard's Watchers card) read it through `computeWatcherNextRun` in the same file.
 
 Such a row counts whole Oslo **days** from its last run, never hours: `interval_ms` is rounded to days, at least one. Counted in hours each start came one run later than the last, and one late start made every later one late: on 2026-12-28 four of six weekly rows set to 10:00 or 18:00 had moved to 22:24-22:53. `getWatchersDueNow` therefore returns every enabled row with a set hour, inside its interval too, and the day rule decides.
 

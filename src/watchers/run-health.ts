@@ -40,6 +40,7 @@ import { getActiveThreadId } from "../db/threads.ts";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { formatAlerts } from "./format-alerts.ts";
+import { setTimeOf } from "./schedule.ts";
 import {
   recordOutcome,
   healthLevel,
@@ -91,8 +92,7 @@ export const SLOW_WATCHER_INTERVAL_MS = 24 * 3_600_000;
  * lies about the cadence.
  */
 export function effectiveCadenceMs(w: { intervalMs: number; config?: unknown }): number {
-  const hour = (w.config as { hour?: unknown } | undefined)?.hour;
-  return typeof hour === "number" ? Math.max(w.intervalMs, SLOW_WATCHER_INTERVAL_MS) : w.intervalMs;
+  return setTimeOf(w) ? Math.max(w.intervalMs, SLOW_WATCHER_INTERVAL_MS) : w.intervalMs;
 }
 
 export function runEscalateAfter(cadenceMs: number): number {

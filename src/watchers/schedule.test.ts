@@ -72,13 +72,9 @@ describe("a row with a set hour counts days, not hours", () => {
     expect(computeWatcherNextRun(row({ ...ran, intervalMs: 30 * HOUR }), winter(2027, 1, 4, 11)).nextRunAt).toBe(winter(2027, 1, 5, 10));
   });
 
-  test("a row with no set hour runs on its interval", () => {
-    const now = winter(2027, 1, 4, 3);
-    for (const config of [{}, { hour: null }] as never[]) {
-      expect(isScheduledTimeDue(row({ config }), now)).toBe(true);
-      expect(isScheduledTimeDue(row({ config, lastRunAt: now - HOUR }), now)).toBe(true);
-      expect(isScheduledTimeDue(row({ config, lastRunAt: now - HOUR + 1 }), now)).toBe(false);
-    }
+  test("a row with no set hour is left to the interval the query checks", () => {
+    expect(isScheduledTimeDue(row({ lastRunAt: winter(2027, 1, 4, 10) }), winter(2027, 1, 4, 10, 1))).toBe(true);
+    expect(isScheduledTimeDue(row({ config: { hour: null } as never }), winter(2027, 1, 4, 3))).toBe(true);
   });
 
   test("an hour or a minute stored as text counts as the number", () => {
@@ -88,16 +84,24 @@ describe("a row with a set hour counts days, not hours", () => {
     expect(computeWatcherNextRun(r, winter(2027, 1, 4, 9))).toEqual({ nextRunAt: winter(2027, 1, 4, 23, 15) });
   });
 
-  test("an hour that is none runs the row on its interval, and a minute that is none is 0", () => {
-    const now = winter(2027, 1, 4, 12);
-    for (const hour of ["abc", "", " ", 24, -1, 10.5, NaN, true, [], {}]) {
-      const r = row({ config: { hour } as never, lastRunAt: now - MINUTE });
-      expect({ hour, due: isScheduledTimeDue(r, now), next: computeWatcherNextRun(r, now) })
-        .toEqual({ hour, due: false, next: { nextRunAt: now - MINUTE + HOUR } });
-      expect(isScheduledTimeDue(r, now + HOUR)).toBe(true);
+  test("every hour and minute of the day is read as it stands", () => {
+    for (let n = 0; n < 60; n++) {
+      const hour = n % 24;
+      expect(setTimeOf({ config: { hour, minute: n } })).toEqual({ hour, minute: n });
+      expect(setTimeOf({ config: { hour: String(hour), minute: String(n) } })).toEqual({ hour, minute: n });
     }
-    for (const minute of ["abc", 60, null, -5]) {
-      expect(setTimeOf({ config: { hour: 10, minute } as never })).toEqual({ hour: 10, minute: 0 });
+  });
+
+  test("an hour that is none counts as midnight, so the row still starts once a day", () => {
+    const ran = winter(2027, 1, 4, 12);
+    for (const hour of ["abc", "", " ", "10abc", "10.5", 24, -1, 10.5, NaN, true, [], {}]) {
+      const r = row({ config: { hour } as never, intervalMs: 5 * MINUTE, lastRunAt: ran });
+      const starts = [5 * MINUTE, 11 * HOUR, 12 * HOUR].map((later) => isScheduledTimeDue(r, ran + later));
+      expect({ hour, starts, next: computeWatcherNextRun(r, ran) })
+        .toEqual({ hour, starts: [false, false, true], next: { nextRunAt: winter(2027, 1, 5, 0) } });
+    }
+    for (const minute of ["abc", "5abc", 60, null, -5]) {
+      expect(setTimeOf({ config: { hour: 10, minute } })).toEqual({ hour: 10, minute: 0 });
     }
   });
 });

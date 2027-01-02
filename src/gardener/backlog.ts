@@ -968,6 +968,9 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
     // fire there, so the guard is `!(keptClusters > 0)`, not `=== 0`. (The insufficient
     // path is a separate short-circuit above and is unaffected.)
     const clustersFormed = (keptClusters ?? 0) > 0;
+    // `onAborted` fires only when there was a cluster to skip. A cancel that left none is still a
+    // cancel: saved as an ordinary run, the strip says that the batch was below the cluster size.
+    const cancelledEmpty = zeroDraftBurn && !clustersFormed && hooks.shouldAbort?.() === true;
     let fallbackDrafted = 0;
     if (zeroDraftBurn && !clustersFormed) {
       fallbackDrafted = await maybeRunFallback(deps, assembled);
@@ -995,7 +998,7 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
       // A rolled-back zero-draft run reports offered:0 — nothing stayed burned.
       offered: zeroDraftBurn ? 0 : assembled.batchKeys.length,
       drafted,
-      ...(aborted ? { cancelled: { drafted, of: lastTotal } } : {}),
+      ...(aborted || cancelledEmpty ? { cancelled: { drafted, of: lastTotal } } : {}),
       // Persist the drop reason so the review gate can explain a zero-draft run.
       // minClusterSize rides along on every completed run (the zero-draft copy needs
       // it too, not just the `insufficient` short-circuit).

@@ -1,6 +1,8 @@
 import { test, expect, describe } from "bun:test";
 import { runGardener, type GardenerDeps, type GardenerProgress } from "./runner.ts";
 import type { ClusterDropTally } from "./cluster.ts";
+import { requestBacklogCancel, startBacklogRun, type LastBacklogRun } from "./backlog.ts";
+import { backlogOutcomeHtml } from "../dashboard/views/components/wiki-gardener-strip.ts";
 import type { WikiProposal, InsertWikiProposalParams } from "../db/wiki-proposals.ts";
 import type { ListedDoc, RawFetchedDoc } from "./types.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
@@ -1054,5 +1056,53 @@ describe("runGardener — tracer threading (one connected trace)", () => {
     const alerts = await runGardener(deps);
     expect(inserted).toHaveLength(1);
     expect(alerts).toHaveLength(1);
+  });
+});
+
+describe("a backlog run cancelled while the model is asked for topics", () => {
+  /** The saved record, and the last offered set, of a run whose cluster answer is `answer`. */
+  async function drain(answer: string, cancel: boolean) {
+    let offered: string[] = [];
+    let drafts = 0;
+    const last = await new Promise<LastBacklogRun>((recordLastRun) => {
+      startBacklogRun({
+        botName: "harbourbot", gardenerEnabled: true, hasWatcher: true, minClusterSize: 3,
+        assemble: async () => ({
+          listedBySource: {}, batchKeys: KEYS, consumedComplement: new Set(), offeredBefore: new Set(["sea/old.md"]), queuedCount: 3,
+          batch: KEYS.map((key) => ({ key, collection: "sea", docId: key, date: "2026-01-01" })) as never,
+        }),
+        draftSourceFallback: async () => { drafts += 1; return { outcome: "drafted" }; },
+        getOffered: async () => new Set<string>(),
+        readRunJournal: async () => null,
+        writeRunJournal: async () => {},
+        clearRunJournal: async () => {},
+        draftedKeysSince: async () => new Set<string>(),
+        markRunFailed: async () => {},
+        persistOffered: async (keys) => { offered = [...keys]; },
+        runGardener: (_batch, hooks) => runGardener(makeDeps({
+          ...hooks,
+          callCluster: async () => { if (cancel) requestBacklogCancel("harbourbot"); return answer; },
+        }).deps),
+        recordLastRun,
+      });
+    });
+    return { last, offered, drafts };
+  }
+
+  for (const [name, answer] of [["was cut", '[{"topicKey":"tid'], ["names none", "[]"]] as const) {
+    test(`is saved as cancelled when the answer ${name}, and its documents go back`, async () => {
+      const { last, offered, drafts } = await drain(answer, true);
+      expect(last).toMatchObject({ offered: 0, drafted: 0, cancelled: { drafted: 0, of: 0 } });
+      expect(last.error).toBeUndefined();
+      expect(offered).toEqual(["sea/old.md"]);
+      expect(drafts).toBe(0);
+      expect(backlogOutcomeHtml(last)).toContain("last run cancelled before drafting — batch docs returned to the queue");
+    });
+  }
+
+  test("and one that nobody cancelled is not", async () => {
+    const { last, drafts } = await drain("[]", false);
+    expect(last).not.toHaveProperty("cancelled");
+    expect(drafts).toBe(3);
   });
 });
