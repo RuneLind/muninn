@@ -5,7 +5,7 @@
  * it is copied with a selection or printed (`sum-new.ts`).
  */
 import { escHtml } from "./escape.ts";
-import { findPoints, textBlocks, wordPlaces, type FoundPoint, type TextBlock } from "./sum-new-find.ts";
+import { findPoints, HEADINGS, NOT_COMPARED, textBlocks, wordPlaces, type FoundPoint, type TextBlock } from "./sum-new-find.ts";
 import { foldText, olderWhen, type NewPoint, type OlderPointShown } from "./sum-new-words.ts";
 
 type State = "had" | "part" | "new";
@@ -15,7 +15,7 @@ interface Marked {
   block: TextBlock;
   found: FoundPoint<NewPoint>[];
   state: State;
-  /** All its lines are points the reader had, and it holds nothing else. */
+  /** It is a point the reader had, and holds nothing that is not compared. */
   folds: boolean;
 }
 
@@ -50,7 +50,9 @@ export function paint(roots: readonly Element[], points: readonly NewPoint[], fo
     if (!own.length) continue;
     const states = new Set(own.map((f) => f.point.verdict ?? "new"));
     const state = states.size === 1 ? ([...states][0] as State) : "part";
-    const folds = state === "had" && own.length === block.lines.length && !block.el.querySelector("img, table, pre, blockquote");
+    // One mark for the whole block: with a line in it that was not compared, «you had this» is not true of it.
+    if (state === "had" && own.length < block.lines.length) continue;
+    const folds = state === "had" && !block.el.querySelector(`${NOT_COMPARED}, ${HEADINGS}`);
     marked.set(block.el, { block, found: own, state, folds });
   }
 
@@ -60,7 +62,7 @@ export function paint(roots: readonly Element[], points: readonly NewPoint[], fo
 
   for (const m of marked.values()) undo.push(...mark(m, runs.some((run) => run.some((el) => el.contains(m.block.el)))));
   for (const run of runs) undo.push(...foldRun(run, marked));
-  undo.push(...sayOnHeadings([...marked.values()], runs));
+  undo.push(...sayOnHeadings(roots));
   return {
     folded: runs.length,
     undo: () => {
@@ -125,10 +127,13 @@ function mark({ block, found, state }: Marked, inFold: boolean): (() => void)[] 
     const places = found.flatMap(({ point, line }) => (point.verdict === "part" ? point.news.flatMap((w) => wordPlaces(line, w)) : []));
     // From the last to the first: cutting a text node leaves what stands before the cut in place.
     places.sort((a, b) => (a.node === b.node ? b.from - a.from : a.node.compareDocumentPosition(b.node) & 4 ? 1 : -1));
-    const cut = new Map<Text, number>();
-    for (const { node, from, to } of places) {
-      if (to > (cut.get(node) ?? Infinity)) continue;
-      cut.set(node, from);
+    const joined: typeof places = [];
+    for (const place of places) {
+      const last = joined.at(-1);
+      if (last?.node === place.node && place.to >= last.from) Object.assign(last, { from: place.from, to: Math.max(place.to, last.to) });
+      else joined.push(place);
+    }
+    for (const { node, from, to } of joined) {
       node.splitText(to);
       const words = doc.createElement("mark");
       words.className = "sum-new-words";
@@ -211,13 +216,27 @@ function foldRun(run: readonly HTMLElement[], marked: Map<Element, Marked>): (()
   return undo;
 }
 
-/** A heading all of whose points are folded away says so. */
-function sayOnHeadings(marked: readonly Marked[], runs: readonly HTMLElement[][]): (() => void)[] {
-  const all = new Map<HTMLElement, boolean>();
-  for (const { block } of marked) {
-    if (!block.heading) continue;
-    const inFold = runs.some((run) => run.some((el) => el.contains(block.el)));
-    all.set(block.heading, inFold && all.get(block.heading) !== false);
+/** A heading says it when its points are folded and nothing else is left under it, its parts with headings of their own included. */
+function sayOnHeadings(roots: readonly Element[]): (() => void)[] {
+  interface Over { el: HTMLElement; folds: boolean; left: boolean }
+  const all: Over[] = [];
+  let over: Over[] = [];
+  const read = (parent: Element) => {
+    for (const child of parent.childNodes) {
+      const el = child.nodeType === 1 ? (child as HTMLElement) : null;
+      if (el ? el.matches(NOT_COMPARED) : child.textContent!.trim()) for (const h of over) h.left = true;
+      else if (el?.matches(HEADINGS)) {
+        const heading = { el, folds: false, left: false };
+        over = [...over.filter((h) => h.el.localName < el.localName), heading];
+        all.push(heading);
+      } else if (el?.matches(".sum-new-fold")) {
+        if (over.length) over.at(-1)!.folds = true;
+      } else if (el && !el.matches(".sum-new-folded")) read(el);
+    }
+  };
+  for (const root of roots) {
+    over = [];
+    read(root);
   }
-  return [...all].flatMap(([h, folded]) => (folded ? [add('<span class="sum-new-all"> · you had all of it</span>', (s) => h.append(s), h.ownerDocument).undo] : []));
+  return all.flatMap(({ el, folds, left }) => (folds && !left ? [add('<span class="sum-new-all"> · you had all of it</span>', (s) => el.append(s), el.ownerDocument).undo] : []));
 }

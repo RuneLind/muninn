@@ -98,9 +98,29 @@ describe("the marks", () => {
     paint([body], judged(body.textContent.trim(), ["part:5 g"]), true);
     expect(body.querySelector("mark")!.previousSibling!.textContent).toEndWith("and then ");
   });
-  test("words that are not in the text, or that lie over each other", () => {
-    expect(words(`- ${A}`, ["a green door"])).toEqual([]);
-    expect(words(`- ${A}`, ["pump needs a", "needs a new"])).toHaveLength(1);
+  const numbers: [text: string, news: string, before: string][] = [
+    ["The disk of the harbour went from 1.5 GB to 5 GB in a year", "5 GB", "1.5 GB to "],
+    ["A page of 1,500 tokens is now a page of 500 tokens", "500 tokens", "a page of "],
+    ["The pump took 15 bar and the new one takes **1.5 bar** at most", "1.5 bar", ""],
+    ["Version 1.5, then 5, and then 7 came to the harbour", "5", "Version 1.5, then "],
+    ["The old one holds 5.5 litres and the other 5. It is a small one", "5", "the other "],
+    ["The pump took 15 bar and the new one takes 1.5 🚤 bar at most", "1.5 bar", "takes "],
+  ];
+  for (const [text, news, before] of numbers) {
+    test(`a number is never found inside another: «${news}» in «${text}»`, () => {
+      const body = drawn(`- ${text}`);
+      paint([body], judged(`- ${text}`, [`part:${news}`]), true);
+      const marks = [...body.querySelectorAll("mark")];
+      expect(marks.map((m) => m.textContent.replace("new: ", "").replace(" 🚤", ""))).toEqual([news]);
+      expect(marks[0]!.previousSibling?.textContent ?? "").toEndWith(before);
+    });
+  }
+  test("words that are not in the text", () => expect(words(`- ${A}`, ["a green door"])).toEqual([]));
+  test("words that lie over each other, or in each other, are marked as one", () => {
+    expect(words(`- ${A}`, ["pump needs a", "needs a new"])).toEqual(["pump needs a new"]);
+    expect(words(`- ${A}`, ["needs a new seal before", "new seal"])).toEqual(["needs a new seal before"]);
+    expect(words(`- ${A}`, ["seal before the", "harbour pump", "a new seal", "the winter"])).toEqual(["harbour pump", "a new seal before the winter"]);
+    expect(words(`- The harbour **pump needs** a new seal before winter`, ["harbour pump", "pump needs a new"])).toEqual(["harbour ", "pump needs", " a new"]);
   });
 
   test("taken off again, the text is as it was", () => {
@@ -183,10 +203,24 @@ describe("the folds", () => {
     expect([...body.querySelectorAll("img, blockquote, li")].filter((e) => !e.closest(".sum-new-folded") && !e.matches(".sum-new-fold"))).toHaveLength(4);
   });
 
-  test("a paragraph with another line in it than the point does not fold", () => {
+  test("a paragraph with a line in it that was not compared is neither folded nor told as had", () => {
+    for (const other of ["Short line.", `[A link](https://example.test) opens this line, and ${B}`]) {
+      const body = drawn(`${A}\n${other}`);
+      const before = body.innerHTML;
+      expect(paint([body], judged(A, ["had"]), true)).toMatchObject({ folded: 0 });
+      expect(body.innerHTML).toBe(before);
+    }
     const body = drawn(`${A}\nShort line.`);
-    expect(paint([body], judged(A, ["had"]), true)).toMatchObject({ folded: 0 });
-    expect(body.querySelector(".sum-new-had")).not.toBeNull();
+    paint([body], judged(A, ["new"]), true);
+    expect(body.querySelectorAll("p.sum-new-new")).toHaveLength(1);
+  });
+
+  test("a bullet with a heading in it stays, and its heading with it", () => {
+    const md = `- ${A}\n\n  ### Of its own\n\n  - ${B}\n- ${C}`;
+    const body = drawn(md);
+    paint([body], judged(md, ["had", "had", "had"]), true);
+    expect(body.querySelectorAll("[hidden] h3")).toHaveLength(0);
+    expect(folds(body)).toEqual([`ul>li: ${foldText([B])}`, `ul>li: ${foldText([C])}`]);
   });
 
   test("a numbered list keeps its numbers", () => {
@@ -196,12 +230,32 @@ describe("the folds", () => {
     expect([...body.querySelectorAll("li:not(.sum-new-fold)")].map((l) => l.getAttribute("value"))).toEqual(["3", "4", "5"]);
   });
 
-  test("a heading says that the reader had all of it, only when every point under it is folded", () => {
-    const md = `## One\n\n- ${A}\n\n## Two\n\n- ${B}\n- ${C}\n\n### Three\n\n${D}`;
+  test("a heading says that the reader had all of it, only over points of its own that are all folded", () => {
+    const md = `## One\n\n- ${A}\n\n## Two\n\n- ${B}\n- ${C}\n\n### Three\n\n${D}\n\n## Four\n\n### Five\n\n${D} again`;
     const body = drawn(md);
-    paint([body], judged(md, ["had", "had", "new", "had"]), true);
-    expect([...body.querySelectorAll("h2, h3")].map((h) => h.textContent)).toEqual(["One · you had all of it", "Two", "Three · you had all of it"]);
+    paint([body], judged(md, ["had", "had", "new", "had", "had"]), true);
+    expect([...body.querySelectorAll("h2, h3")].map((h) => h.textContent)).toEqual(["One · you had all of it", "Two", "Three · you had all of it", "Four", "Five · you had all of it"]);
   });
+
+  const left: Record<string, string> = {
+    "a new point in a part of its own": `### More\n\n${B}`,
+    "a table": "| a | b |\n|---|---|\n| 1 | 2 |",
+    "a picture": "![a slide](https://example.test/s.jpg)",
+    "a quote with a heading in it": `> ## Said\n>\n> ${B}`,
+    "a short line": "Short line.",
+    "a short bullet": "- Short.",
+    "code": "```\nstart\n```",
+  };
+  for (const [name, more] of Object.entries(left)) {
+    test(`a heading does not say it while there is ${name} under it`, () => {
+      const md = `## One\n\n- ${A}\n\n${more}\n\n## Two\n\n${C}\n\n### Three\n\n${D}`;
+      const body = drawn(md);
+      const points = judged(md, pointsOf(md).map((p) => (p.text === B ? "new" : "had")));
+      paint([body], points, true);
+      expect(folds(body)).toHaveLength(3);
+      expect([...body.querySelectorAll(".sum-new-all")].map((s) => s.parentElement!.firstChild!.textContent)).toEqual(["Two", "Three"]);
+    });
+  }
 
   test("nothing folds while everything is to be shown, nor in the lede", () => {
     const md = `${A}\n\n${B}`;
