@@ -6,6 +6,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import * as embeddings from "../ai/embeddings.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
+import { discoverAllBots } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import { setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getDb } from "../db/client.ts";
@@ -27,6 +28,7 @@ import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
 import { assembleAttention } from "./home-attention.ts";
 import { createDashboardRoutes } from "./routes.ts";
+import { __setBotsForTest } from "./routes/wiki-gardener-routes.ts";
 import { renderNav } from "./views/shared-styles.ts";
 
 setupTestDb();
@@ -400,6 +402,24 @@ describe("the real sources", () => {
     await seed("harbour", "2026-06-09", { targetPath: "sources/b.md" });
     await seed("meadow", "2026-06-09", { targetPath: "sources/c.md" });
     expect(await daySources.drafts("harbour")).toEqual(["sources/b.md"]);
+  });
+  test("the drafts are those the review page lists as waiting: the bot's own and those of its wiki", async () => {
+    await seed("harbour", "2026-06-07", { targetPath: "sources/own.md" });
+    await seed("harbour", "2026-06-08", { wikiName: "harbour", kind: "synthesis", targetPath: "concepts/wiki.md" });
+    // One that another bot wrote for this wiki, one this bot wrote for another wiki, and one that is answered.
+    await seed("plain", "2026-06-09", { wikiName: "harbour", kind: "synthesis", targetPath: "concepts/by-another.md" });
+    await seed("harbour", "2026-06-09", { wikiName: "field", kind: "synthesis", targetPath: "concepts/elsewhere.md" });
+    await seed("harbour", "2026-06-09", { wikiName: "harbour", kind: "synthesis", targetPath: "concepts/answered.md", status: "rejected" });
+    __setBotsForTest(discoverAllBots());
+    try {
+      const { proposals } = await (await app().request("/api/wiki/proposals?bot=harbour")).json() as { proposals: { status: string; targetPath: string }[] };
+      const listed = proposals.filter((p) => p.status === "draft").map((p) => p.targetPath);
+      expect(listed).toEqual(["concepts/by-another.md", "concepts/wiki.md", "sources/own.md"]);
+      expect(await daySources.drafts("harbour")).toEqual(listed);
+    } finally {
+      __setBotsForTest(null);
+    }
+    expect(await get("/")).toContain("<b>3 wiki drafts to say yes or no to.</b>");
   });
   test("a headline's vector is remembered", async () => {
     const model = spyOn(embeddings, "generateEmbedding").mockResolvedValue([1]);

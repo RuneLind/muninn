@@ -392,6 +392,33 @@ test("on a phone «Nothing was saved» stands above what waits", async ({ page }
   expect(await top(page.getByText("Nothing was saved on this day."))).toBeLessThan(await top(page.getByRole("heading", { name: "Waits for you" })));
 });
 
+test("with no day asked for and nothing saved today, one line first says what came today and leads to it", async ({ page }) => {
+  const now = new Date();
+  for (const [i, urgency] of ["high", "high", "low", "low", "low"].entries()) {
+    await sql!`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, sender, subject, urgency, body, queued_at)
+      VALUES (${BOT}, ${USER}, 'email', 'E2E', ${`today${i}`}, 'Harbour Office', ${`Berth ${i}`}, ${urgency}, '', ${now})`;
+  }
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${BASE}/`);
+      const line = page.locator(".day-waits li").first();
+      await expect(line).toHaveText("2 urgent mails and 3 others came today.");
+      const link = line.getByRole("link", { name: "2 urgent mails and 3 others came today" });
+      const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).color);
+      expect(await colour(line.locator(".day-urgent"))).not.toBe(await colour(link));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+      if (width === 390) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await link.click();
+      await expect(page).toHaveURL(/\/\?day=\d{4}-\d\d-\d\d$/);
+      await expect(page.locator("main h1")).toContainText(", so far");
+      await expect(page.locator(".day-waits .day-done")).toHaveCount(5);
+    }
+  } finally {
+    await sql!`DELETE FROM held_alerts WHERE bot_name = ${BOT} AND alert_id LIKE 'today%'`;
+  }
+});
+
 test("«Done» takes a mail off the list for good, «Undo» puts it back, and a mark that is not saved says so", async ({ page }) => {
   const row = page.locator(".day-waits li", { hasText: "The bell is cracked" });
   const said = page.locator(".day-waits [role=status]");

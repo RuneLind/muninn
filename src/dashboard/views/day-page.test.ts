@@ -1,6 +1,6 @@
 /** The day as HTML: what each part says, what is left out, and that nothing in it is read as markup. */
 import { describe, expect, test } from "bun:test";
-import type { Day, DayAlerts, DaySave, DayShelf, DayStory } from "../../today/day.ts";
+import type { CameToday, Day, DayAlerts, DaySave, DayShelf, DayStory } from "../../today/day.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
 import { renderDayPage, type DayPlace } from "./day-page.ts";
 
@@ -11,7 +11,7 @@ const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unl
 const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
   day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
-  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, follows: null, needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
+  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, cameToday: null, drafts: [], failedRuns: 0, lateWatchers: 0, follows: null, needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
 });
 const drafts = (...names: string[]) => names.map((name) => ({ name, drafts: 1 }));
 const save = (title: string, over: Partial<DaySave> = {}): DaySave => ({
@@ -174,6 +174,32 @@ describe("what waits", () => {
       drafts: drafts("Page"),
       ...alerts({ urgent: [{ sender: "Harbour Office", text: "Storm", ref: "held:1" }], mails: [{ sender: "Ann", text: "Berth 4", ref: "held:1" }, { sender: "", text: "No name", ref: "held:1" }], others: [{ from: "Page check", text: "Two pages have no links.", ref: "held:1" }], failedRuns: 3 }),
     })).toEqual(["Urgent. Harbour Office. Storm", "1 wiki draft to say yes or no to. «Page». Open the drafts", "Ann. Berth 4", "No name", "Page check. Two pages have no links.", "3 mails about failed test runs."]);
+  });
+  describe("what came today, on yesterday's page", () => {
+    const came = (over: Partial<CameToday>) => ({ cameToday: { urgent: 0, mails: 0, others: 0, unread: "none" as const, doneUnread: false, ...over } });
+    test.each<[string, Partial<CameToday>]>([
+      ["2 urgent mails and 3 others came today.", { urgent: 2, mails: 2, others: 1 }],
+      ["1 urgent mail and 1 other came today.", { urgent: 1, mails: 1 }],
+      ["1 urgent mail came today.", { urgent: 1 }],
+      ["1 mail came today.", { mails: 1 }],
+      ["3 mails and 1 alert came today.", { mails: 3, others: 1 }],
+      ["2 alerts came today.", { others: 2 }],
+      ["What came today could not be read.", { unread: "all" }],
+      ["Some of what came today could not be read.", { unread: "some" }],
+      ["1 urgent mail came today. Some of what came today could not be read.", { urgent: 1, unread: "some" }],
+      ["2 mails came today. Those marked as done are counted too, because the marks could not be read.", { mails: 2, doneUnread: true }],
+    ])("%s", (said, over) => expect(waits(came(over))).toEqual([said]));
+    test("nothing came: no line, and no section when nothing else waits", () => {
+      expect(waits({ ...came({}), drafts: drafts("Page") })).toHaveLength(1);
+      for (const over of [came({}), came({ doneUnread: true }), {}]) expect(html(over)).not.toContain("Waits for you");
+    });
+    test("it stands first, leads to today's page and keeps the bot, and only the urgent ones are marked", () => {
+      const over = { ...came({ urgent: 2, mails: 3 }), drafts: drafts("Page"), ...alerts({ heldUnread: true, urgent: [{ sender: "Ann", text: "Storm", ref: "held:1" }] }) };
+      expect(waits(over)[0]).toBe("2 urgent mails and 3 others came today.");
+      expect(waits(over)).toHaveLength(4);
+      expect(html(over, { ...PLACE, bot: "Quay & co" })).toContain(`<li><a href="/?day=${YEAR}-06-10&amp;bot=Quay%20%26%20co"><b class="day-urgent">2 urgent mails</b> and 3 others came today</a>.</li>`);
+      expect(html(came({ mails: 1 }))).toContain(`<li><a href="/?day=${YEAR}-06-10">1 mail came today</a>.</li>`);
+    });
   });
   test("at most eight drafts by name, a name that stands twice once, and a link to the bot's own", () => {
     const many = [{ name: "Twice", drafts: 2 }, ...drafts(...Array.from({ length: 9 }, (_, i) => `Page ${i}`))];

@@ -1,5 +1,5 @@
 /** The front page for a day (`/`), drawn on the server from what `src/today/day.ts` put together. */
-import type { Day, DayMail, DayNews, DaySave, DayShelf, DayStory } from "../../today/day.ts";
+import type { CameToday, Day, DayMail, DayNews, DaySave, DayShelf, DayStory } from "../../today/day.ts";
 import { escAttr, escHtml, escJsonScript } from "../../utils/escape-html.ts";
 import { crossWikiHref } from "../../wiki/cross-wiki.ts";
 import { formatDuration } from "../../youtube/discover.ts";
@@ -154,8 +154,10 @@ function sentence({ saves, news, drafts }: Day): string {
 
 // ── Parts ──
 
-function heading(day: Day, title: string, { bot }: DayPlace): string {
-  const href = (to: string) => escAttr(`/?day=${to}${bot === undefined ? "" : `&bot=${encodeURIComponent(bot)}`}`);
+const dayHref = (day: string, { bot }: DayPlace) => `/?day=${day}${bot === undefined ? "" : `&bot=${encodeURIComponent(bot)}`}`;
+
+function heading(day: Day, title: string, place: DayPlace): string {
+  const href = (to: string) => escAttr(dayHref(to, place));
   const said = sentence(day);
   return `<div class="day-top">
       <div>
@@ -335,17 +337,19 @@ function decoded(part: string): string {
   }
 }
 
-function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
+function waitsHtml({ drafts, alerts, cameToday, now }: Day, place: DayPlace): string {
   const { urgent, mails, others, failedRuns, heldUnread, sentUnread, doneUnread } = alerts;
   const mail = ({ sender, text, ref }: DayMail, before = "") => ({
     html: `<span id="${ref}">${before}${sender && `<b>${apart(sender)}.</b> `}${apart(text)}</span>
         <button type="button" class="day-done" data-ref="${ref}" aria-describedby="${ref}">Done</button><small role="status"></small>`,
   });
+  const came = cameToday && cameHtml(cameToday, dayHref(now, place));
   const items = [
+    ...(came ? [came] : []),
     ...(heldUnread || sentUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of this day could not be read.`] : []),
     ...(doneUnread && urgent.length + mails.length + others.length > 0 ? ["What you have marked as done could not be read, so it stands here too."] : []),
     ...urgent.map((m) => mail(m, `<b class="day-urgent">Urgent.</b> `)),
-    ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, owner)]),
+    ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, place.owner)]),
     ...mails.map((m) => mail(m)),
     ...others.map(({ from, text, ref }) => mail({ sender: from, text, ref })),
     ...(failedRuns === 0 ? [] : [`${plural(failedRuns, "mail")} about failed test runs.`]),
@@ -354,6 +358,20 @@ function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
       <h2>Waits for you</h2>
       <ul class="day-waits">${items.map((i) => (typeof i === "string" ? `<li>${i}</li>` : `<li class="day-mail">${i.html}</li>`)).join("")}</ul>
     </section>`;
+}
+
+/** One line of what came today, or "" when nothing did: «2 urgent mails and 3 others came today.» */
+function cameHtml({ urgent, mails, others, unread, doneUnread }: CameToday, href: string): string {
+  const rest = mails + others;
+  const counts = [
+    ...(urgent === 0 ? [] : [`<b class="day-urgent">${plural(urgent, "urgent mail")}</b>`]),
+    ...(urgent > 0 ? (rest === 0 ? [] : [plural(rest, "other")]) : [...(mails === 0 ? [] : [plural(mails, "mail")]), ...(others === 0 ? [] : [plural(others, "alert")])]),
+  ];
+  return [
+    counts.length > 0 && `${linkHtml(href, `${counts.join(" and ")} came today`)}.`,
+    counts.length > 0 && doneUnread && "Those marked as done are counted too, because the marks could not be read.",
+    unread !== "none" && `${unread === "all" ? "What" : "Some of what"} came today could not be read.`,
+  ].filter(Boolean).join(" ");
 }
 
 function draftsHtml(drafts: NonNullable<Day["drafts"]>, owner: string): string {

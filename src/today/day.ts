@@ -14,7 +14,7 @@ import { listAlertsQueued, type QueuedAlert } from "../db/held-alerts.ts";
 import { listAlertsSentAtOnce, type SentAlerts } from "../db/messages.ts";
 import { countFailedRuns } from "../db/traces.ts";
 import { getUserSettings } from "../db/user-settings.ts";
-import { listSourcePagesAdded, listWikiProposalsByStatus, type AddedSourcePage } from "../db/wiki-proposals.ts";
+import { listDraftPathsInReview, listSourcePagesAdded, type AddedSourcePage } from "../db/wiki-proposals.ts";
 import { isCalendarDay } from "../format/calendar-day.ts";
 import { plainText } from "../format/claims.ts";
 import { parseBlocks } from "../format/markdown-ast.ts";
@@ -49,8 +49,18 @@ const TITLE_TEXT = 200;
 const DAY_MS = 86_400_000;
 /** As long as a digest counts a story as told. */
 const TOLD_DAYS = 7;
-/** How long one source may take before it counts as failed. */
-const SOURCE_LIMIT_MS = 4_000;
+/**
+ * When each step gives up, in ms from when the page was asked for. Each ends before the next, so a source that
+ * never answers leaves time for what needs its answer: one second for the reads, a quarter for the files.
+ */
+const OWNER_END_MS = 3_500;
+const READS_END_MS = 4_500;
+const TODAYS_FILES_END_MS = 4_750;
+const PAGE_END_MS = 5_000;
+/** The page from the shelf always gets this long, also when the rest used all the time. */
+const SHELF_MIN_MS = 500;
+/** An older page is also read for the next load, behind this one, so its time is its own. */
+const OLDER_PAGE_LIMIT_MS = 4_000;
 
 export interface DaySlide {
   /** Its address on this server. */
@@ -114,6 +124,18 @@ export interface DayAlerts {
   doneUnread: boolean;
 }
 
+/** What came today and waits, in numbers, as today's own page lists it. */
+export interface CameToday {
+  urgent: number;
+  mails: number;
+  /** What other watchers found. */
+  others: number;
+  /** How much of it could not be read. */
+  unread: "none" | "some" | "all";
+  /** The marks could not be read, so what is done is counted too. */
+  doneUnread: boolean;
+}
+
 /** An older page of the wiki that belongs to the day (`shelf.ts`). */
 export interface DayShelf {
   title: string;
@@ -138,6 +160,8 @@ export interface Day {
   /** Set when the news of this day is deleted by now: after how many days that is. */
   newsKeptDays: number | null;
   alerts: DayAlerts;
+  /** Only when no day was asked for and yesterday is shown. */
+  cameToday: CameToday | null;
   /** The names of the pages whose draft waits, and how many drafts each has; empty on an older day. */
   drafts: { name: string; drafts: number }[] | null;
   /** How many runs failed in the last 24 hours. */
@@ -209,7 +233,7 @@ export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
   alerts: listAlertsQueued,
   sentAtOnce: listAlertsSentAtOnce,
   doneAlerts: listDoneAlerts,
-  drafts: async (botName) => (await listWikiProposalsByStatus(botName, "draft")).map((p) => p.targetPath),
+  drafts: listDraftPathsInReview,
   failedRuns: countFailedRuns,
   embed: rememberVectors((text) => generateEmbedding(text)),
   themeMap: async (wikiDir) => {
@@ -233,75 +257,95 @@ export interface DayRequest {
 }
 
 export async function assembleDay({ bot, collection, wanted, now, newsDays }: DayRequest, sources: DaySources): Promise<Day> {
-  /** Null when `read` fails or takes too long. */
-  const part = async <T>(name: string, read: () => Promise<T>): Promise<T | null> => {
+  const begun = performance.now();
+  const left = (end: number) => Math.max(0, begun + end - performance.now());
+  /** Null when `read` fails or has not answered at `end`. */
+  const part = async <T>(name: string, read: () => Promise<T>, end = READS_END_MS): Promise<T | null> => {
     try {
-      return await inTime(read(), SOURCE_LIMIT_MS);
+      return await inTime(read(), left(end));
     } catch (err) {
       log.warn("The day's {part} could not be read: {kind}", { botName: bot.name, part: name, kind: loggedFacts(err) });
       return null;
     }
   };
 
-  const owner = await part("owner", () => sources.owner(bot.name));
+  // These need neither the owner nor the day, so nothing that is slow before them takes of their time.
+  const draftsRead = part("drafts", () => sources.drafts(bot.name));
+  const failedRunsRead = part("failed runs", sources.failedRuns);
+  const lateWatchersRead = part("watchers", sources.lateWatchers);
+  const mapRead = part("theme map", () => sources.themeMap(bot.wikiDir));
+
+  const owner = await part("owner", () => sources.owner(bot.name), OWNER_END_MS);
   const timeZone = knownTimeZone(owner?.timeZone ?? "");
   const today = localDay(now, timeZone);
   const yesterday = addDays(today, -1);
-  const savesOf = async (day: string) => {
-    const rows = await part("saves", () => sources.saves(bot.name, startOfDay(day, timeZone), startOfDay(addDays(day, 1), timeZone)));
-    if (!rows) return null;
-    const unread: string[] = [];
-    const saves = await Promise.all(rows.map((row) => readSave(row, bot.wikiDir, sources, unread)));
-    if (unread.length > 0) log.warn("{count} page(s) or slide file(s) of the day's saves could not be read: {codes}", { botName: bot.name, count: unread.length, codes: [...new Set(unread)].join(", ") });
-    return saves;
+  const startOf = (day: string) => startOfDay(day, timeZone);
+  const isOn = (day: string) => {
+    const [from, to] = [startOf(day), startOf(addDays(day, 1))];
+    return (at: number) => at >= from && at < to;
   };
 
   // `Date.UTC` reads a year under 100 as 19xx.
-  let day = wanted && isCalendarDay(wanted) && wanted >= "1000" ? (wanted > today ? today : wanted) : null;
-  let saves: Awaited<ReturnType<typeof savesOf>> | undefined;
-  if (day === null) {
-    saves = await savesOf(today);
-    day = saves?.some((s) => s.shown.relPath !== null) ? today : yesterday;
-    // One that has just failed is not waited for a second time.
-    if (day !== today && saves) saves = undefined;
-  }
-  if (saves === undefined) saves = await savesOf(day);
-
-  const from = startOfDay(day, timeZone);
-  const to = startOfDay(addDays(day, 1), timeZone);
+  const asked = wanted && isCalendarDay(wanted) && wanted >= "1000" ? (wanted > today ? today : wanted) : null;
+  // With no day asked for it is today or yesterday. Both are read at once, so the choice costs no second wait.
+  const first = asked ?? yesterday;
+  const from = startOf(first);
+  const to = startOf(addDays(asked ?? today, 1));
   // Without an owner nothing says whose alerts these are, and nobody is shown another person's mails.
   const userId = owner?.userId ?? null;
   const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : part(name, () => read(userId)));
-  const [held, sent, done, drafts, failedRuns, lateWatchers, map] = await Promise.all([
-    ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOfDay(addDays(day, -TOLD_DAYS), timeZone), to)),
-    ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to)),
-    // Unread, it hides nothing: a mail that is back is better than one that is lost.
-    ofOwner("done alerts", (id) => sources.doneAlerts(bot.name, id, from, to)),
-    day >= yesterday ? part("drafts", () => sources.drafts(bot.name)) : [],
-    part("failed runs", sources.failedRuns),
-    part("watchers", sources.lateWatchers),
-    part("theme map", async () => {
-      const map = await sources.themeMap(bot.wikiDir);
-      if (!map) return null;
-      const pages = sources.lastIndex(bot.wikiDir);
-      // Read before the map was made, it lacks pages the map counts.
-      if (!pages || pages.scannedAt < map.runAtMs) return "wiki not read";
-      return { follows: followedThemes(map, pages, day), needs: day >= yesterday ? wikiNeeds(map, pages, day) : [] };
-    }),
-  ]);
-  const rows = held?.filter((r) => r.queuedAt >= from) ?? [];
-  let news: DayNews | null = null;
-  if (held) {
-    const { stories, notCompared } = await findStories(rows, held.filter((r) => r.queuedAt < from && r.placement === "line" && hasStory(r)), sources.embed);
+  const heldRead = ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOf(addDays(first, -TOLD_DAYS)), to));
+  const sentRead = ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to));
+  // Unread, it hides nothing: a mail that is back is better than one that is lost.
+  const doneRead = ofOwner("done alerts", (id) => sources.doneAlerts(bot.name, id, from, to));
+  const saved = await part("saves", () => sources.saves(bot.name, from, to));
+
+  const savesOf = async (day: string, end: number) => {
+    if (!saved) return null;
+    const unread: string[] = [];
+    const isDay = isOn(day);
+    const saves = await Promise.all(saved.filter((row) => isDay(row.addedAt)).map((row) => readSave(row, bot.wikiDir, sources, left(end), unread)));
+    if (unread.length > 0) log.warn("{count} page(s) or slide file(s) of the day's saves could not be read: {codes}", { botName: bot.name, count: unread.length, codes: [...new Set(unread)].join(", ") });
+    return saves;
+  };
+  const isToday = isOn(today);
+  // Without an added page yesterday is shown anyway, so no file of today is waited for.
+  const todays = asked === null && saved?.some((row) => row.status === "applied" && isToday(row.addedAt)) ? await savesOf(today, TODAYS_FILES_END_MS) : null;
+  const day = asked ?? (todays?.some((s) => s.shown.relPath !== null) ? today : yesterday);
+
+  const isShown = isOn(day);
+  const newsOf = async (held: readonly QueuedAlert[]): Promise<DayNews> => {
+    const rows = held.filter((r) => isShown(r.queuedAt));
+    const [toldFrom, toldTo] = [startOf(addDays(day, -TOLD_DAYS)), startOf(day)];
+    const earlier = held.filter((r) => r.queuedAt >= toldFrom && r.queuedAt < toldTo && r.placement === "line" && hasStory(r));
+    const { stories, notCompared } = await findStories(rows, earlier, (text) => inTime(sources.embed(text), left(PAGE_END_MS)));
     if (notCompared) log.warn("The day's headlines were not compared: {kind}", { botName: bot.name, kind: loggedFacts(notCompared.error) });
     const shown = stories.toSorted((a, b) => countPosts(b.posts) - countPosts(a.posts) || byScore(bestPost(a), bestPost(b)));
-    news = {
+    return {
       fresh: shown.filter((s) => !s.told).map((s) => storyOf(s.posts)),
       told: shown.filter((s) => s.told).map((s) => storyOf(s.posts)),
       compared: !notCompared,
       anthropic: anthropicOf(rows),
     };
-  }
+  };
+  const [saves, news, held, sent, done, drafts, failedRuns, lateWatchers, map] = await Promise.all([
+    day === today && todays ? todays : savesOf(day, PAGE_END_MS),
+    heldRead.then((held) => held && newsOf(held)),
+    heldRead, sentRead, doneRead,
+    // How things are now, so nothing for an older day.
+    day >= yesterday ? draftsRead : [],
+    failedRunsRead, lateWatchersRead,
+    mapRead.then((map) => map && part("theme map", async () => {
+      const pages = sources.lastIndex(bot.wikiDir);
+      // Read before the map was made, it lacks pages the map counts.
+      if (!pages || pages.scannedAt < map.runAtMs) return "wiki not read";
+      return { follows: followedThemes(map, pages, day), needs: day >= yesterday ? wikiNeeds(map, pages, day) : [] };
+    })),
+  ]);
+  const rows = held?.filter((r) => isShown(r.queuedAt)) ?? [];
+  const isDone = new Set(done);
+  const alertsOn = (isDay: (at: number) => boolean) => alertsOf(held?.filter((r) => isDay(r.queuedAt)) ?? [], sent?.filter((m) => isDay(m.createdAt)) ?? [], isDone);
+  const unread = { heldUnread: held === null, sentUnread: sent === null, doneUnread: done === null };
   const next = addDays(day, 1);
   const shown = saves && leadAndRest(saves);
   const quiet = shown !== null && !shown.lead && shown.also.every((s) => s.noPage === "waiting");
@@ -316,8 +360,9 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     timeZone,
     saves: shown,
     news,
-    newsKeptDays: held && rows.length === 0 && from < now - newsDays * DAY_MS ? newsDays : null,
-    alerts: { ...alertsOf(rows, sent ?? [], new Set(done)), heldUnread: held === null, sentUnread: sent === null, doneUnread: done === null },
+    newsKeptDays: held && rows.length === 0 && startOf(day) < now - newsDays * DAY_MS ? newsDays : null,
+    alerts: { ...alertsOn(isShown), ...unread },
+    cameToday: asked === null && day === yesterday ? cameOf({ ...alertsOn(isToday), ...unread }) : null,
     drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
     failedRuns,
     lateWatchers,
@@ -325,15 +370,21 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     needs: [],
     ...(typeof map === "object" ? map : null),
     quiet,
-    shelf: shown?.lead || quiet ? fromShelf(shown?.lead?.relPath ?? null, news?.fresh.map((s) => s.headline) ?? []) : Promise.resolve(null),
+    shelf: shown?.lead || quiet ? inTime(fromShelf(shown?.lead?.relPath ?? null, news?.fresh.map((s) => s.headline) ?? []), Math.max(SHELF_MIN_MS, left(PAGE_END_MS))).catch(noneWhenLate) : Promise.resolve(null),
   };
 
   async function fromShelf(lead: string | null, headlines: string[]): Promise<DayShelf | null> {
-    const found = await sources.shelf({ botName: bot.name, wikiDir: bot.wikiDir, collection, day: day!, lead, headlines }, (relPath, url) => readOlder(relPath, url, bot, sources));
+    const found = await sources.shelf({ botName: bot.name, wikiDir: bot.wikiDir, collection, day, lead, headlines }, (relPath, url) => readOlder(relPath, url, bot, sources));
     if (!found) return null;
     const { relPath, saved, because, page } = found;
     return { relPath, saved, because, ...page, text: firstSentences(page.text, lead === null ? LEAD_TEXT : SHELF_TEXT) };
   }
+}
+
+/** The search goes on behind the page, and the next load has its answer. */
+function noneWhenLate(err: unknown): null {
+  if ((err as { code?: unknown }).code !== "late") throw err;
+  return null;
 }
 
 const pageName = (path: string) => basename(path, extname(path));
@@ -352,11 +403,11 @@ interface ReadSave {
 }
 
 /** A page and the slides of its video, each null when there is none or when it cannot be read: that goes to `failed`. */
-async function pageAndSlides(path: string | null, url: string, sources: DaySources, failed: (err: unknown) => void) {
+async function pageAndSlides(path: string | null, url: string, sources: DaySources, limitMs: number, failed: (err: unknown) => void) {
   const video = savedVideo(url);
   const [markdown = null, slides = null] = await Promise.all([
-    path === null ? null : inTime(sources.page(path), SOURCE_LIMIT_MS).catch(failed),
-    video && inTime(sources.slides(video.source, video.id, undefined, failed), SOURCE_LIMIT_MS).catch(failed),
+    path === null ? null : inTime(sources.page(path), limitMs).catch(failed),
+    video && inTime(sources.slides(video.source, video.id, undefined, failed), limitMs).catch(failed),
   ]);
   const second = slides && bestSlide(slides);
   const slide: DaySlide | null = video && second !== null ? { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second) } : null;
@@ -364,9 +415,9 @@ async function pageAndSlides(path: string | null, url: string, sources: DaySourc
 }
 
 /** A page or a slide file that cannot be read costs only itself; its error's kind goes to `unread`. */
-async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, wikiDir: string, sources: DaySources, unread: string[]): Promise<ReadSave> {
+async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, wikiDir: string, sources: DaySources, limitMs: number, unread: string[]): Promise<ReadSave> {
   const url = httpUrl(stored(doc?.url));
-  const { markdown, video, slides, slide } = await pageAndSlides(status === "applied" ? join(wikiDir, targetPath) : null, stored(doc?.url), sources, (err) => void unread.push(loggedFacts(err)));
+  const { markdown, video, slides, slide } = await pageAndSlides(status === "applied" ? join(wikiDir, targetPath) : null, stored(doc?.url), sources, limitMs, (err) => void unread.push(loggedFacts(err)));
   if (markdown === null) {
     const title = titleText(stored(doc?.title) || pageName(targetPath));
     return { shown: { title, text: "", relPath: null, noPage: status === "applied" ? "gone" : "waiting", url, savedAt: addedAt, slide }, body: "", rated: null };
@@ -382,7 +433,7 @@ async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, w
 /** Null when the page is gone or cannot be read. */
 async function readOlder(relPath: string, url: string, bot: DayRequest["bot"], sources: DaySources): Promise<{ title: string; text: string; slide: DaySlide | null } | null> {
   const failed = (err: unknown) => log.warn("A page or a slide file from the shelf could not be read: {kind}", { botName: bot.name, kind: loggedFacts(err) });
-  const { markdown, slide } = await pageAndSlides(join(bot.wikiDir, relPath), url, sources, failed);
+  const { markdown, slide } = await pageAndSlides(join(bot.wikiDir, relPath), url, sources, OLDER_PAGE_LIMIT_MS, failed);
   if (markdown === null) return null;
   const { title, body } = titleAndBody(markdown, relPath);
   return { title: titleText(title), text: opening(parseBlocks(withoutSourceLines(body))), slide };
@@ -446,6 +497,10 @@ function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[], don
     others: others.filter(open),
     unlisted,
   };
+}
+
+function cameOf({ urgent, mails, others, heldUnread, sentUnread, doneUnread }: DayAlerts): CameToday {
+  return { urgent: urgent.length, mails: mails.length, others: others.length, unread: heldUnread && sentUnread ? "all" : heldUnread || sentUnread ? "some" : "none", doneUnread };
 }
 
 /** «**Fra:** Name — text», as the mail watcher writes it. Its oldest messages have `<b>` for the stars. */
