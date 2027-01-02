@@ -40,8 +40,9 @@ export function __forgetMirroredTurnsForTest(): void {
  * turn's own end would have: its process died, so no mirror does it. Left out:
  * a turn this process still runs (the machine slept past the bound) and ends
  * itself, one whose end the conversation holds (under its stored id, or its
- * turn when it could not be stored), and one the thread has a newer question
- * than: the message would stand below that question. The next read has it.
+ * turn when it could not be stored), and one whose thread has a later question
+ * that is already told: the message would stand below that question. The next
+ * read has it.
  */
 export async function publishAbandonedTurns(turnIds: string[]): Promise<void> {
   for (const m of await listAbandonedTurnMessages(turnIds)) {
@@ -51,8 +52,7 @@ export async function publishAbandonedTurns(turnIds: string[]): Promise<void> {
     if (chatState.conversationOwner(convId) !== m.userId) continue;
     const { messages } = chatState.getConversation(convId)!;
     if (messages.some((held) => held.id === m.id || held.turnId === turnId)) continue;
-    const asked = messages.findLast((held) => held.sender === "user" && held.threadId === m.threadId);
-    if (asked && asked.id !== turnId) continue;
+    if (messages.some((held) => m.laterQuestionIds.includes(held.id))) continue;
     chatState.publishStreamClear(convId, m.threadId, turnId);
     chatState.addMessage(convId, { id: m.id, timestamp: Date.now(), sender: "bot", text: formatAnswerHtml(m.content), threadId: m.threadId, model: m.model, turnId });
   }

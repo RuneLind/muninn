@@ -216,6 +216,8 @@ export interface AbandonedTurnMessage {
   userId: string;
   botName: string;
   userMessageId: string | null;
+  /** The question messages of the thread's later turns. */
+  laterQuestionIds: string[];
   id: string;
   content: string;
   model: string | null;
@@ -225,7 +227,9 @@ export interface AbandonedTurnMessage {
 export async function listAbandonedTurnMessages(turnIds: string[]): Promise<AbandonedTurnMessage[]> {
   if (turnIds.length === 0) return [];
   const rows = await getDb()`
-    SELECT w.thread_id, t.user_id, t.bot_name, w.user_message_id, m.id, m.content, m.model
+    SELECT w.thread_id, t.user_id, t.bot_name, w.user_message_id, m.id, m.content, m.model,
+      ARRAY(SELECT l.user_message_id FROM wiki_discuss_turns l
+            WHERE l.discussion_id = w.discussion_id AND l.seq > w.seq AND l.user_message_id IS NOT NULL) AS later
     FROM wiki_discuss_turns w
     JOIN threads t ON t.id = w.thread_id
     JOIN messages m ON m.id = w.assistant_message_id
@@ -236,6 +240,7 @@ export async function listAbandonedTurnMessages(turnIds: string[]): Promise<Aban
     userId: r.user_id as string,
     botName: r.bot_name as string,
     userMessageId: (r.user_message_id as string | null) ?? null,
+    laterQuestionIds: r.later as string[],
     id: r.id as string,
     content: r.content as string,
     model: (r.model as string | null) ?? null,

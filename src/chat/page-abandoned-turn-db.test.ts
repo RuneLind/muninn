@@ -8,6 +8,7 @@
  */
 import { afterEach, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
+import { getOrCreateWikiThread } from "../db/threads.ts";
 import { closeAbandonedDiscussTurns, finishDiscussTurn, startDiscussTurn, storeDiscussAssistantMessage } from "../db/wiki-discuss-turns.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "../wiki/discuss-engine.ts";
 import { chatState } from "./state.ts";
@@ -136,10 +137,43 @@ test("a newer question on another thread does not hold the message back", async 
   const page = await openThread(t.id);
   await startTurn("wiki", t.id, "When does it open?");
   await restart(page);
-  chatState.addMessage(await conversation(), { id: crypto.randomUUID(), timestamp: Date.now(), sender: "user", text: "Elsewhere?", threadId: crypto.randomUUID() });
+  const other = await getOrCreateWikiThread(USER, BOT, "harbour", "notes/other.md", () => "Other page");
+  await (await startTurn("wiki", other.id, "Elsewhere?")).end("Yes.");
+  await startTurn("wiki", other.id, "And there?");
   await noHeartbeat(t.id);
   await publishAbandonedTurns(await closeAbandonedDiscussTurns(60_000));
   await until("the unfinished message", () => page.bubbles().length === 2);
+});
+
+test("a turn of another process, whose question this one never heard of, gets its message", async () => {
+  const t = await wikiThread();
+  await (await startTurn("wiki", t.id, "When does it open?")).end("At six.");
+  await ask(t.id, "And in winter?");
+  const page = await openThread(t.id);
+  await until("the read", () => page.bubbles().length === 3);
+  await noHeartbeat(t.id);
+  await publishAbandonedTurns(await closeAbandonedDiscussTurns(60_000));
+  await until("the unfinished message", () => page.bubbles().length === 4);
+  expect(page.bubbles().at(-1)).toContain("(unfinished)");
+});
+
+test("messages trimmed from memory: the message comes, but not below a newer question", async () => {
+  const t = await wikiThread();
+  const page = await openThread(t.id);
+  await startTurn("wiki", t.id, "When does it open?");
+  await restart(page);
+  await noHeartbeat(t.id);
+  const ids = await closeAbandonedDiscussTurns(60_000);
+  const held = chatState.getConversation(await conversation())!;
+  held.messages = [];
+  await publishAbandonedTurns(ids);
+  await until("the unfinished message", () => page.bubbles().length === 2);
+  held.messages = [];
+  await startTurn("wiki", t.id, "And in winter?");
+  await publishAbandonedTurns(ids);
+  await sleep(30);
+  expect(page.bubbles().at(-1)).toBe("And in winter?");
+  expect(held.messages.length).toBe(1);
 });
 
 test("a question asked between the close and the telling: the closed turn's message never stands below it", async () => {
