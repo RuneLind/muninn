@@ -250,6 +250,7 @@ describe("a thread delete and the sweep at the same time", () => {
     throw new Error(`fewer than ${n} backends waited on a lock`);
   }
 
+  const SWEEPS = { messages: cleanupOldMessages, activity_log: cleanupOldMessageActivity, jira_drafts: cleanupOldJiraDrafts };
   const settled = (p: Promise<unknown>) => p.then(() => "done", (e: unknown) => String(e));
 
   // Three rows of one thread, in insert order (what an unordered delete follows),
@@ -267,7 +268,7 @@ describe("a thread delete and the sweep at the same time", () => {
     { name: "a filled table", rows: [["b", 91, 3], ["a", 93, 1], ["gate", 92, 2]], filler: true },
   ] as const;
 
-  for (const table of ["messages", "activity_log"] as const) {
+  for (const table of ["messages", "activity_log", "jira_drafts"] as const) {
     for (const layout of layouts) {
       test(`${table}, ${layout.name}: both finish, and nothing of the thread is left`, async () => {
         const work = await switchThread("u1", "bot1", "work");
@@ -281,6 +282,10 @@ describe("a thread delete and the sweep at the same time", () => {
               INSERT INTO messages (id, user_id, bot_name, role, content, thread_id, created_at)
               VALUES (${id}, 'u1', 'bot1', 'user', ${text}, ${work.id}, ${at})`;
             await saveMemory({ userId: "u1", botName: "bot1", content: `from ${text}`, summary: text, tags: [], sourceMessageId: id });
+          } else if (table === "jira_drafts") {
+            await getDb()`
+              INSERT INTO jira_drafts (id, bot_name, template, depth, notes, source, thread_id, created_at)
+              VALUES (${id}, 'bot1', 'task', 'full', ${text}, 'thread', ${work.id}, ${at})`;
           } else {
             await getDb()`
               INSERT INTO activity_log (id, type, user_id, bot_name, text, metadata, created_at)
@@ -291,6 +296,7 @@ describe("a thread delete and the sweep at the same time", () => {
           const sql = getDb();
           const ages = sql`NOW() - make_interval(days => CASE WHEN g % 4 = 0 THEN 95 ELSE 1 END) FROM generate_series(1, 4000) g`;
           if (table === "messages") await sql`INSERT INTO messages (user_id, bot_name, role, content, created_at) SELECT 'u2', 'bot1', 'user', 'filler', ${ages}`;
+          else if (table === "jira_drafts") await sql`INSERT INTO jira_drafts (bot_name, template, depth, notes, created_at) SELECT 'bot1', 'task', 'full', 'filler', ${ages}`;
           else await sql`INSERT INTO activity_log (type, user_id, bot_name, text, created_at) SELECT 'message_in', 'u2', 'bot1', 'filler', ${ages}`;
           await sql`ANALYZE ${sql(table)}`;
         }
@@ -304,7 +310,7 @@ describe("a thread delete and the sweep at the same time", () => {
         });
         await locked.promise;
         const del = settled(deleteThreadById(work.id));
-        const sweep = lockWaiters(1).then(() => settled(table === "messages" ? cleanupOldMessages(WINDOW) : cleanupOldMessageActivity(WINDOW)));
+        const sweep = lockWaiters(1).then(() => settled(SWEEPS[table](WINDOW)));
         try {
           await lockWaiters(2);
         } finally {
@@ -321,7 +327,7 @@ describe("a thread delete and the sweep at the same time", () => {
   }
 
   /** Hold one row until `queue` (each started once the one before it waits) all wait, then let go. */
-  async function behindGate(table: "messages" | "activity_log" | "memories" | "wiki_discuss_turns", id: string, queue: (() => Promise<unknown>)[]): Promise<string[]> {
+  async function behindGate(table: "messages" | "activity_log" | "jira_drafts" | "memories" | "wiki_discuss_turns", id: string, queue: (() => Promise<unknown>)[]): Promise<string[]> {
     const locked = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const holder = getDb().begin(async (tx) => {
@@ -403,13 +409,13 @@ describe("a thread delete and the sweep at the same time", () => {
     expect(await links()).toEqual([[null, null], [null, null], [null, null]]);
   });
 
-  for (const table of ["messages", "activity_log"] as const) {
+  for (const table of ["messages", "activity_log", "jira_drafts"] as const) {
     test(`two sweeps of ${table} at once (an old and a new pod): both finish`, async () => {
       for (const [text, age] of [["a", 93], ["gate", 92], ["b", 91]] as const) {
-        await (table === "messages" ? message(text, age) : activity("message_in", text, age));
+        await (table === "messages" ? message(text, age) : table === "jira_drafts" ? draft(text, age) : activity("message_in", text, age));
       }
       const [gate] = await getDb()`SELECT id FROM ${getDb()(table)} ORDER BY created_at OFFSET 1 LIMIT 1`;
-      const sweep = () => (table === "messages" ? cleanupOldMessages : cleanupOldMessageActivity)(WINDOW);
+      const sweep = () => SWEEPS[table](WINDOW);
       expect(await behindGate(table, gate!.id as string, [sweep, sweep])).toEqual(["done", "done"]);
       expect(await texts(table)).toEqual([]);
     });

@@ -511,6 +511,11 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
           source: "thread",
           threadId: body.threadId,
         });
+        // Deleted since it was read above.
+        if (draftId === null) {
+          acquired.release();
+          return unknownThread(c);
+        }
 
         void runJiraThreadDraft(
           {

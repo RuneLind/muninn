@@ -7,7 +7,7 @@ import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from
  *
  * Lock order, shared with `cascadeDeleteThread` and the Discuss turn writes
  * (`src/db/CLAUDE.md`, "Lock order"): the turns first, by id, then the messages,
- * oldest first. Activity rows are locked oldest first too.
+ * oldest first. Activity rows and Jira drafts are locked oldest first too.
  */
 
 /** Every message: chat, wiki Discuss, proactive and peer rows, with or without a
@@ -71,11 +71,13 @@ export async function cleanupOldMessageActivity(retentionDays: number, opts: Bat
 export async function cleanupOldJiraDrafts(retentionDays: number, opts: BatchedDeleteOption = {}): Promise<number> {
   assertRetentionWindow("cleanupOldJiraDrafts", retentionDays);
   return deleteInBatches(opts, (sql, limit) => sql`
-    DELETE FROM jira_drafts WHERE id IN (
+    WITH old AS (
       SELECT id FROM jira_drafts
       WHERE created_at < NOW() - make_interval(days => ${retentionDays})
-      ORDER BY created_at
+      ORDER BY created_at, id
       LIMIT ${limit}
+      FOR UPDATE
     )
+    DELETE FROM jira_drafts d USING old WHERE d.id = old.id
   `);
 }

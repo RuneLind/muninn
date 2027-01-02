@@ -487,6 +487,23 @@ describe("the poll loop", () => {
     expect(h.cards()["m-1|d-1"]).toContain("ble ikke ferdig");
   });
 
+  test("a 404 takes down the card that said it was being written", async () => {
+    const h = harness({
+      bubbles: ["m-1"],
+      listings: [[{ draftId: "d-1", messageId: "m-1", status: "generating" }]],
+      drafts: {
+        "d-1": [
+          { status: 200, body: readyView({ status: "generating", markdown: null }) },
+          { status: 404, body: { error: "ukjent utkast" } },
+        ],
+      },
+    });
+    await h.refresh();
+    expect(h.cards()["m-1|d-1"]).toContain("Skriver utkastet");
+    await h.tick();
+    expect([h.cards(), h.pendingTimers(), h.notice()]).toEqual([{}, 0, null]);
+  });
+
   test("a non-404 refusal keeps the loop alive — the server blinked, the draft did not die", async () => {
     // Stopping on a 500 was silent: the reader saw «Skriver utkastet …» forever
     // and the give-up line never rendered, because nothing was left to reach it.

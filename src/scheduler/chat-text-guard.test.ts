@@ -179,7 +179,7 @@ async function plant(): Promise<void> {
   const watcher = { userId: "u1", botName: bot.name, name: "w", type: "email" as const };
   await holdAlerts({ ...watcher, id: await saveWatcher(watcher) }, [{ id: "a", summary: QUESTION, sender: QUESTION, subject: QUESTION, headline: QUESTION, urgency: "low" }]);
   await markHeldAlertsSent((await claimHeldAlerts(bot.name, "u1", Date.now() + 60_000)).map((r) => ({ ...r, placement: "line" })));
-  const draft = await createJiraDraft({ botName: bot.name, template: "task", depth: "full", notes: QUESTION, extra: QUESTION, source: "thread", threadId: thread.id });
+  const draft = (await createJiraDraft({ botName: bot.name, template: "task", depth: "full", notes: QUESTION, extra: QUESTION, source: "thread", threadId: thread.id }))!;
   await finishJiraDraft(draft, { markdown: ANSWER, keyVerdicts: [], markdownFlags: [], messageId: turn.messageId });
 
   const wiki = await getOrCreateWikiThread("u1", bot.name, "w", "p.md", (suffix) => `page${suffix}`);

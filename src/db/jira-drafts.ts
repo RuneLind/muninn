@@ -65,15 +65,23 @@ export interface CreateJiraDraftInput {
   threadId?: string;
 }
 
-/** Insert a `generating` row and return its id. */
-export async function createJiraDraft(input: CreateJiraDraftInput): Promise<string> {
+/** Insert a `generating` row and return its id, or null when its thread is gone.
+ *  The thread is locked first (`src/db/CLAUDE.md`, "Lock order"), so a delete of
+ *  it either takes this row too or leaves no thread to insert one for. */
+export async function createJiraDraft(input: CreateJiraDraftInput & { threadId: string }): Promise<string | null>;
+export async function createJiraDraft(input: CreateJiraDraftInput & { threadId?: undefined }): Promise<string>;
+export async function createJiraDraft(input: CreateJiraDraftInput): Promise<string | null> {
   const sql = getDb();
-  const rows = await sql`
-    INSERT INTO jira_drafts (bot_name, template, depth, notes, extra, status, source, thread_id)
-    VALUES (${input.botName}, ${input.template}, ${input.depth}, ${input.notes}, ${input.extra}, 'generating',
-            ${input.source}, ${input.threadId ?? null})
-    RETURNING id`;
-  return String(rows[0]!.id);
+  const { threadId } = input;
+  const columns = sql`bot_name, template, depth, notes, extra, status, source, thread_id`;
+  const values = sql`${input.botName}, ${input.template}, ${input.depth}, ${input.notes}, ${input.extra}, 'generating', ${input.source}`;
+  const [row] = threadId
+    ? await sql`
+        WITH thread AS (SELECT id FROM threads WHERE id = ${threadId} FOR KEY SHARE)
+        INSERT INTO jira_drafts (${columns}) SELECT ${values}, id FROM thread
+        RETURNING id`
+    : await sql`INSERT INTO jira_drafts (${columns}) VALUES (${values}, NULL) RETURNING id`;
+  return row ? String(row.id) : null;
 }
 
 /**
@@ -289,8 +297,9 @@ function toView(row: JiraDraftRow): JiraDraftView {
  *
  * The thread name is LEFT-joined rather than stored: threads get renamed, and a
  * copy on this row would then label the «Juster i samtalen» link with a title
- * that no longer exists. A LEFT join is also what keeps a draft readable after
- * its thread is deleted (there is deliberately no FK) — `thread_name` comes back
+ * that no longer exists. A LEFT join is also what keeps a SAVED draft readable
+ * after its thread is deleted (there is deliberately no FK; the delete takes the
+ * unsaved ones) — `thread_name` comes back
  * null and the view reports the draft without a name, rather than not at all.
  *
  * The thread's OWNER rides the same join, for the same reason it is not stored:
@@ -417,7 +426,7 @@ export interface ListJiraDraftsOptions {
  * index cannot serve.
  *
  * **`savedOnly` is the whole reason `saved_at` exists.** Every 🧾 click mints a
- * row and nothing prunes them unless `CHAT_TEXT_RETENTION_DAYS` is set, so the
+ * row, which goes only with its thread or by `CHAT_TEXT_RETENTION_DAYS`, so the
  * unfiltered list is mostly attempts nobody kept; the page defaults to the kept
  * ones and the all-attempts toggle asks for the rest.
  *

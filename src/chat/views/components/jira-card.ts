@@ -178,6 +178,9 @@ export function jiraCardScript(): string {
           stopJiraCardPoll(draftId);
           delete jiraCards[draftId];
           removeJiraDraftingNote(draftId); // the note must not outlive the row
+          // Nor a card already up: it was being written, and would say so for good.
+          var gone = document.querySelectorAll('[${JCARD_ATTR}="' + cssAttrValue(draftId) + '"]');
+          for (var i = 0; i < gone.length; i++) gone[i].remove();
           renderJiraCardNotice();
           return;
         }

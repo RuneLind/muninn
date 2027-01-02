@@ -522,7 +522,7 @@ export const spec = {
       delete: {
         tags: ["Threads"],
         summary: "Delete a thread",
-        description: "Deletes a thread, its messages, and the memories still linked to those messages. A memory whose message the chat-text retention (CHAT_TEXT_RETENTION_DAYS) already deleted stays, and so do goals. Cannot delete the 'main' thread.",
+        description: "Deletes a thread, its messages, the memories still linked to those messages, and its Jira drafts that were not saved. A memory whose message the chat-text retention (CHAT_TEXT_RETENTION_DAYS) already deleted stays, and so do goals. Cannot delete the 'main' thread.",
         operationId: "deleteThread",
         parameters: [pathId("id", "Thread UUID")],
         responses: {
@@ -1651,7 +1651,7 @@ export const spec = {
       post: {
         tags: ["Chat"],
         summary: "Create conversation",
-        description: "Creates a new chat conversation for a bot/user/platform combination.",
+        description: "Creates a new chat conversation for a bot/user/platform combination. Where users log in, only an administrator can open another type than `web`.",
         operationId: "postChatConversation",
         requestBody: {
           required: true,
@@ -1675,6 +1675,7 @@ export const spec = {
           ...inputRefusals,
           "201": { description: "Created", content: { "application/json": { schema: { type: "object", properties: { conversation: { $ref: "#/components/schemas/Conversation" } } } } } },
           "400": errorResponse,
+          "403": errorResponse,
           "404": errorResponse,
         },
       },
