@@ -2,6 +2,7 @@
  * The shared summary save path: the transcript-less shapes, the stored
  * `summary_kind`, the claim it requires, and what huginn's answer turns into.
  */
+import { onSummaryDocumentStored } from "./document-stored.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -151,6 +152,19 @@ describe("saveSummaryBody", () => {
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.similar).toHaveLength(1);
     expect(h.calls[0]!.path).toBe("/api/articles/ingest");
+  });
+
+  test("tells of the document it wrote, by the collection huginn keeps it in, and of no other outcome", async () => {
+    const told: unknown[] = [];
+    const off = onSummaryDocumentStored((e) => void told.push(e));
+    try {
+      await saveSummaryBody(input(harness({ ok: true, status: 200, data: { file_path: DOC_ID } })));
+      await saveSummaryBody(input(harness({ ok: true, status: 200, data: { file_path: "ai/general/A post (2).md" } })));
+      await saveSummaryBody(input(harness({ ok: false, status: 422, error: "no", mayHaveWritten: false })));
+    } finally {
+      off();
+    }
+    expect(told).toEqual([{ collection: "article-summaries", id: DOC_ID }]);
   });
 
   test("requires a held claim and never claims itself", async () => {

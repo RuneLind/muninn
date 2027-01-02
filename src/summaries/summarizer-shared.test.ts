@@ -1,3 +1,4 @@
+import { onSummaryDocumentStored } from "./document-stored.ts";
 import { afterAll, test, expect, describe } from "bun:test";
 import net from "node:net";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
@@ -109,6 +110,7 @@ test("ingestSummary POSTs the body and passes returned similar articles to onSim
     await ingestSummary({
       knowledgeApiUrl: "http://kb.test",
       ingestPath: "/api/youtube/ingest",
+      collection: "youtube-summaries",
       body: { title: "T", url: "u", summary: "sum", category: "ai/general" },
       onSimilar: (s) => seen.push(...s),
     });
@@ -133,6 +135,7 @@ test("ingestSummary surfaces the stored doc file_path via onIngested", async () 
     await ingestSummary({
       knowledgeApiUrl: "http://kb.test",
       ingestPath: "/api/youtube/ingest",
+      collection: "youtube-summaries",
       body: {},
       onSimilar: () => {},
       onIngested: (info) => {
@@ -145,6 +148,40 @@ test("ingestSummary surfaces the stored doc file_path via onIngested", async () 
   expect(ingested).toEqual({ filePath: "ai/general/My Title.md" });
 });
 
+test("ingestSummary tells of a stored document only when huginn named it, and a throwing listener costs the save nothing", async () => {
+  const told: unknown[] = [];
+  const off = onSummaryDocumentStored((e) => {
+    told.push(e);
+    throw new Error("boom");
+  });
+  const answers = [
+    Response.json({ file_path: "ai/a.md" }),
+    Response.json({ status: "ingested" }),
+    new Response("no", { status: 500 }),
+  ];
+  const restore = stubFetch(() => answers.shift()!);
+  const ingested: string[] = [];
+  const save = () =>
+    ingestSummary({
+      knowledgeApiUrl: "http://kb.test",
+      ingestPath: "/api/articles/ingest",
+      collection: "article-summaries",
+      body: {},
+      onSimilar: () => {},
+      onIngested: ({ filePath }) => ingested.push(filePath),
+    });
+  try {
+    expect(await save()).toBeNull();
+    expect(await save()).not.toBeNull();
+    expect(await save()).not.toBeNull();
+  } finally {
+    restore();
+    off();
+  }
+  expect(told).toEqual([{ collection: "article-summaries", id: "ai/a.md" }]);
+  expect(ingested).toEqual(["ai/a.md"]);
+});
+
 test("ingestSummary does not call onIngested on a non-ok response", async () => {
   const restore = stubFetch(() => new Response("nope", { status: 500 }));
   let called = false;
@@ -152,6 +189,7 @@ test("ingestSummary does not call onIngested on a non-ok response", async () => 
     await ingestSummary({
       knowledgeApiUrl: "http://kb.test",
       ingestPath: "/api/youtube/ingest",
+      collection: "youtube-summaries",
       body: {},
       onSimilar: () => {},
       onIngested: () => {
@@ -171,6 +209,7 @@ test("ingestSummary does not call onSimilar when there are no similar articles",
     await ingestSummary({
       knowledgeApiUrl: "http://kb.test",
       ingestPath: "/api/youtube/ingest",
+      collection: "youtube-summaries",
       body: {},
       onSimilar: () => {
         called = true;
@@ -190,6 +229,7 @@ test("ingestSummary is best-effort: a non-ok response neither throws nor enriche
       ingestSummary({
         knowledgeApiUrl: "http://kb.test",
         ingestPath: "/api/youtube/ingest",
+        collection: "youtube-summaries",
         body: {},
         onSimilar: () => {
           called = true;
@@ -211,6 +251,7 @@ test("ingestSummary is best-effort: a fetch rejection is swallowed", async () =>
       ingestSummary({
         knowledgeApiUrl: "http://kb.test",
         ingestPath: "/api/youtube/ingest",
+        collection: "youtube-summaries",
         body: {},
         onSimilar: () => {},
       }),
@@ -320,6 +361,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
           ingestSummary({
             knowledgeApiUrl: "http://kb.test",
             ingestPath: "/api/youtube/ingest",
+            collection: "youtube-summaries",
             body: {},
             onSimilar: () => {},
             onIngested: () => {
@@ -341,6 +383,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
         ingestSummary({
           knowledgeApiUrl: "http://kb.test",
           ingestPath: "/api/youtube/ingest",
+          collection: "youtube-summaries",
           body: {},
           onSimilar: () => {
             throw new Error("cb boom");
@@ -376,6 +419,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
         outcome = await ingestSummary({
           knowledgeApiUrl: `http://127.0.0.1:${huginn.port}`,
           ingestPath: path,
+          collection: "youtube-summaries",
           body: {},
           onSimilar: () => {},
           onIngested: () => {
@@ -408,6 +452,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
         outcome = await ingestSummary({
           knowledgeApiUrl: "http://kb.test",
           ingestPath: "/api/youtube/ingest",
+          collection: "youtube-summaries",
           body: {},
           onSimilar: () => void called.push("similar"),
           onIngested: () => void called.push("ingested"),
@@ -429,6 +474,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
         outcome = await ingestSummary({
           knowledgeApiUrl: "http://kb.test",
           ingestPath: "/api/youtube/ingest",
+          collection: "youtube-summaries",
           body: {},
           onSimilar: () => {},
         });
@@ -931,6 +977,7 @@ test("ingestSummary sizes and logs a multi-byte body in BYTES, not in code units
     await ingestSummary({
       knowledgeApiUrl: "http://kb.test",
       ingestPath: "/api/youtube/ingest",
+      collection: "youtube-summaries",
       body,
       onSimilar: () => {},
     });

@@ -458,6 +458,14 @@ describe("bot discovery", () => {
       expect(found!.showWaterfall).toBe(false);
     });
 
+    test("summaryCompare is on only for a real true", () => {
+      for (const [name, config] of [["yes", { summaryCompare: true }], ["text", { summaryCompare: "true" }], ["none", {}]] as const)
+        setupTestBot(`_test_compare_${name}`, { config });
+      const bots = discoverAllBots();
+      const of = (name: string) => bots.find((b) => b.name === `_test_compare_${name}`)!.summaryCompare;
+      expect([of("yes"), of("text"), of("none")]).toEqual([true, undefined, undefined]);
+    });
+
     test("keeps a valid effort level and drops an unknown one", () => {
       setupTestBot("_test_effort_ok", { config: { effort: "low" } });
       setupTestBot("_test_effort_bad", { config: { effort: "turbo" } });

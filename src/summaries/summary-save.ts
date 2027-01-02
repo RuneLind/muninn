@@ -26,6 +26,8 @@
 import { getLog } from "../logging.ts";
 import type { SimilarArticle } from "./job-store.ts";
 import { ingestedFilePath, postSummaryIngest, type SummaryIngest } from "./summarizer-shared.ts";
+import { notifySummaryDocumentStored } from "./document-stored.ts";
+import { getSummarySource } from "./sources.ts";
 import { sanitizeFilenameLikeHuginn } from "./huginn-filename.ts";
 import {
   decodeFrontmatterScalar,
@@ -813,5 +815,7 @@ async function saveOnce(input: SaveSummaryBodyInput): Promise<SummarySaveResult>
   }
   const { similar: found } = res.data as { similar?: unknown };
   const similar = Array.isArray(found) ? (found as SimilarArticle[]) : [];
+  const source = getSummarySource(input.descriptor.id);
+  if (source) notifySummaryDocumentStored({ collection: source.collection, id: input.docId });
   return { ok: true, filePath, similar, appended };
 }

@@ -159,6 +159,7 @@ mock.module("node:dns/promises", () => ({
 }));
 
 const { summarizeCandidate } = await import("./summarizer.ts");
+const { onSummaryDocumentStored } = await import("../summaries/document-stored.ts");
 const { buildAnthropicSystemPrompt } = await import("./prompt.ts");
 const { buildArticleSystemPrompt } = await import("../article/prompt.ts");
 const { buildXArticleSystemPrompt } = await import("../x-article/prompt.ts");
@@ -233,6 +234,19 @@ test("fires the source-draft trigger with the collection-relative docId, categor
     category: "ai/claude-code",
     sourceTitle: "Update claude-api skill",
   });
+});
+
+test("tells of the stored document by its collection-relative id, and of nothing when the ingest failed", async () => {
+  const told: unknown[] = [];
+  const off = onSummaryDocumentStored((e) => void told.push(e));
+  try {
+    await summarizeCandidate(createJob("cand-st", "Title", CAND_URL), "cand-st", "Title", CAND_URL, config, bot);
+    ingestOk = false;
+    await summarizeCandidate(createJob("cand-st2", "Title", CAND_URL), "cand-st2", "Title", CAND_URL, config, bot);
+  } finally {
+    off();
+  }
+  expect(told).toEqual([{ collection: "anthropic-summaries", id: SUMMARY_DOC_ID }]);
 });
 
 test("skips the source-draft trigger when ingest returns no file_path (null docId — never coerce)", async () => {
