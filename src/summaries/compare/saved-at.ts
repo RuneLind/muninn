@@ -8,6 +8,9 @@ export function copyKeyOf(url: string | null | undefined): string | null {
   return url ? (youTubeVideoId(url) ?? url) : null;
 }
 
+/** The day a `date` names, yyyy-mm-dd. */
+export const dayOf = (date: string | null): string | null => /^\d{4}-\d{2}-\d{2}/.exec(date ?? "")?.[0] ?? null;
+
 export interface SavedAtFacts {
   /** The document's `date`, a UTC day. */
   date: string | null;
@@ -30,7 +33,7 @@ export interface SavedAtFacts {
  */
 export function savedAtOf(f: SavedAtFacts): number {
   if (f.candidateAt !== null) return f.candidateAt;
-  const day = /^\d{4}-\d{2}-\d{2}/.exec(f.date ?? "")?.[0];
+  const day = dayOf(f.date);
   const dayStart = day ? epochMs(`${day}T00:00:00Z`) : null;
   const canBeThisSave = (at: number) =>
     dayStart === null || (f.dateIsSources ? at >= dayStart : at >= dayStart - DAY_MS && at < dayStart + 2 * DAY_MS);

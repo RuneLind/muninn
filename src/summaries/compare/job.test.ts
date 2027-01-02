@@ -37,9 +37,9 @@ function world() {
     write(id: string, body: string, collection = YT) {
       files.set(`${collection}/${id}`, `---\ndate: "2026-10-10"\nauthor: "Someone"\n---\n\n${body}`);
     },
-    list(id: string, modifiedTime = "2026-10-10T11:00:00", collection = YT, url = `https://example.com/${id}`) {
+    list(id: string, modifiedTime = "2026-10-10T11:00:00", collection = YT, url = `https://example.com/${id}`, date = "2026-10-10") {
       w.unlist(id, collection);
-      index.get(collection)!.push({ id, modifiedTime, date: "2026-10-10", url });
+      index.get(collection)!.push({ id, modifiedTime, date, url });
     },
     unlist(id: string, collection = YT) {
       index.set(collection, index.get(collection)!.filter((d) => d.id !== id));
@@ -339,60 +339,121 @@ describe("when it was saved", () => {
     expect(await savedAt("video.md")).toEqual(new Date("2026-10-10T00:00:00"));
   });
 
-  test("moved to another category: it keeps its time, and the old row stays until the new one is read", async () => {
-    const { w, job } = world();
+  const url = "https://example.com/page";
+  const PROMPTED = "2026-10-10T10:00:00Z";
+  const records = async () =>
+    (await getDb()`SELECT url, day, saved_at FROM summary_saved_times ORDER BY day, url`).map((r) => `${r.url} ${r.day} ${r.saved_at.toISOString()}`);
+
+  /** A page saved with a prompt that is gone afterwards, as it is after 90 days. */
+  async function savedOnce() {
+    const made = world();
+    const { w, job } = made;
     const hours = async (n: number) => {
       for (; n > 0; n--, w.now += 60 * MINUTE) await job.tick();
     };
-    w.add("ai/a.md", point("one"));
-    w.add("ai/b.md", point("one"), "2026-10-10T09:00:00");
+    const put = (id: string, day = "2026-10-10", of = url) => {
+      w.write(id, point("one"));
+      w.list(id, `${day}T13:00:00`, YT, of, day);
+    };
+    put("stays.md", undefined, "https://example.com/stays");
+    put("ai/a.md");
+    await prompted(url, PROMPTED);
     await hours(1);
+    await getDb()`DELETE FROM prompt_snapshots`;
+    return { ...made, hours, put };
+  }
+
+  test("moved, and neither id is listed for hours: it keeps its time", async () => {
+    const { w, hours, put } = await savedOnce();
     w.unlist("ai/a.md");
-    w.write("code/a.md", point("poison"));
-    w.list("code/a.md", "2026-10-20T09:00:00", YT, "https://example.com/ai/a.md");
     await hours(3);
-    expect(await stored()).toEqual(["ai/a.md:1", "ai/b.md:1"]);
-    w.write("code/a.md", point("one"));
-    await hours(2);
-    expect(await stored()).toEqual(["ai/b.md:1", "code/a.md:1"]);
-    expect(await savedAt("code/a.md")).toEqual(new Date("2026-10-10T11:00:00"));
+    expect(await stored()).toEqual(["stays.md:1"]);
+    put("code/a.md");
+    await hours(1);
+    expect(await savedAt("code/a.md")).toEqual(new Date(PROMPTED));
   });
 
-  test("a look after a save takes the time over too; of two rows left behind, the earlier", async () => {
-    const { w, job } = world();
-    const url = "https://example.com/page";
-    for (const [id, hour] of [["1.md", "10"], ["2.md", "09"], ["3.md", "11"]] as const) {
-      w.write(id, point("one"));
-      w.list(id, `2026-10-10T${hour}:00:00`, YT, url);
-    }
-    await job.tick();
-    for (const id of ["1.md", "2.md", "3.md"]) w.unlist(id);
-    w.write("new.md", point("one"));
-    w.list("new.md", undefined, YT, url);
-    job.stored({ collection: YT, docId: "new.md" });
-    w.now += MINUTE;
-    await job.tick();
-    expect(await savedAt("new.md")).toEqual(new Date("2026-10-10T09:00:00"));
+  for (const [name, others] of [["for an hour", 0], ["with 30 more, which is not believed", 30]] as const) {
+    test(`captured again on another day while the first is not listed ${name}: a time of its own`, async () => {
+      const { w, hours, put } = await savedOnce();
+      for (let i = 0; i < others; i++) put(`${i}.md`, undefined, `https://example.com/${i}`);
+      await hours(2);
+      w.index.set(YT, w.index.get(YT)!.filter((d) => d.id === "stays.md"));
+      put("again.md", "2026-10-20");
+      w.now = new Date("2026-10-20T14:00:00").getTime();
+      await hours(1);
+      expect(await savedAt("again.md")).toEqual(new Date("2026-10-20T13:00:00"));
+      put("ai/a.md");
+      await hours(1);
+      expect(await savedAt("ai/a.md")).toEqual(new Date(PROMPTED));
+    });
+  }
+
+  test("moved, and another page takes the old id: each has its own time, also when the points are the same", async () => {
+    const { w, hours, put } = await savedOnce();
+    put("code/a.md");
+    put("ai/a.md", "2026-10-12", "https://example.com/another");
+    w.now = new Date("2026-10-12T14:00:00").getTime();
+    await hours(1);
+    expect(await savedAt("code/a.md")).toEqual(new Date(PROMPTED));
+    expect(await savedAt("ai/a.md")).toEqual(new Date("2026-10-12T13:00:00"));
   });
 
-  test("not from a copy that is still listed, another collection, or a page with no url", async () => {
-    const { w, job } = world();
-    const url = "https://example.com/page";
-    for (const [id, collection, at] of [["copy.md", YT, url], ["article.md", "x-articles", url], ["no-url.md", YT, ""]] as const) {
-      w.write(id, point("one"), collection);
-      w.list(id, "2026-10-10T09:00:00", collection, at);
+  test("written down once: no later read changes it, and made again on another day it keeps its time when it moves", async () => {
+    const { w, hours, put } = await savedOnce();
+    const first = `${url} 2026-10-10 ${new Date(PROMPTED).toISOString()}`;
+    expect(await records()).toContain(first);
+    await prompted(url, "2026-10-10T09:00:00Z"); // what the rule would say now
+    for (const [day, words] of [["2026-10-10", "one"], ["2026-10-10", "two"], ["2026-10-12", "two"]] as const) {
+      w.write("ai/a.md", point(words));
+      w.list("ai/a.md", `${day}T14:00:00 ${words}`, YT, url, day);
+      await hours(1);
+      expect(await savedAt("ai/a.md")).toEqual(new Date(PROMPTED));
     }
-    await job.tick();
-    w.unlist("article.md", "x-articles");
-    w.unlist("no-url.md");
-    for (const [id, at] of [["new.md", url], ["new-no-url.md", ""]] as const) {
-      w.write(id, point("one"));
-      w.list(id, undefined, YT, at);
+    w.unlist("ai/a.md");
+    await hours(1);
+    put("code/a.md", "2026-10-12");
+    await hours(1);
+    expect(await savedAt("code/a.md")).toEqual(new Date(PROMPTED));
+    expect((await records()).filter((r) => r.startsWith(url + " "))).toEqual([first, first.replace("10-10 ", "10-12 ")]);
+  });
+
+  test("deleted in muninn and captured again the same day: a new time, and the other pages keep theirs", async () => {
+    const { w, job, hours, put } = await savedOnce();
+    const stays = (await records()).filter((r) => r.includes("/stays"));
+    await job.deleted({ collection: YT, docId: "ai/a.md" });
+    w.unlist("ai/a.md");
+    expect(await records()).toEqual(stays);
+    expect(await stored()).toEqual(["stays.md:1"]);
+    await prompted(url, "2026-10-10T16:00:00Z");
+    put("new.md");
+    await hours(1);
+    expect(await savedAt("new.md")).toEqual(new Date("2026-10-10T16:00:00Z"));
+  });
+
+  test("not from another collection, nor for what has no url or no day", async () => {
+    const { w, hours, put } = await savedOnce();
+    w.write("article.md", point("one"), "x-articles");
+    w.list("article.md", "2026-10-10T09:00:00", "x-articles", url);
+    for (const [id, hour] of [["1.md", "08"], ["2.md", "07"]] as const) {
+      put(id);
+      w.list(id, `2026-10-10T${hour}:00:00`, YT, "");
+      put(`no-day-${id}`);
+      w.list(`no-day-${id}`, `2026-10-10T${hour}:00:00`, YT, "https://example.com/no-day", "");
     }
-    w.now += 60 * MINUTE;
-    await job.tick();
-    expect(await savedAt("new.md")).toEqual(new Date("2026-10-10T11:00:00"));
-    expect(await savedAt("new-no-url.md")).toEqual(new Date("2026-10-10T11:00:00"));
+    await hours(1);
+    expect(await savedAt("article.md")).toEqual(new Date("2026-10-10T09:00:00"));
+    for (const id of ["1.md", "no-day-1.md"]) expect(await savedAt(id)).toEqual(new Date("2026-10-10T08:00:00"));
+    for (const id of ["2.md", "no-day-2.md"]) expect(await savedAt(id)).toEqual(new Date("2026-10-10T07:00:00"));
+    expect(await records()).toHaveLength(3);
+  });
+
+  test("a url longer than an index row can be", async () => {
+    const { hours, put } = await savedOnce();
+    put("long.md", undefined, `https://example.com/${Array.from({ length: 200 }, () => crypto.randomUUID()).join("")}`);
+    await hours(1);
+    expect(await stored()).toContain("long.md:1");
+    expect(await records()).toHaveLength(3);
   });
 });
 
@@ -412,49 +473,12 @@ describe("removing", () => {
     w.now += 60 * MINUTE;
   };
 
-  test("a document huginn no longer lists goes when a second full run misses it too", async () => {
+  test("a document huginn no longer lists goes at the next full run", async () => {
     const made = await filled(3);
     keep(made.w, 2);
     await hour(made);
-    expect(await left()).toBe(3);
-    await hour(made);
     expect(await stored()).toEqual(["1.md:0", "2.md:0"]);
   });
-
-  test("a copy that was read already keeps no row of another copy back", async () => {
-    const made = world();
-    const { w } = made;
-    for (const id of ["1.md", "2.md"]) {
-      w.write(id, point("one"));
-      w.list(id, undefined, YT, "https://example.com/page");
-    }
-    await hour(made);
-    w.unlist("1.md");
-    w.write("2.md", point("poison"));
-    w.list("2.md", "2026-10-10T13:00:00", YT, "https://example.com/page");
-    await hour(made);
-    await hour(made);
-    expect(await stored()).toEqual(["2.md:1"]);
-  });
-
-  for (const [name, between] of [
-    ["a run that lists it", (w, all) => w.index.set(YT, all)],
-    ["a listing that failed", (w) => w.failing.add(YT)],
-  ] as [string, (w: ReturnType<typeof world>["w"], all: ListedCollectionDoc[]) => void][]) {
-    test(`missed twice with ${name} in between: it stays`, async () => {
-      const made = await filled(3);
-      const { w } = made;
-      const all = w.index.get(YT)!;
-      keep(w, 2);
-      await hour(made);
-      between(w, all);
-      await hour(made);
-      w.failing.clear();
-      keep(w, 2);
-      await hour(made);
-      expect(await left()).toBe(3);
-    });
-  }
 
   for (const [name, break_] of [
     ["failed", (w) => w.failing.add(YT)],
@@ -480,7 +504,6 @@ describe("removing", () => {
     test(`${gone} of ${known} gone at once: ${removed ? "removed" : "not believed"}`, async () => {
       const made = await filled(known);
       keep(made.w, known - gone);
-      await hour(made);
       await hour(made);
       expect(await left()).toBe(removed ? known - gone : known);
     });
@@ -508,7 +531,6 @@ describe("removing", () => {
     const made = await filled(3);
     const { deps, job, w } = made;
     keep(w, 2);
-    await hour(made);
     const stop = new AbortController();
     const list = deps.list;
     deps.list = async (collections) => {
@@ -516,7 +538,7 @@ describe("removing", () => {
       return list(collections);
     };
     await job.tick(stop.signal);
-    expect(w.listed).toHaveLength(2);
+    expect(w.listed).toHaveLength(1);
     expect(await left()).toBe(3);
   });
 
@@ -528,7 +550,6 @@ describe("removing", () => {
       VALUES ('x-articles', 'gone.md', now(), '', '', 0, ''), ('x-articles', 'here.md', now(), '2026-10-10T11:00:00', '', 0, ${EMBED_MODEL})`;
     w.list("here.md", undefined, "x-articles");
     w.failing.add(YT);
-    await hour(made);
     await hour(made);
     expect(await stored()).toEqual(["1.md:0", "2.md:0", "3.md:0", "here.md:0"]);
   });

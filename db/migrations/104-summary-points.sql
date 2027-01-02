@@ -1,5 +1,6 @@
 -- The points of every saved summary (`src/summaries/compare/`): one row per huginn
--- document, one per bullet or short paragraph in it. Mirrored in db/init.sql.
+-- document, one per bullet or short paragraph in it, and one
+-- per page for when it was saved. Mirrored in db/init.sql.
 CREATE TABLE IF NOT EXISTS summary_compares (
   collection    TEXT NOT NULL,
   doc_id        TEXT NOT NULL,
@@ -28,3 +29,15 @@ CREATE TABLE IF NOT EXISTS summary_points (
   PRIMARY KEY (collection, doc_id, n),
   FOREIGN KEY (collection, doc_id) REFERENCES summary_compares (collection, doc_id) ON DELETE CASCADE
 );
+
+-- When each saved page was saved: written at its first read and never changed. No
+-- foreign key: it outlives the rows above, and only a delete in muninn removes it.
+CREATE TABLE IF NOT EXISTS summary_saved_times (
+  collection TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  -- The document's own day, yyyy-mm-dd.
+  day        TEXT NOT NULL,
+  saved_at   TIMESTAMPTZ NOT NULL
+);
+-- Hashed: a url can be longer than an index row may be (2,704 bytes).
+CREATE UNIQUE INDEX IF NOT EXISTS summary_saved_times_page ON summary_saved_times (collection, md5(url), day);

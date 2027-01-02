@@ -753,7 +753,7 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     // too (a table whose migration is unrecorded is a refusal of its own).
     await provisionDatabase(SCRATCH_URL);
     await withScratch((sql) =>
-      sql.unsafe(`DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_quiz_verdicts; DROP TABLE done_alerts; DROP TABLE held_alerts; DROP TABLE answer_source_checks; DROP TABLE summary_points; DROP TABLE summary_compares; DELETE FROM schema_migrations WHERE version >= '093'`),
+      sql.unsafe(`DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_quiz_verdicts; DROP TABLE done_alerts; DROP TABLE held_alerts; DROP TABLE answer_source_checks; DROP TABLE summary_points; DROP TABLE summary_compares; DROP TABLE summary_saved_times; DELETE FROM schema_migrations WHERE version >= '093'`),
     );
     const { code, stdout } = await runRequireProvisioned();
     expect(code).toBe(0);
@@ -778,7 +778,7 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     await provisionDatabase(SCRATCH_URL);
     await withScratch((sql) =>
       sql.unsafe(
-        `DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_quiz_verdicts; DROP TABLE done_alerts; DROP TABLE held_alerts; DROP TABLE answer_source_checks; DROP TABLE summary_points; DROP TABLE summary_compares; DROP TABLE wiki_stale_verdicts; DELETE FROM schema_migrations WHERE version >= '093'`,
+        `DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_quiz_verdicts; DROP TABLE done_alerts; DROP TABLE held_alerts; DROP TABLE answer_source_checks; DROP TABLE summary_points; DROP TABLE summary_compares; DROP TABLE summary_saved_times; DROP TABLE wiki_stale_verdicts; DELETE FROM schema_migrations WHERE version >= '093'`,
       ),
     );
     const { code, stderr } = await runRequireProvisioned();

@@ -7,8 +7,9 @@ import {
   candidateSummarizedAt,
   capturePrompts,
   deleteSummaries,
-  getSummaryPointsHash,
+  getReadSummary,
   listReadSummaries,
+  recordedSavedAt,
   storeSummaryPoints,
   touchSummary,
   type ReadSummary,
@@ -23,7 +24,7 @@ import { encodeDocIdPath, isSafeDocId, SUMMARY_SOURCES } from "../sources.ts";
 import { decodeFrontmatterScalar, parseCaptureFrontmatter } from "../transcript-split.ts";
 import { EMBED_MODEL, EmbedRouteMissing, huginnEmbedder, type Embed } from "./embed-client.ts";
 import { pointsOf, type SummaryPoint } from "./points.ts";
-import { copyKeyOf, savedAtOf } from "./saved-at.ts";
+import { copyKeyOf, dayOf, savedAtOf } from "./saved-at.ts";
 
 const log = getLog("summaries", "compare");
 
@@ -37,8 +38,6 @@ export interface ListedSummary extends SummaryDocKey {
   url: string | null;
   date: string | null;
   modifiedTime: string;
-  /** When what it takes over from was saved: see `summariesToRead`. */
-  savedAt?: number;
 }
 
 export interface ReadDeps {
@@ -81,24 +80,14 @@ export function listedSummaries(byCollection: CollectionListings["byCollection"]
   );
 }
 
-const pageOf = (d: SummaryDocKey & { url: string | null }) => JSON.stringify([d.collection, d.url]);
-
-/**
- * What is not read yet, was written since, or has another model's vectors: the newest first.
- * A document moved to another category is a new id with the same url, and takes over
- * `savedAt` from the row whose id is no longer listed: its capture prompt may be gone.
- */
+/** What is not read yet, was written since, or has another model's vectors: the newest first. */
 export function summariesToRead(listed: readonly ListedSummary[], read: readonly ReadSummary[]): ListedSummary[] {
   const known = new Map(read.map((r) => [keyOf(r), r]));
-  const ids = new Set(listed.map(keyOf));
-  const left = new Map<string, number>();
-  for (const r of read) if (r.url && !ids.has(keyOf(r))) left.set(pageOf(r), Math.min(r.savedAt, left.get(pageOf(r)) ?? Infinity));
   return listed
     .filter((d) => {
       const row = known.get(keyOf(d));
       return !row || row.modifiedTime !== d.modifiedTime || row.model !== EMBED_MODEL;
     })
-    .map((d) => (known.has(keyOf(d)) ? d : { ...d, savedAt: left.get(pageOf(d)) }))
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
 }
 
@@ -137,29 +126,32 @@ export async function readSummary(
   signal?: AbortSignal,
 ): Promise<"stored" | "same"> {
   const { points, author } = await readPoints(doc, deps, signal);
-  const facts = { ...doc, author, copyKey: copyKeyOf(doc.url) };
+  const page = { ...doc, author, copyKey: copyKeyOf(doc.url), day: dayOf(doc.date) };
   const pointsHash = sha256(JSON.stringify(points.map((p) => [p.heading, p.text])));
-  const before = await getSummaryPointsHash(doc);
-  if (before?.pointsHash === pointsHash && before.model === EMBED_MODEL) {
-    signal?.throwIfAborted();
+  const before = await getReadSummary(doc);
+  const same = before?.pointsHash === pointsHash && before.model === EMBED_MODEL;
+  const vectors = same || points.length === 0 ? [] : await deps.embed(points.map((p) => p.text), signal);
+  // Another url under a known id is another page. Otherwise the time is worked out once, and then only looked up.
+  const savedAt = before && before.url === doc.url
+    ? before.savedAt
+    : (await recordedSavedAt(page)) ?? savedAtOf({
+        date: doc.date,
+        dateIsSources: doc.collection === POST_DATED,
+        modifiedTime: doc.modifiedTime,
+        promptsAt: (page.copyKey && (await promptTimes()).get(page.copyKey)) || [],
+        candidateAt: doc.collection === POST_DATED ? await candidateSummarizedAt(doc.docId) : null,
+        now: deps.now(),
+      });
+  signal?.throwIfAborted();
+  const facts = { ...page, savedAt };
+  if (same) {
     await touchSummary(facts);
     return "same";
   }
-  const vectors = points.length ? await deps.embed(points.map((p) => p.text), signal) : [];
-  const savedAt = doc.savedAt ?? savedAtOf({
-    date: doc.date,
-    dateIsSources: doc.collection === POST_DATED,
-    modifiedTime: doc.modifiedTime,
-    promptsAt: (facts.copyKey && (await promptTimes()).get(facts.copyKey)) || [],
-    candidateAt: doc.collection === POST_DATED ? await candidateSummarizedAt(doc.docId) : null,
-    now: deps.now(),
-  });
-  signal?.throwIfAborted();
   await storeSummaryPoints({
     ...facts,
     model: EMBED_MODEL,
     pointsHash,
-    savedAt,
     points: points.map((p, i) => ({ heading: p.heading, text: p.text, embedding: vectors[i]! })),
   });
   return "stored";
@@ -173,11 +165,9 @@ export interface ReadMemory {
   failures: Map<string, number>;
   /** What the log has been told already, until it is over. */
   told: Set<string>;
-  /** The read documents the last full run did not find in a listing it believed. */
-  missing: Set<string>;
 }
 
-export const newReadMemory = (): ReadMemory => ({ failures: new Map(), told: new Set(), missing: new Set() });
+export const newReadMemory = (): ReadMemory => ({ failures: new Map(), told: new Set() });
 
 function tellOnce(memory: ReadMemory, what: string, tell: () => void): void {
   if (memory.told.has(what)) return;
@@ -185,10 +175,10 @@ function tellOnce(memory: ReadMemory, what: string, tell: () => void): void {
   tell();
 }
 
-/** The read documents huginn did not list in this full run nor the last, of the collections whose listing can be believed. */
+/** The read documents huginn no longer lists, of the collections whose listing can be believed. */
 function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[], memory: ReadMemory): ReadSummary[] {
   const failed = new Set(listings.errors.map((e) => e.collection));
-  const missing = Object.entries(listings.byCollection).flatMap(([collection, docs]) => {
+  return Object.entries(listings.byCollection).flatMap(([collection, docs]) => {
     const listed = new Set(docs.map((d) => d?.id));
     const known = read.filter((r) => r.collection === collection);
     const gone = known.filter((r) => !listed.has(r.docId));
@@ -213,9 +203,6 @@ function goneSummaries(listings: CollectionListings, read: readonly ReadSummary[
     );
     return [];
   });
-  const before = memory.missing;
-  memory.missing = new Set(missing.map(keyOf));
-  return missing.filter((r) => before.has(keyOf(r)));
 }
 
 export interface ReadRun {
@@ -244,14 +231,9 @@ export async function readSummaries(
   );
   const known = await listReadSummaries();
   opts.signal?.throwIfAborted();
-  const toRead = summariesToRead(listedSummaries(listings.byCollection), known);
-  if (!only) {
-    // A row stays until the document that takes over its `savedAt` is read.
-    const awaited = new Set(toRead.filter((d) => d.savedAt !== undefined).map(pageOf));
-    run.removed = await deleteSummaries(goneSummaries(listings, known, memory).filter((r) => !awaited.has(pageOf(r))));
-  }
+  const gone = only ? [] : goneSummaries(listings, known, memory);
   const times = (d: SummaryDocKey) => memory.failures.get(keyOf(d)) ?? 0;
-  const todo = toRead
+  const todo = summariesToRead(listedSummaries(listings.byCollection), known)
     .filter((d) => !only || only.has(keyOf(d)))
     .sort((a, b) => times(a) - times(b));
   const promptTimes = capturePromptTimes();
@@ -283,6 +265,8 @@ export async function readSummaries(
       firstError ||= err instanceof Error ? err.message : String(err);
     }
   }
+  // After the reading: the verdicts that rest on a moved summary follow it only to a row that is there.
+  if (!opts.signal?.aborted) run.removed = await deleteSummaries(gone);
   if (!only && listings.errors.length === 0) run.left = todo.length - run.read.length;
   if (run.stored > 0) memory.told.delete("route");
   if (run.stored || run.removed) {

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import { getDb } from "../../db/client.ts";
-import { deleteSummaries, storeSummaryPoints, type SummaryDocKey } from "../../db/summary-points.ts";
+import { deleteSummaries, forgetSummary, storeSummaryPoints, type SummaryDocKey } from "../../db/summary-points.ts";
 import { summariesSavedBetween } from "../../db/summary-verdicts.ts";
 import type { HaikuResult } from "../../scheduler/executor.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
@@ -26,7 +26,7 @@ const key = (docId: string): SummaryDocKey => ({ collection: C, docId });
 async function save(docId: string, day: string, texts: string[], opts: { url?: string; far?: boolean } = {}) {
   const embedding = Float32Array.from({ length: 768 }, (_, i) => (i === (opts.far ? 1 : 0) ? 1 : 0));
   await storeSummaryPoints({
-    ...key(docId), url: opts.url ?? `https://example.com/${docId}`, copyKey: opts.url ?? docId, author: "Ann", modifiedTime: day,
+    ...key(docId), url: opts.url ?? `https://example.com/${docId}`, copyKey: opts.url ?? docId, author: "Ann", day, modifiedTime: day,
     savedAt: new Date(`${day}T10:00:00Z`).getTime(), pointsHash: texts.join("|"), model: EMBED_MODEL,
     points: texts.map((text, i) => ({ heading: `H${i}`, text, embedding })),
   });
@@ -200,7 +200,7 @@ describe("new points and deleted summaries", () => {
   test("an older summary that is deleted takes the verdicts that rest on it, and the counts follow", async () => {
     await judged();
     expect((await points("new")).map((p: Record<string, unknown>) => p.older_doc_id).sort()).toEqual(["old", "older"]);
-    await deleteSummaries([key("old")]);
+    await forgetSummary(key("old"));
     const left = (await points("new")) as Record<string, unknown>[];
     expect(left.filter((p) => p.verdict === "had").map((p) => p.older_doc_id)).toEqual(["older"]);
     expect(left.find((p) => p.verdict === null)).toMatchObject({ news: null, older_collection: null, older_heading: null, older_text: null, older_author: null, older_day: null });
