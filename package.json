@@ -42,6 +42,7 @@
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@types/bun": "latest",
+    "chart.js": "4.5.1",
     "happy-dom": "21.0.4"
   },
   "peerDependencies": {

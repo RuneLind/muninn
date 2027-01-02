@@ -105,7 +105,7 @@ export function newTabLink(card: SourceCard, t: PanelTexts, className: string): 
   return link;
 }
 
-/** The claims without a source. On a narrow window: the one that was pressed. */
+/** The claims the check found no source for. On a narrow window: the one that was pressed. */
 export function withoutOf(claims: PanelAnswer["without"], t: PanelTexts): HTMLElement {
   const node = el("section", "src-without", el("h4", "", sign("none"), t.noSource), el("p", "", t.noSourceWhy));
   node.tabIndex = -1;

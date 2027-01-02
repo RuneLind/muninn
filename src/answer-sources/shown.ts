@@ -87,6 +87,8 @@ export function shownCheck(stored: StoredMarks | undefined, content: string): Sh
   if (stored.state !== "done") return { state: stored.state === "failed" ? "failed" : "left-out", ...(stored.reason ? { reason: stored.reason } : {}) };
   const claims = answerClaims(content);
   if (claims.length !== stored.claims.length || claims.some((c, i) => c.text !== stored.claims[i]!.text)) return { state: "none" };
+  // Such a row is from before a first reply with nothing usable counted as a failed check.
+  if (claims.length && stored.claims.every((c) => c.mark === "unchecked")) return { state: "failed", reason: "first_call" };
   const made = stored.claims as Pick<CheckedClaim, "text" | "mark" | "place">[];
   return { state: "done", marks: shownMarks(made), claims: shownClaims(made) };
 }
