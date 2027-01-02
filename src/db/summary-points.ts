@@ -4,6 +4,7 @@
  */
 import type { TransactionSql } from "postgres";
 import { getDb } from "./client.ts";
+import { withoutPlace } from "./summary-places.ts";
 import { clearVerdictsOn, lockVerdicts, toBeJudgedAgain, withoutVerdict } from "./summary-verdicts.ts";
 import { withStatementTimeout, type StatementTimeoutOption } from "./statement-timeout.ts";
 
@@ -88,7 +89,7 @@ export async function touchSummary(
       WHERE collection = ${s.collection} AND doc_id = ${s.docId}
         AND (copy_key IS DISTINCT FROM ${s.copyKey} OR saved_at <> ${new Date(s.savedAt)})
       FOR UPDATE`;
-    if (other) await tx`UPDATE summary_points SET ${withoutVerdict(tx)} WHERE collection = ${s.collection} AND doc_id = ${s.docId}`;
+    if (other) await tx`UPDATE summary_points SET ${withoutVerdict(tx)}, ${withoutPlace(tx)} WHERE collection = ${s.collection} AND doc_id = ${s.docId}`;
     await tx`
       UPDATE summary_compares
       SET modified_time = ${s.modifiedTime}, url = ${s.url}, saved_at = ${new Date(s.savedAt)},

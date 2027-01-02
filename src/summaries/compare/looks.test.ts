@@ -20,7 +20,7 @@ function model(replies: Partial<Record<1 | 2 | 3, Reply[]>>) {
   const asked: ModelQuestion[] = [];
   const ask: AskModel = async (q) => {
     asked.push(q);
-    const reply = replies[q.look]?.shift();
+    const reply = replies[q.look as 1 | 2 | 3]?.shift();
     if (reply === undefined) throw new Error(`no reply left for look ${q.look}`);
     if (reply instanceof Error) throw reply;
     const given = typeof reply === "string" ? { result: reply } : Array.isArray(reply) ? { result: JSON.stringify(reply) } : reply;

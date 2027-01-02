@@ -74,6 +74,7 @@
       "src/watchers/youtube-discovery.test.ts",
       "src/watchers/schedule.test.ts",
       "src/watchers/gate-scores.test.ts",
+      "src/dashboard/routes/summaries-play.test.ts",
       "src/watchers/alert-digest.test.ts",
       "src/watchers/digest-items.test.ts",
       "src/watchers/digest-stories.test.ts",

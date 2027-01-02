@@ -25,6 +25,7 @@ import { registerSummariesFactcheckRoutes } from "./summaries-factcheck.ts";
 import { registerSummariesFactcheckWritebackRoutes } from "./summaries-factcheck-writeback.ts";
 import { registerSummariesLinksRoutes } from "./summaries-links.ts";
 import { registerSummariesDiscoverRoutes } from "./summaries-discover.ts";
+import { registerSummariesPlayRoutes } from "./summaries-play.ts";
 
 const log = getLog("dashboard");
 
@@ -225,6 +226,8 @@ export function registerSummariesRoutes(
   registerSummariesFactcheckWritebackRoutes(app, config);
   // 🔎 Find links: candidates, the verified web search and the save into `## Links`.
   registerSummariesLinksRoutes(app, config);
+  // The parts of a summary's video that are new, and where each point is said.
+  registerSummariesPlayRoutes(app, KNOWLEDGE_API_URL);
   // ▶ Find on YouTube: queries → yt-dlp search → known-video dedup → ranked list. Captures nothing.
   registerSummariesDiscoverRoutes(app, config);
 

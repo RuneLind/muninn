@@ -43,9 +43,11 @@ Name the missing piece before you decide. When in doubt, do not hide.
 Answer with JSON only: [{"n":1,"missing":"what would be lost, or empty","v":"hide|part|new","add":["exact words copied from LATER that are missing in EARLIER"]}]. "add" only for part: one or two pieces of 2 to 12 words each, copied letter for letter.`;
 
 export type LookNumber = 1 | 2 | 3;
+/** `place`: where in the video a point is said (`places.ts`). Asked and counted as a look is. */
+export type Asked = LookNumber | "place";
 
 export interface Look {
-  look: LookNumber;
+  look: Asked;
   model: string;
   system: string;
   /** Points in one call. */
@@ -102,7 +104,7 @@ export type WrongAnswer = "cut" | "not-json" | "missing" | "doubled" | "no-such-
 
 /** What one look did, also when it failed under way. */
 export interface LookReport {
-  look: LookNumber;
+  look: Asked;
   /** Points it was asked about. */
   points: number;
   calls: number;
@@ -132,7 +134,7 @@ export class ComparisonFailed extends Error {
 }
 
 export interface LookObserver {
-  started(look: LookNumber, points: number): void;
+  started(look: Asked, points: number): void;
   ended(report: LookReport, failed: boolean): void;
 }
 
@@ -222,7 +224,7 @@ const newsIn = (answer: Answer, { point }: Marked): string[] => [
 ];
 
 /** One look over its points. `put` gets each point's answer once the whole batch is right. */
-async function runLook<T>(
+export async function runLook<T>(
   look: Look,
   items: readonly T[],
   ask: AskModel,
@@ -258,7 +260,7 @@ async function runLook<T>(
       };
       let answers = await askOnce();
       if (typeof answers === "string") answers = await askOnce();
-      if (typeof answers === "string") throw new ComparisonFailed(answers, `Look ${look.look}: an answer for ${batch.length} points was wrong twice (${report.wrong.slice(-2).join(", then ")})`);
+      if (typeof answers === "string") throw new ComparisonFailed(answers, `${look.look === "place" ? "Places" : `Look ${look.look}`}: an answer for ${batch.length} points was wrong twice (${report.wrong.slice(-2).join(", then ")})`);
       for (const [i, item] of batch.entries()) how.put(item, answers[i]!);
     }
     failed = false;

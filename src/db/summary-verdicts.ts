@@ -5,6 +5,7 @@
  */
 import type { Sql, TransactionSql } from "postgres";
 import { getDb } from "./client.ts";
+import { toBePlacedAgain } from "./summary-places.ts";
 import type { OlderPoint, SummaryDocKey } from "./summary-points.ts";
 
 /** `opens` only introduces a list: it is kept, and never counted. */
@@ -206,7 +207,8 @@ export async function storeComparisonFailure(
 /** For the statement that gives a summary new points, another page or another saved time: it is to be judged again. */
 export const toBeJudgedAgain = (sql: TransactionSql) => sql`
   compare_state = 'waiting', compare_attempts = 0, compare_next_at = NULL, compare_error = NULL, compare_error_text = NULL,
-  compared_at = NULL, compare_models = NULL, points_counted = NULL, points_had = NULL, points_part = NULL`;
+  compared_at = NULL, compare_models = NULL, points_counted = NULL, points_had = NULL, points_part = NULL,
+  ${toBePlacedAgain(sql)}`;
 
 /** For points whose verdict no longer holds. */
 export const withoutVerdict = (sql: TransactionSql) => sql`

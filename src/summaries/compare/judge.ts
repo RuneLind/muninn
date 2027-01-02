@@ -31,6 +31,7 @@ import {
   judgePoints,
   sumTold,
   titleOf,
+  type Asked,
   type AskModel,
   type JudgedPoint,
   type LookObserver,
@@ -56,7 +57,7 @@ const MAX_TOKENS = 32_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
 const NIGHT_HOUR = 3;
 
 /** When a comparison that failed `attempts` times in a row is tried again, epoch ms; null: never. */
@@ -125,9 +126,9 @@ export async function pointsToJudge(summary: SummaryToJudge): Promise<PointToJud
 }
 
 /** `cause`: the facts of an error whose `text` is the chat's sentence. */
-interface ComparisonError { code: string; text: string; cause?: string }
+export interface ComparisonError { code: string; text: string; cause?: string }
 
-function failureOf(err: unknown, fromModel: boolean): ComparisonError {
+export function failureOf(err: unknown, fromModel: boolean): ComparisonError {
   if (err instanceof ComparisonFailed) return { code: err.code, text: err.message };
   const code = err instanceof ModelTimeoutError ? "late" : "error";
   const facts = loggedFacts(err);
@@ -187,19 +188,23 @@ export async function judgeSummary(key: SummaryDocKey, deps: JudgeDeps, signal?:
   return result;
 }
 
-/** One comparison as a run on `/agents` and a trace, its looks as child spans. */
-function openRun(summary: SummaryToJudge, botName = "") {
-  const identity = { kind: "summary_compare", name: "Summary compare" } as const;
+/** One comparison, or the places of one summary, as a run on `/agents` and a trace, its looks as child spans. */
+export function openRun(
+  summary: SummaryDocKey & { points: readonly unknown[] },
+  botName = "",
+  { trace, name } = { trace: "summary-compare", name: "Summary compare" },
+) {
+  const identity = { kind: "summary_compare", name } as const;
   const facts = { collection: summary.collection, docId: summary.docId, points: summary.points.length };
-  const tracer = new Tracer("summary-compare", { botName: botName || undefined, attributes: facts });
+  const tracer = new Tracer(trace, { botName: botName || undefined, attributes: facts });
   const request = agentStatus.startRequest(botName, "calling_claude", undefined, identity);
-  const span = (look: number) => `look-${look}`;
+  const span = (look: Asked) => (look === "place" ? look : `look-${look}`);
   /** Calls that failed or were given up: by it `/agents` knows that the price is not the whole. */
   let modelErrors = 0;
   return {
     tracer,
     callFailed: () => void modelErrors++,
-    lookStarted: (look: number, asked: number) => void tracer.start(span(look), { points: asked }),
+    lookStarted: (look: Asked, asked: number) => void tracer.start(span(look), { points: asked }),
     lookEnded(r: LookReport, failed: boolean) {
       const { models, look: _look, ...numbers } = r;
       const [connector, another] = r.backends.map((b) => backendConnector(b as HaikuBackend));
@@ -209,7 +214,7 @@ function openRun(summary: SummaryToJudge, botName = "") {
         failed ? "error" : "ok",
       );
     },
-    close(outcome: Comparison["outcome"] | "stopped", looks: readonly LookReport[], error?: ComparisonError, counts?: VerdictCounts) {
+    close(outcome: Comparison["outcome"] | "stopped", looks: readonly LookReport[], error?: ComparisonError, counts?: VerdictCounts | { placed: number }) {
       const usage = {
         inputTokens: sumTold(looks.map((l) => l.inputTokens)),
         outputTokens: sumTold(looks.map((l) => l.outputTokens)),

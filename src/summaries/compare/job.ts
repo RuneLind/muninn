@@ -10,6 +10,7 @@ import { createLoop, settleWithin, type LoopHandle, type LoopTimers } from "../.
 import { onSummaryDocumentDeleted } from "../document-deleted.ts";
 import { onSummaryDocumentStored } from "../document-stored.ts";
 import type { createSummaryJudge } from "./judge.ts";
+import type { createSummaryPlacer } from "./place-job.ts";
 import { huginnReadDeps, keyOf, newReadMemory, readSummaries, waitOf, type ReadDeps, type ReadRun } from "./read.ts";
 
 const log = getLog("summaries", "compare");
@@ -76,7 +77,7 @@ let unsubscribe: (() => void)[] = [];
 export function startSummaryPointsJob(
   config: Pick<Config, "knowledgeApiUrl" | "schedulerEnabled">,
   summarizer: Pick<BotConfig, "summaryCompare"> | undefined,
-  opts: { deps?: ReadDeps; timers?: LoopTimers; judge?: ReturnType<typeof createSummaryJudge> } = {},
+  opts: { deps?: ReadDeps; timers?: LoopTimers; judge?: ReturnType<typeof createSummaryJudge>; place?: ReturnType<typeof createSummaryPlacer> } = {},
 ): boolean {
   if (loop && !loop.state().stopped) return true;
   if (!config.schedulerEnabled || summarizer?.summaryCompare !== true) return false;
@@ -98,6 +99,7 @@ export function startSummaryPointsJob(
     run: async (signal) => {
       await job.tick(signal);
       if (!signal.aborted) await opts.judge?.(job.wait(), signal);
+      if (!signal.aborted) await opts.place?.(signal);
     },
   });
   loop.start();

@@ -1237,6 +1237,14 @@ CREATE TABLE summary_compares (
   points_counted   INTEGER,
   points_had       INTEGER,
   points_part      INTEGER,
+  -- Where in the video its points are said (migration 106). `none`: no transcript with
+  -- times. `failed` with no next try is given up.
+  place_state      TEXT NOT NULL DEFAULT 'waiting' CHECK (place_state IN ('waiting', 'done', 'none', 'failed')),
+  place_attempts   INTEGER NOT NULL DEFAULT 0,
+  place_next_at    TIMESTAMPTZ,
+  place_error      TEXT,
+  place_error_text TEXT,
+  placed_at        TIMESTAMPTZ,
   PRIMARY KEY (collection, doc_id)
 );
 
@@ -1258,6 +1266,9 @@ CREATE TABLE summary_points (
   older_text     TEXT,
   older_author   TEXT,
   older_day      DATE,
+  -- Where in the video it is said, in seconds (migration 106). NULL: nowhere that was found.
+  said_from      INTEGER,
+  said_to        INTEGER,
   PRIMARY KEY (collection, doc_id, n),
   FOREIGN KEY (collection, doc_id) REFERENCES summary_compares (collection, doc_id) ON DELETE CASCADE
 );
