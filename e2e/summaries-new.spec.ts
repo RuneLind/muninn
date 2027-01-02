@@ -329,6 +329,24 @@ test("made again while it is open: the old marks go at once, and the new ones co
   await expect(page.locator(`.sum-latest-row[data-doc-id="${PUMP}"] .sum-new-share`)).toHaveText("100% new");
 });
 
+test("made again with most of its points kept: the newer comparison replaces the older one by itself", async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  const again = PUMP_TEXT.replace("The tide comes in through the old drains under the market.", "A new drain was dug under the market hall in the spring.");
+  texts[PUMP] = again;
+  await open(page, PUMP);
+  await expect(page.locator("#sumNewLine p")).toContainText("4 of 11 points");
+  await fold(page, "2 points you had: Two seals wear out").click();
+  // Nothing new yet: what the reader opened stays open.
+  await page.clock.runFor(31_000);
+  await expect(point(page, "Two seals wear out")).toBeVisible();
+  await compared(PUMP, again, PUMP_VERDICTS.with(5, "new"), new Date("2026-12-02T11:00:00Z"));
+  await page.clock.runFor(31_000);
+  await expect(page.locator("#sumNewLine p")).toContainText("5 of 11 points");
+  await expect(page.locator("#sumNewLine")).toHaveCount(1);
+  await expect(page.locator("#sumNewFrom")).toHaveCount(1);
+  await expect(main(page).locator(".sum-new-pt.sum-new-new", { hasText: "A new drain was dug" })).toBeVisible();
+});
+
 test("what is copied or printed has no marks", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
   const copy = async () => {

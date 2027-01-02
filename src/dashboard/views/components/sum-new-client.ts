@@ -98,6 +98,8 @@ interface Open {
   docId: string;
   main: HTMLElement;
   asked: number;
+  /** When the comparison that is drawn was made. */
+  drawn?: number;
 }
 let open: Open | null = null;
 let painted: Painted | null = null;
@@ -126,19 +128,22 @@ async function ask(at: Open): Promise<void> {
     if (res.ok) answer = (await res.json()) as NewDocAnswer;
   } catch { /* asked again below, or the text stays as it is */ }
   if (at !== open || !answer) return;
-  const isShown = answer.comparison !== null && show(at, answer.comparison);
-  if (isShown) {
+  const { comparison, waiting } = answer;
+  if (comparison && comparison.comparedAt !== at.drawn) {
+    at.drawn = show(at, comparison) ? comparison.comparedAt : undefined;
     // The lists were read before this comparison was made.
-    if (counts.get(keyOf(at.source, at.docId))?.comparedAt !== answer.comparison!.comparedAt) void sumNewLoadShares();
-    return;
+    if (at.drawn && counts.get(keyOf(at.source, at.docId))?.comparedAt !== at.drawn) void sumNewLoadShares();
   }
-  // Its comparison is on its way, or the one there is belongs to the text before this one.
-  if ((answer.waiting || answer.comparison) && at.asked < ASK_TIMES) timer = setTimeout(() => void ask(at), ASK_AGAIN_MS);
+  // Another is on its way, or this one is, in all or in part, of the text before.
+  const isOfThisText = painted !== null && painted.found === comparison?.points.length;
+  if ((waiting || (comparison && !isOfThisText)) && at.asked < ASK_TIMES) timer = setTimeout(() => void ask(at), ASK_AGAIN_MS);
 }
 
 /** False, and nothing is drawn, when the points are not of this text: the summary was made again since. */
 function show(at: Open, comparison: NonNullable<NewDocAnswer["comparison"]>): boolean {
   const { points } = comparison;
+  at.main.querySelector("#sumNewLine")?.remove();
+  document.getElementById("sumNewFrom")?.remove();
   const roots = [...at.main.querySelectorAll(".sum-tldr, #sumArticleBody")];
   const draw = () => {
     painted?.undo();
@@ -172,11 +177,9 @@ function show(at: Open, comparison: NonNullable<NewDocAnswer["comparison"]>): bo
     press();
     draw();
   });
-  at.main.querySelector("#sumNewLine")?.remove();
   at.main.insertBefore(line, roots[0] ?? null);
 
   const from = mostFrom(points);
-  document.getElementById("sumNewFrom")?.remove();
   if (from.length) {
     const panel = document.createElement("section");
     panel.id = "sumNewFrom";
