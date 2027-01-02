@@ -280,7 +280,7 @@ describe("the other routes that take typed text", () => {
     const open = chatState.getConversations().length;
     await expectRefused(await send(a, "/chat/threads", { botName: BOT, name: `Om ${SCANNED_NUMBER}` }), 1);
     await expectRefused(await send(a, "/chat/threads", { botName: BOT, name: "Om", description: TYPED }), 2);
-    await expectRefused(await send(a, "/chat/conversations", { type: "slack_channel", botName: BOT, channelName: SCANNED_NUMBER }), 1);
+    await expectRefused(await send(app(SCANNER_FIXTURE, "admin"), "/chat/conversations", { type: "slack_channel", botName: BOT, channelName: SCANNED_NUMBER }), 1);
     await expectRefused(await send(a, "/chat/conversations", { type: "web", botName: BOT, username: `Kari ${SCANNED_NUMBER}` }), 1);
     await expectRefused(await send(a, `/chat/threads/${thread.id}/auto-respond`, { paused: true, reason: SCANNED_NUMBER }, "PATCH"), 1);
     expect(chatState.getConversations()).toHaveLength(open);

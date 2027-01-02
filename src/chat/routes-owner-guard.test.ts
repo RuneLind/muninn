@@ -97,6 +97,26 @@ describe("resource guards on the conversation routes", () => {
     expect(await seeded({ ...A, provider: "entra" })).toBe('var authProvider = "entra";');
   });
 
+  for (const [who, identity, role, others] of [
+    ["role user", A, "user", 403],
+    ["logged in with no role", A, null, 403],
+    ["an administrator", A, "admin", 201],
+    ["nobody logged in", null, null, 201],
+  ] as const) {
+    test(`POST /conversations, ${who}: web is 201, every other type ${others}`, async () => {
+      const app = await appAs(identity, role);
+      for (const type of ["web", "telegram_dm", "slack_dm", "slack_channel", "slack_assistant"]) {
+        const open = chatState.getConversations().length;
+        const res = await app.request("/conversations", jsonPostWith({ type, botName: "testbot", ...(identity ? {} : { userId: "guard-a" }), channelName: "#harbour" }));
+        expect([type, res.status]).toEqual([type, type === "web" ? 201 : others]);
+        if (res.status === 403) {
+          expect(await res.json()).toEqual({ error: "Only an administrator can open a conversation of this type" });
+          expect(chatState.getConversations()).toHaveLength(open);
+        }
+      }
+    });
+  }
+
   /** A uuid that the injected lookup reports as owned by someone else. */
   const FOREIGN_THREAD_ID = "11111111-2222-4333-8444-555555555555";
 

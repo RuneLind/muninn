@@ -1,5 +1,6 @@
 import type { Thread } from "../db/threads.ts";
 import { switchThread, listThreads, getActiveThread, deleteThread, getThreadMessageCount, WikiThreadRefused } from "../db/threads.ts";
+import { jiraBotName } from "../jira/bot.ts";
 import { getLog } from "../logging.ts";
 import { loggedText, loggedTitle } from "../observability/logged-error.ts";
 
@@ -79,9 +80,12 @@ export async function handleDelTopicCommand(
   const deleted = await deleteThread(userId, botName, arg);
   if (deleted) {
     log.info("User {userId} deleted topic \"{topic}\"", { userId, topic: loggedText(arg) });
-    // "still linked": the retention sweep unlinks a memory, which then stays.
+    // "still linked": the retention sweep unlinks a memory, which then stays. "any": only some topics have drafts.
+    const went = botName.toLowerCase() === jiraBotName()
+      ? "its messages, the memories still linked to them, and any Jira drafts in it that were not saved"
+      : "its messages, and the memories still linked to them";
     await reply(
-      `Deleted topic: *${arg}* (its messages, and the memories still linked to them).` +
+      `Deleted topic: *${arg}* (${went}).` +
       (wasActive ? "\nSwitched back to *main*." : ""),
     );
   } else {

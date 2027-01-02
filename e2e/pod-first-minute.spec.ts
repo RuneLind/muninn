@@ -246,6 +246,7 @@ test.beforeAll(async ({}, info) => {
       WIKI_ANSWER_SCANNER: SCANNER_FIXTURE,
       WIKI_QUIZ_BANKS: `${FIRST_WIKI}=${path.join(base, "no-bank")},${QUIZ_WIKI}=${bank}`,
       MUNINN_BOTS_DIR: path.join(base, "bots"),
+      JIRA_BOT: OTHER_BOT,
     },
     stdio: "ignore",
   });
@@ -363,6 +364,26 @@ test("deleting the only thread, not named «main», opens a new «main» that ta
   await input.fill("Hei igjen");
   await input.press("Enter");
   await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+});
+
+test("the question before a delete names the unsaved Jira drafts only for the bot that writes them, and «no» keeps the thread", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.renamer, ["Notater"], ["Notater"]);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  for (const bot of [OTHER_BOT, BOT]) {
+    await page.goto(`${SITE}/chat?bot=${bot}`);
+    await expect(activeName(page)).toHaveText("Notater");
+    await deleteThread(page, "Notater");
+    await expect(activeName(page)).toHaveText("Notater");
+  }
+  expect(asked).toEqual([
+    "Vil du slette samtalen «Notater», alle meldingene i den og Jira-utkastene som ikke er lagret?",
+    "Vil du slette samtalen «Notater» og alle meldingene i den?",
+  ]);
+  expect(await threadsOf(PEOPLE.renamer.userId)).toHaveLength(2);
 });
 
 test("deleting the open thread with others left, none named «main», opens the newest of them", async ({ page }) => {

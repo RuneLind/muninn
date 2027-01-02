@@ -573,11 +573,10 @@ export class ChatState {
     return count;
   }
 
-  /** Find or create a channel conversation for cross-channel posting */
+  /** The person's own channel conversation, for cross-channel posting: a conversation belongs to one person. */
   findOrCreateChannel(botName: string, channelName: string, userId: string, username: string): ChatConversation {
-    // Look for an existing channel conversation with this name and bot
     for (const conv of this.conversations.values()) {
-      if (conv.type === "slack_channel" && conv.botName === botName && conv.channelName === channelName) {
+      if (conv.type === "slack_channel" && conv.botName === botName && conv.userId === userId && conv.channelName === channelName) {
         return conv;
       }
     }

@@ -5,6 +5,7 @@ import { renderChatPage } from "../page.ts";
 import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 import { timeAgo } from "../../../dashboard/views/components/helpers.ts";
 import { CHAT_TEXTS } from "./chat-texts.ts";
+import { jiraEntryVisible } from "./jira-entry-pure.ts";
 import { researchCardScript } from "./research-card.ts";
 import { PANEL_TEXTS } from "./source-panel-texts.ts";
 import { wikiThreadBarScript } from "./wiki-thread-bar.ts";
@@ -166,7 +167,7 @@ describe("the chat page's own words", () => {
     expect(pairs.filter(([, en, nb]) => en === nb).map(([key]) => key)).toEqual(["send"]);
     const words = (texts: string[]) => new Set(texts.join(" ").toLowerCase().match(/[a-zæøå]{2,}/g));
     const english = words(pairs.map(([, en]) => en));
-    expect([...words(pairs.map(([, , nb]) => nb))].filter((w) => english.has(w)).sort()).toEqual(["administrator", "at", "bot", "chat", "for", "muninn", "send", "slack", "start"]);
+    expect([...words(pairs.map(([, , nb]) => nb))].filter((w) => english.has(w)).sort()).toEqual(["administrator", "at", "bot", "chat", "for", "jira", "muninn", "send", "slack", "start"]);
   });
 
   test("role user on the shared instance reads no English", async () => {
@@ -214,6 +215,18 @@ describe("the chat page's own words", () => {
     };
     expect(await said("nais")).toEqual(["nå", "1 min siden", "5 min siden", "1 time siden", "3 timer siden", "1 dag siden", "9 dager siden"]);
     expect(await said("default")).toEqual(["just now", "1m ago", "5m ago", "1h ago", "3h ago", "1d ago", "9d ago"]);
+  });
+
+  test("the question before a delete names the unsaved Jira drafts for the bot that writes them, and for no other", async () => {
+    const source = /function deleteThreadQuestion\(threadId, threadName\) \{[\s\S]*?\n  \}/;
+    const asked = async (profile: string) => {
+      const script = source.exec(ownScript(await pageOn(profile, "user")))![0];
+      const ask = new Function("jiraEntryVisible", "jiraBotName", "selectedBot", `${script} return deleteThreadQuestion("t-1", "Ferry");`);
+      return [["melosys", "melosys"], ["melosys", "other"], [null, "melosys"]].map(([jira, selected]) => ask(jiraEntryVisible, jira, selected));
+    };
+    const en = 'Delete thread "Ferry" and all its messages?', nb = "Vil du slette samtalen «Ferry» og alle meldingene i den?";
+    expect(await asked("default")).toEqual(['Delete thread "Ferry", all its messages and the Jira drafts in it that are not saved?', en, en]);
+    expect(await asked("nais")).toEqual(["Vil du slette samtalen «Ferry», alle meldingene i den og Jira-utkastene som ikke er lagret?", nb, nb]);
   });
 
   test("the unclear Norwegian of the first version is gone, and a bot's own model has one name", async () => {

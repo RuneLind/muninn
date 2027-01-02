@@ -316,6 +316,31 @@ describe("threads", () => {
     });
   });
 
+  for (const [how, del] of [
+    ["by name", () => deleteThread("u1", "bot1", "work")],
+    ["by id", (id: string) => deleteThreadById(id)],
+  ] as const) {
+    test(`deleting a thread ${how} takes its Jira drafts that were not saved, whatever their status`, async () => {
+      const sql = getDb();
+      const work = await switchThread("u1", "bot1", "work");
+      const play = await switchThread("u1", "bot1", "play");
+      for (const [name, thread] of [["work", work.id], ["play", play.id], ["none", null]] as const) {
+        for (const status of ["generating", "failed", "ready", "saved"]) {
+          await sql`
+            INSERT INTO jira_drafts (bot_name, template, depth, notes, source, thread_id, status, saved_at)
+            VALUES ('bot1', 'bug', 'full', ${`${name} ${status}`}, 'thread', ${thread}, ${status === "saved" ? "ready" : status}, ${status === "saved" ? new Date() : null})`;
+        }
+      }
+      await del(work.id);
+      const left = (await sql`SELECT notes FROM jira_drafts ORDER BY created_at, id`).map((r) => r.notes);
+      expect(left.sort()).toEqual([
+        "none failed", "none generating", "none ready", "none saved",
+        "play failed", "play generating", "play ready", "play saved",
+        "work saved",
+      ]);
+    });
+  }
+
   describe("getOrCreateSlackThread", () => {
     test("creates a new thread on first call", async () => {
       const id = await getOrCreateSlackThread("u1", "bot1", "C123", "1737000000.000001");

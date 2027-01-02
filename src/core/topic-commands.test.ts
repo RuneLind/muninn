@@ -133,6 +133,15 @@ describe("core/topic-commands", () => {
       expect((await listThreads("u1", "bot1")).find((t) => t.isActive)?.name).toBe("play");
     });
 
+    test("names the unsaved Jira drafts for the bot that writes them", async () => {
+      await switchThread("u1", "Melosys", "work");
+      const { reply, messages } = mockReply();
+      await handleDelTopicCommand("u1", "Melosys", "work", reply);
+      expect(messages).toEqual([
+        "Deleted topic: *work* (its messages, the memories still linked to them, and any Jira drafts in it that were not saved).\nSwitched back to *main*.",
+      ]);
+    });
+
     test("reports not found for non-existent topic", async () => {
       const { reply, messages } = mockReply();
       await handleDelTopicCommand("u1", "bot1", "nope", reply);

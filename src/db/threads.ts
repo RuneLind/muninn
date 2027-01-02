@@ -411,14 +411,15 @@ function forgetDeletedThread(threadId: string): void {
   forgetThreadText(threadId);
 }
 
-/** Cascade-delete a thread's memories → messages → activity copies → thread row within a tx, then
- *  re-activate the "main" thread if the deleted one was active. The FK from
- *  memories → messages is ON DELETE SET NULL, so the memories go first or stay
- *  unlinked. Lock order (`src/db/CLAUDE.md`, "Lock order"): the thread row, which
- *  the caller holds `FOR UPDATE`, its wiki turns, its messages. A wiki turn storing a message
- *  on it waits, so no message lands after the message delete and loses its
- *  thread to the row's `ON DELETE SET NULL`. `threadId` is the id the row
- *  returned, never the caller's: `activity_log` holds it as text. */
+/** Cascade-delete a thread's memories → messages → activity copies → unsaved
+ *  Jira drafts → thread row within a tx, then re-activate the "main" thread if
+ *  the deleted one was active. The FK from memories → messages is ON DELETE SET
+ *  NULL, so the memories go first or stay unlinked. Lock order:
+ *  `src/db/CLAUDE.md`, "Lock order". The caller holds the thread row `FOR
+ *  UPDATE`, so a wiki turn storing a message on it waits, and no message lands
+ *  after the message delete and loses its thread to the row's `ON DELETE SET
+ *  NULL`. `threadId` is the id the row returned, never the caller's:
+ *  `activity_log` holds it as text. */
 async function cascadeDeleteThread(
   tx: Sql,
   threadId: string,
@@ -437,7 +438,7 @@ async function cascadeDeleteThread(
       SELECT 1 FROM messages WHERE thread_id = ${threadId} ORDER BY created_at, id FOR UPDATE
     ) locked
   `;
-  // Cascade: memories → messages → activity copies → thread
+  // Cascade: memories → messages → activity copies → Jira drafts → thread
   await tx`
     DELETE FROM memories
     WHERE source_message_id IN (SELECT id FROM messages WHERE thread_id = ${threadId})
@@ -454,6 +455,17 @@ async function cascadeDeleteThread(
     )
     DELETE FROM activity_log a USING old WHERE a.id = old.id
   `;
+  // `saved_at IS NULL` is the whole rule for which drafts go with their thread.
+  // `createJiraDraft` locks the thread, so none is added after this.
+  await tx`
+    WITH old AS (
+      SELECT id FROM jira_drafts
+      WHERE thread_id = ${threadId} AND saved_at IS NULL
+      ORDER BY created_at, id
+      FOR UPDATE
+    )
+    DELETE FROM jira_drafts d USING old WHERE d.id = old.id
+  `;
   await tx`DELETE FROM threads WHERE id = ${threadId}`;
 
   // If deleted thread was active, activate main thread within the same transaction
@@ -467,7 +479,7 @@ async function cascadeDeleteThread(
   }
 }
 
-/** Delete a thread by name, including its messages and associated memories.
+/** Delete a thread by name, including its messages, associated memories and unsaved Jira drafts.
  *  Cannot delete the "main" thread. If the deleted thread was active, switches to main. */
 export async function deleteThread(userId: string, botName: string, name: string): Promise<boolean> {
   const sql = getDb();
@@ -498,7 +510,7 @@ export async function deleteThread(userId: string, botName: string, name: string
   return true;
 }
 
-/** Delete a thread by ID, including its messages and associated memories.
+/** Delete a thread by ID, including its messages, associated memories and unsaved Jira drafts.
  *  Returns the deleted thread info, or null if not found / is main. */
 export async function deleteThreadById(threadId: string): Promise<Thread | null> {
   const sql = getDb();

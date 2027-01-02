@@ -71,11 +71,14 @@ const ALL_UP = [
 let mcpServers: unknown[] = ALL_UP;
 /** How many times the route probed MCP: a refusal before the probe leaves it at 0. */
 let mcpProbes = 0;
+/** What happens elsewhere while the route probes. */
+let duringProbe = () => {};
 const realMcp = await import("../../ai/mcp-status.ts");
 mock.module("../../ai/mcp-status.ts", () => ({
   ...realMcp,
   getMcpStatus: async () => {
     mcpProbes++;
+    duringProbe();
     return mcpServers;
   },
 }));
@@ -167,6 +170,7 @@ const jiraDraftsMock = {
     botName: string; template: string; depth: string; notes: string; extra: string;
     source?: string; threadId?: string;
   }) => {
+    if (i.threadId && !threads.has(i.threadId)) return null;
     const id = crypto.randomUUID();
     rows.set(id, {
       draftId: id, botName: i.botName, status: "generating", template: i.template, depth: i.depth, notes: i.notes,
@@ -948,6 +952,21 @@ describe("POST /api/jira/draft/from-thread", () => {
 
     discovered = [];
     expect((await post({ threadId: THREAD_ID, template: "bug", depth: "ingen" })).status).toBe(503);
+  });
+
+  test("a thread deleted while the click is checked is the same 404, with no turn and no slot held", async () => {
+    threads.set(THREAD_ID, THREAD);
+    threadTurns = [];
+    duringProbe = () => void threads.delete(THREAD_ID);
+    try {
+      const res = await post({ threadId: THREAD_ID, template: "bug", depth: "ingen" });
+      expect([res.status, await res.json()]).toEqual([404, await (await post({ threadId: THREAD_ID, template: "bug", depth: "ingen" })).json()]);
+    } finally {
+      duringProbe = () => {};
+    }
+    expect(threadTurns).toEqual([]);
+    threads.set(THREAD_ID, THREAD);
+    expect((await post({ threadId: THREAD_ID, template: "bug", depth: "ingen" })).status).toBe(200);
   });
 
   test("a second click on the same thread + template + depth is a 409, not a second turn", async () => {

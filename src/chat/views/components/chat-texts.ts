@@ -50,6 +50,11 @@ export const CHAT_TEXTS = {
   deleteThread: { en: "Delete thread", nb: "Slett samtalen" },
   deleteThreadNamed: { en: "Delete thread {0}", nb: "Slett samtalen {0}" },
   deleteThreadAsk: { en: 'Delete thread "{0}" and all its messages?', nb: "Vil du slette samtalen «{0}» og alle meldingene i den?" },
+  /** For the bot that writes Jira drafts (`deleteThreadQuestion`). */
+  deleteThreadAskDrafts: {
+    en: 'Delete thread "{0}", all its messages and the Jira drafts in it that are not saved?',
+    nb: "Vil du slette samtalen «{0}», alle meldingene i den og Jira-utkastene som ikke er lagret?",
+  },
   deleteFailed: { en: "Could not delete thread", nb: "Fikk ikke slettet samtalen. Prøv igjen." },
   closed: { en: "{0} (closed)", nb: "{0} (avsluttet)" },
   linkGone: {

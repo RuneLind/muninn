@@ -266,8 +266,10 @@ async function lookupOwner(kind: ResourceKind, id: string): Promise<ResourceOwne
  * in step with the join. Historical `notes` rows carry `thread_id = NULL` and so
  * resolve to a NULL owner — readable on a `local` instance, admin-only
  * otherwise, which is the same rule every other owner-less row follows. The
- * residual, stated rather than hidden: `jira_drafts.thread_id` has no FK, so a
- * DELETED thread orphans its drafts into that same NULL-owner class.
+ * residual, stated rather than hidden: deleting a thread takes its unsaved
+ * drafts with it (`cascadeDeleteThread`), but a SAVED one stays, and so does an
+ * unsaved one whose thread was deleted before that rule. With the thread gone,
+ * both fall into that same NULL-owner class.
  */
 export async function requireOwnedResource(
   c: Context,
@@ -289,7 +291,7 @@ export async function requireOwnedResource(
   });
 
   // `owner.userId != null` guards BOTH the log line and the audit call: a
-  // NULL-owner row (an orphaned jira_draft off a deleted thread, a watcher
+  // NULL-owner row (a jira_draft off a deleted thread, a watcher
   // trace) is owned by NOBODY, and a passthrough row whose whole purpose is
   // naming who was read cannot honestly say "owned by null". Without it the
   // non-null assertion on `owner.userId` below is also a lie.

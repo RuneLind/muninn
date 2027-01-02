@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
-import { ensureDefaultThread } from "./threads.ts";
+import { createThread, deleteThreadById, ensureDefaultThread } from "./threads.ts";
 import {
   createJiraDraft,
   failJiraDraft,
@@ -10,6 +10,7 @@ import {
   listJiraDrafts,
   saveJiraDraft,
   saveJiraDraftRetrieval,
+  setJiraDraftMessageId,
 } from "./jira-drafts.ts";
 
 /**
@@ -29,7 +30,7 @@ setupTestDb();
 describe("getJiraDraft — the thread join", () => {
   test("a thread-sourced draft carries its bot, thread name and thread OWNER", async () => {
     const threadId = await ensureDefaultThread("u-jira-1", "melosys");
-    const id = await createJiraDraft({
+    const id = (await createJiraDraft({
       botName: "melosys",
       template: "bug",
       depth: "skisse",
@@ -37,7 +38,7 @@ describe("getJiraDraft — the thread join", () => {
       extra: "",
       source: "thread",
       threadId,
-    });
+    }))!;
 
     const view = await getJiraDraft(id);
     expect(view).not.toBeNull();
@@ -62,6 +63,62 @@ describe("getJiraDraft — the thread join", () => {
     expect(view!.source).toBe("notes");
     expect(view!.threadId).toBeNull();
     expect(view!.threadUserId).toBeNull();
+  });
+});
+
+describe("a draft whose thread is deleted", () => {
+  const input = (threadId: string) => ({
+    botName: "bot1", template: "bug", depth: "skisse" as const, notes: "n", extra: "", source: "thread" as const, threadId,
+  });
+  const count = async () => (await getDb()`SELECT count(*)::int AS n FROM jira_drafts`)[0]!.n;
+
+  test("the writes of a turn that is still running change nothing, and do not throw", async () => {
+    const thread = await createThread("u1", "bot1", "work");
+    const id = (await createJiraDraft(input(thread.id)))!;
+    await deleteThreadById(thread.id);
+
+    await setJiraDraftMessageId(id, crypto.randomUUID());
+    await saveJiraDraftRetrieval(id, [], "answer", "q");
+    await finishJiraDraft(id, { markdown: "# Late", keyVerdicts: [], markdownFlags: [] });
+    await failJiraDraft(id, "late");
+    expect(await saveJiraDraft(id)).toBeNull();
+    expect(await count()).toBe(0);
+  });
+
+  test("none is made for a thread that is gone, also when the delete commits while the insert waits", async () => {
+    const thread = await createThread("u1", "bot1", "work");
+    let late!: Promise<string | null>;
+    await getDb().begin(async (tx) => {
+      await tx`DELETE FROM threads WHERE id = ${thread.id}`;
+      late = createJiraDraft(input(thread.id));
+      await Bun.sleep(100);
+    });
+    expect([await late, await createJiraDraft(input(thread.id))]).toEqual([null, null]);
+    expect(await count()).toBe(0);
+  });
+
+  test("an empty thread id is refused like any other that is no id, never stored as a draft without a thread", async () => {
+    for (const id of ["", "not-an-id"]) {
+      expect(await createJiraDraft(input(id)).catch((e: unknown) => String(e))).toContain("invalid input syntax for type uuid");
+    }
+    expect(await count()).toBe(0);
+  });
+
+  test("a draft and a message in the same thread do not wait for each other", async () => {
+    const thread = await createThread("u1", "bot1", "work");
+    let outcome = "";
+    let made!: Promise<unknown>;
+    await getDb().begin(async (tx) => {
+      // The message's foreign key holds its thread until this commits.
+      await tx`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES ('u1', 'bot1', 'user', 'm', ${thread.id})`;
+      made = createJiraDraft(input(thread.id)).then((id) => { outcome ||= id ? "made" : "refused"; });
+      for (let i = 0; i < 2000 && !outcome; i++) {
+        const [row] = await getDb()`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (row!.n > 0) outcome ||= "waits for the message";
+      }
+    });
+    await made;
+    expect(outcome).toBe("made");
   });
 });
 
@@ -227,10 +284,10 @@ describe("listJiraDrafts — the archive listing", () => {
 
   test("a thread row carries its thread name, joined at read time", async () => {
     const threadId = await ensureDefaultThread("u-jira-archive", "melosys");
-    const id = await createJiraDraft({
+    const id = (await createJiraDraft({
       botName: "melosys", template: "bug", depth: "skisse",
       notes: "fra samtale: main", extra: "", source: "thread", threadId,
-    });
+    }))!;
     await finishJiraDraft(id, { markdown: "# Fra samtalen", keyVerdicts: [], markdownFlags: [] });
     const row = ((await listJiraDrafts({ savedOnly: false, limit: 200 })).drafts).find((r) => r.draftId === id)!;
     expect(row.source).toBe("thread");

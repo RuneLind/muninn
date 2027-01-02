@@ -79,7 +79,7 @@ Each file exports functions for one table. Functions accept typed parameters and
 - "main" thread is auto-created and cannot be deleted
 - `switchThread()` deactivates current, activates target (transactional)
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
-- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state, which also refuses a message that arrives later for that thread (`ChatState.addMessage`, the one way into it after boot). Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
+- Cascade delete: memories -> messages -> activity copies -> unsaved Jira drafts -> thread (done manually, not via FK cascade). A draft goes whatever its status while `saved_at` is NULL; a saved one stays, without an owner. `createJiraDraft` inserts nothing for a thread that is gone. The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state, which also refuses a message that arrives later for that thread (`ChatState.addMessage`, the one way into it after boot). Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
 - A failed chat turn is a row with `source 'failure:<kind>'` holding the sentence the user was shown (`saveMessage({ failure })`). Lists for people show it; `getRecentMessages` and `countMessagesByRoleInWindow` leave it out unless asked (`includeFailures`). A new reader that feeds a model must leave it out too
 - `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. A turn path locks the thread `FOR KEY SHARE` first (`lockThreads` in `wiki-discuss-turns.ts`)
@@ -93,6 +93,7 @@ A transaction that locks rows in more than one of these tables, or several rows 
 3. `messages`, by `created_at, id`.
 4. What names a message: `memories`, `goals`, `message_feedback`, `answer_source_checks`, `done_alerts`. Only under its message's lock, so their own order does not matter.
 5. `activity_log`, by `created_at, id`.
+6. `jira_drafts`, by `created_at, id`. `createJiraDraft` locks the thread first; the other writers in `jira-drafts.ts` update one row by id and lock nothing else.
 
 ## Chat-text retention (chat-text-retention.ts)
 
@@ -131,7 +132,7 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | `research_citations.question`, no thread | asked on `/research` or a wiki's Ask; never deleted | no |
 | `activity_log`, type `error` | a connector error can quote model output | yes |
 | `activity_log`, type `system` | goal and task titles, a remembered summary | no |
-| `activity_log`, type `slack_channel_post` | the posted message; needs a Slack-type conversation, which the chat API lets any user open | yes |
+| `activity_log`, type `slack_channel_post` | the posted message; needs a Slack-type conversation, which the chat API opens for an administrator only | no |
 | the activity feed in memory | its last 500 events, message copies included, until a restart | yes |
 | Claude Code's session transcripts, `~/.claude/projects/` on the host | the whole prompt and answer. Written by every turn on `claude-sdk` or `claude-cli`, and by every Haiku call on the `cli` backend, the default for every connector but `copilot-sdk`. Nothing in muninn deletes them; Claude Code's own `cleanupPeriodDays` does | on such an instance |
 | `bots/<name>/reports/<userId>/` and `specs/<userId>/` | an analysis or a spec saved from the chat (`POST /chat/reports/…`, `/chat/specs/…`) | yes |

@@ -141,8 +141,9 @@ function renderBody(view: JiraPageView): { title: string; body: string } {
     body: `<div class="ja-mast">
       <h1>Jira-arkiv</h1>
       <p class="ja-sub">Utkastene som er skrevet i chatten — «🧾 Lag Jira-sak» på et svar kjører utkastet
-        som en tur i samtalen og leverer det som et kort der. Her ligger de etterpå: lagrede først,
-        hele historikken bak «Alle forsøk». Lesevisning — teksten redigeres i samtalen den kom fra.</p>
+        som en tur i samtalen og leverer det som et kort der. Her ligger de etterpå, lagrede først.
+        De andre forsøkene ligger bak «Alle forsøk», og slettes sammen med samtalen de kom fra.
+        Lesevisning — teksten redigeres i samtalen den kom fra.</p>
     </div>
     ${jiraArchiveListHtml(view.drafts, {
       savedOnly: view.savedOnly,

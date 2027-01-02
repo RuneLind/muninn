@@ -404,6 +404,11 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: `Invalid type. Must be one of: ${validTypes.join(", ")}` }, 400);
     }
 
+    // The chat page opens `web` only; the other types are an administrator's tool.
+    if (body.type !== "web" && sessionIdentity(c) && sessionRole(c) !== "admin") {
+      return c.json({ error: "Only an administrator can open a conversation of this type" }, 403);
+    }
+
     if (body.type === "slack_channel" && !body.channelName) {
       return c.json({ error: "channelName is required for slack_channel type" }, 400);
     }
@@ -594,7 +599,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     }
   });
 
-  // Delete a thread by ID (including messages and associated memories)
+  // Delete a thread by ID (including messages, associated memories and unsaved Jira drafts)
   app.delete("/threads/:id", async (c) => {
     const id = c.req.param("id");
     try {
