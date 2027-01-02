@@ -165,9 +165,11 @@ export interface ReadMemory {
   failures: Map<string, number>;
   /** What the log has been told already, until it is over. */
   told: Set<string>;
+  /** By collection, from its last listing that answered: how many are unread and were not tried either. */
+  untried: Map<string, number>;
 }
 
-export const newReadMemory = (): ReadMemory => ({ failures: new Map(), told: new Set() });
+export const newReadMemory = (): ReadMemory => ({ failures: new Map(), told: new Set(), untried: new Map() });
 
 function tellOnce(memory: ReadMemory, what: string, tell: () => void): void {
   if (memory.told.has(what)) return;
@@ -213,7 +215,7 @@ export interface ReadRun {
   removed: number;
   /** huginn gives no vectors now: no route, or a call past its time limit, which may still run there. */
   noVectors: boolean;
-  /** Summaries still to be read; null when this run did not look at all of them. */
+  /** Summaries still to be tried for the first time; null when no listing has answered yet, or this run looked at a few only. */
   left: number | null;
 }
 
@@ -267,7 +269,15 @@ export async function readSummaries(
   }
   // After the reading: the verdicts that rest on a moved summary follow it only to a row that is there.
   if (!opts.signal?.aborted) run.removed = await deleteSummaries(gone);
-  if (!only && listings.errors.length === 0) run.left = todo.length - run.read.length;
+  if (!only) {
+    for (const collection of Object.keys(listings.byCollection)) {
+      // What a failed listing left unread is still unread.
+      if (listings.errors.some((e) => e.collection === collection)) continue;
+      const isUntried = (d: ListedSummary) => d.collection === collection && !run.read.includes(keyOf(d)) && !memory.failures.has(keyOf(d));
+      memory.untried.set(collection, todo.filter(isUntried).length);
+    }
+    if (memory.untried.size > 0) run.left = [...memory.untried.values()].reduce((a, b) => a + b);
+  }
   if (run.stored > 0) memory.told.delete("route");
   if (run.stored || run.removed) {
     log.info("Summary points: {stored} stored, {removed} removed, {left} left for later", {

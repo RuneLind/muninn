@@ -8,9 +8,10 @@ import { summariesSavedBetween } from "../../db/summary-verdicts.ts";
 import type { HaikuResult } from "../../scheduler/executor.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import type { LoopTimers } from "../../utils/loop.ts";
+import { SUMMARY_SOURCES } from "../sources.ts";
 import { EMBED_MODEL } from "./embed-client.ts";
-import { startSummaryPointsJob, stopSummaryPointsJob } from "./job.ts";
-import { COMPARISONS_A_DAY, createSummaryJudge, judgeSummary, nextTryAt, UNREAD_MAX, type JudgeDeps } from "./judge.ts";
+import { createSummaryPointsJob, startSummaryPointsJob, stopSummaryPointsJob } from "./job.ts";
+import { COMPARISONS_A_DAY, createSummaryJudge, judgeSummary, nextTryAt, type JudgeDeps } from "./judge.ts";
 import type { ModelQuestion } from "./looks.ts";
 import { newReadMemory, readSummaries, type ReadDeps } from "./read.ts";
 
@@ -263,17 +264,22 @@ describe("whose turn it is", () => {
     expect(await row("a")).toMatchObject({ state: "waiting" });
   });
 
-  test("none while many summaries are unread, and a look at a few of them says nothing of that", async () => {
+  test("none while it waits, and each reason is a warning once a day", async () => {
     await save("new", "2026-12-20", ["ferns"]);
-    const { judge } = world();
-    expect(await judge(null)).toBeNull();
-    const told = await logs(async () => {
-      expect(await judge(UNREAD_MAX + 1)).toBeNull();
-      expect(await judge(UNREAD_MAX + 1)).toBeNull();
-      expect(await judge(null)).toBeNull();
-    });
-    expect(told).toEqual([`Summaries are not judged yet: ${UNREAD_MAX + 1} are still to be read`]);
-    expect(await judge(UNREAD_MAX)).toMatchObject({ outcome: "done" });
+    const { w, judge } = world();
+    const listing = "No summary is judged: huginn has listed none of the collections since the start";
+    const reading = (n: number) => `No summary is judged: ${n} are still to be read first`;
+    const turn = (unread: number | null, later = 0) => {
+      w.now += later;
+      return logs(async () => expect(await judge(unread)).toBeNull());
+    };
+    expect(await turn(null)).toEqual([listing]);
+    expect(await turn(null, 24 * HOUR - 1)).toEqual([]);
+    expect(await turn(null, 1)).toEqual([listing]);
+    expect(await turn(2)).toEqual([reading(2)]);
+    expect(await turn(1)).toEqual([]);
+    expect(await turn(null, 24 * HOUR)).toEqual([reading(1)]);
+    expect(await judge(0)).toMatchObject({ outcome: "done" });
   });
 
   test("a failed one is tried again after 10 minutes, an hour and two nights, five times in all", async () => {
@@ -350,6 +356,108 @@ test("a comparison is one trace with a span for each look, and failed when it fa
   });
   expect(first).toMatchObject({ name: "look-1", status: "ok", a: { model: "claude-haiku-5-5", calls: 1, points: 1, outputTokens: 10, connector: "claude-cli" } });
   expect(second).toMatchObject({ name: "look-2", status: "error", a: { model: "claude-sonnet-5-6", calls: 2, wrong: ["not-json", "not-json"] } });
+});
+
+describe("what it waits for, with the reader", () => {
+  const text = (words: string) => `${words} are said here in a line that is long enough`;
+  const LAST = SUMMARY_SOURCES.at(-1)!.collection;
+
+  /** `days` ago each document was saved; «ferns» are alike, all else stands across. */
+  function reader() {
+    const { w, deps, judge } = world();
+    const h = { down: new Set<string>(), listings: 0, left: null as number | null, docs: [] as { id: string; words: string | null; ago: number; collection: string }[] };
+    const all = SUMMARY_SOURCES.map((s) => s.collection);
+    const job = createSummaryPointsJob({
+      now: deps.now,
+      async list(names) {
+        h.listings++;
+        const of = (c: string) => h.docs.filter((d) => d.collection === c).map((d) => {
+          const day = new Date(NOW - d.ago * 24 * HOUR).toISOString().slice(0, 10);
+          return { id: d.id, url: `https://example.com/${d.id}`, date: day, modifiedTime: `${day}T10:00:00` };
+        });
+        return {
+          byCollection: Object.fromEntries(names.map((c) => [c, h.down.has(c) ? [] : of(c)])),
+          errors: names.filter((c) => h.down.has(c)).map((c) => ({ source: c, collection: c, error: "down" })),
+        };
+      },
+      readFile: async ({ docId }) => {
+        const words = h.docs.find((d) => d.id === docId)!.words;
+        return words && `- ${text(words)}\n`;
+      },
+      embed: async (texts) => texts.map((t) => Float32Array.from({ length: 768 }, (_, i) => (i === (t.startsWith("ferns") ? 0 : 1) ? 1 : 0))),
+    });
+    const put = (id: string, ago: number, words: string | null, collection = C) => void h.docs.push({ id, ago, words, collection });
+    /** What the loop does each minute, for `minutes`. Returns what was judged. */
+    const go = async (minutes: number) => {
+      const judged: string[] = [];
+      for (let i = 0; i < minutes; i++, w.now += MINUTE) {
+        const run = await job.tick();
+        if (run) h.left = run.left;
+        const c = await judge(run?.left ?? null);
+        if (c) judged.push(c.docId);
+      }
+      return judged;
+    };
+    return { w, h, all, job, put, go };
+  }
+
+  test("50 unread: the newest is judged only when the oldest is read too", async () => {
+    const { h, job, put, go } = reader();
+    put("new", 1, "ferns");
+    for (let i = 0; i < 48; i++) put(`between-${i}`, 10 + i, "stones");
+    put("old", 100, "ferns");
+    expect(await go(1)).toEqual([]);
+    expect(h.left).toBe(25);
+    job.stored(key("between-47")); // a look at one document says nothing of the rest
+    expect(await go(1)).toEqual([]);
+    expect(h.left).toBeNull();
+    expect(await go(58)).toEqual([]);
+    expect(await go(1)).toEqual(["new"]);
+    expect(await verdictsOf("new")).toEqual(["had"]);
+  });
+
+  test("files that can never be read hold nothing up once each was tried", async () => {
+    const { put, go } = reader();
+    put("new", 1, "ferns");
+    for (let i = 0; i < 30; i++) put(`never-${i}`, 10 + i, null);
+    expect(await go(60)).toEqual([]);
+    expect(await go(1)).toEqual(["new"]);
+  });
+
+  test("one listing that fails holds up nothing of the others", async () => {
+    const { h, put, go } = reader();
+    h.down.add(LAST);
+    put("new", 1, "ferns");
+    expect(await go(1)).toEqual(["new"]);
+  });
+
+  test("one that fails later, with some of it unread: they are waited for", async () => {
+    const { h, put, go } = reader();
+    put("new", 1, "ferns");
+    for (let i = 0; i < 26; i++) put(`old-${i}`, 10 + i, "ferns", LAST);
+    expect(await go(1)).toEqual([]);
+    h.down.add(LAST);
+    expect(await go(60)).toEqual([]);
+    h.down.clear();
+    expect(await go(60)).toEqual(["new"]);
+  });
+
+  test("huginn up after muninn: asked every five minutes until it has answered, then each hour", async () => {
+    const { h, all, put, go } = reader();
+    await save("read-before", "2026-12-19", ["ferns"]);
+    put("new", 1, "ferns");
+    for (const c of all) h.down.add(c);
+    expect(await go(7)).toEqual([]);
+    expect(h.listings).toBe(2);
+    h.down.delete(C); // one answer is enough
+    expect(await go(3)).toEqual([]);
+    expect(await go(1)).toEqual(["new"]);
+    expect(h.listings).toBe(3);
+    await go(59);
+    expect(h.listings).toBe(3);
+    await go(1);
+    expect(h.listings).toBe(4);
+  });
 });
 
 describe("in the job", () => {

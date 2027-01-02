@@ -40,8 +40,6 @@ const log = getLog("summaries", "compare");
 /** Summaries saved before this day are compared against, and never judged by the job. */
 export const JUDGE_SINCE = "2026-12-18";
 export const COMPARISONS_A_DAY = 60;
-/** With more summaries than this unread, «older» is not what it will be, and a verdict would stay wrong. */
-export const UNREAD_MAX = 25;
 /** The letters the first look can name: a to d. */
 const NEAREST = 4;
 const NEAREST_LIMIT_MS = 120_000;
@@ -197,28 +195,33 @@ function openRun(summary: SummaryToJudge, botName = "") {
   };
 }
 
-/** One turn of the job: at most one summary, so that new saves are read between two of them. */
+/**
+ * One turn of the job: at most one summary, so that new saves are read between two of them, and none
+ * while older ones are still to be read: a finished comparison is not made again.
+ * `unread`: `ReadRun.left`, or null when there is nothing new to say of it.
+ */
 export function createSummaryJudge(deps: JudgeDeps): (unread: number | null, signal?: AbortSignal) => Promise<Comparison | null> {
-  let unreadBefore = Infinity;
-  let toldOfWait = false;
-  let toldOfLimit = -Infinity;
-  return async (unread, signal) => {
-    unreadBefore = unread ?? unreadBefore;
-    if (unreadBefore > UNREAD_MAX) {
-      if (!toldOfWait && unread !== null) log.info("Summaries are not judged yet: {unread} are still to be read", { unread });
-      toldOfWait ||= unread !== null;
-      return null;
+  let lastUnread: number | null = null;
+  const told = new Map<string, number>();
+  const standsStill = (why: "unlisted" | "unread" | "limit", tell: () => void): null => {
+    const now = deps.now();
+    if (now - (told.get(why) ?? -Infinity) >= DAY_MS) {
+      told.set(why, now);
+      tell();
     }
-    toldOfWait = false;
+    return null;
+  };
+  return async (unread, signal) => {
+    lastUnread = unread ?? lastUnread;
+    if (lastUnread === null) return standsStill("unlisted", () => log.warn("No summary is judged: huginn has listed none of the collections since the start"));
+    if (lastUnread > 0) return standsStill("unread", () => log.warn("No summary is judged: {unread} are still to be read first", { unread: lastUnread }));
     const now = deps.now();
     const key = await nextSummaryToJudge({ since: JUDGE_SINCE, model: EMBED_MODEL, now });
     if (!key || signal?.aborted) return null;
     if ((await countComparisonTries(now - DAY_MS)) >= COMPARISONS_A_DAY) {
-      if (now - toldOfLimit >= DAY_MS) {
-        toldOfLimit = now;
-        log.warn("{limit} summaries were judged in 24 hours, which is the limit: the rest wait", { limit: COMPARISONS_A_DAY });
-      }
-      return null;
+      return standsStill("limit", () =>
+        log.warn("{limit} summaries were judged in 24 hours, which is the limit: the rest wait", { limit: COMPARISONS_A_DAY }),
+      );
     }
     await noteComparisonTry(key, now, now - DAY_MS);
     try {

@@ -16,13 +16,15 @@ const log = getLog("summaries", "compare");
 
 const MINUTE_MS = 60_000;
 const FULL_RUN_EVERY_MS = 60 * MINUTE_MS;
+/** Until one listing has answered: muninn may start before huginn does. */
+const FIRST_RUN_EVERY_MS = 5 * MINUTE_MS;
 /** huginn lists a stored document only once it has indexed it. */
 const LOOK_FOR_MS = 15 * MINUTE_MS;
 const DOCUMENTS_PER_RUN = 25;
 const STOP_WAIT_MS = 10_000;
 
 export interface SummaryPointsJob {
-  /** What the loop does each minute: a full run once an hour, else a look for what was just stored, else nothing. */
+  /** What the loop does each minute: a full run once an hour (every five minutes until huginn has answered), else a look for what was just stored, else nothing. */
   tick(signal?: AbortSignal): Promise<ReadRun | null>;
   /** huginn confirmed a write of this document. */
   stored(key: SummaryDocKey): void;
@@ -37,7 +39,7 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
     async tick(signal) {
       const start = deps.now();
       for (const [key, w] of waiting) if (start - w.since > LOOK_FOR_MS) waiting.delete(key);
-      const full = start - lastFullRun >= FULL_RUN_EVERY_MS;
+      const full = start - lastFullRun >= (memory.untried.size > 0 ? FULL_RUN_EVERY_MS : FIRST_RUN_EVERY_MS);
       if (!full && waiting.size === 0) return null;
       if (full) lastFullRun = start;
       let run: ReadRun;
