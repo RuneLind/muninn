@@ -47,6 +47,19 @@ export async function getBotDefaultUser(botName: string): Promise<string | null>
   return pinnedLocalUserId();
 }
 
+/** `getBotDefaultUser` and the time zone of that user's settings, in one query. */
+export async function getBotOwner(botName: string): Promise<{ userId: string | null; timeZone: string }> {
+  const sql = getDb();
+  const [row] = await sql`
+    SELECT owner.user_id, s.timezone
+    FROM (SELECT COALESCE(
+      (SELECT NULLIF(user_id, '') FROM bot_default_user WHERE bot_name = ${botName}), ${pinnedLocalUserId()}::text
+    ) AS user_id) owner
+    LEFT JOIN user_settings s ON s.user_id = owner.user_id
+  `;
+  return { userId: row!.user_id, timeZone: row!.timezone ?? "Europe/Oslo" };
+}
+
 export async function setBotDefaultUser(botName: string, userId: string): Promise<void> {
   const sql = getDb();
   await sql`

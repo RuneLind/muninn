@@ -8,14 +8,16 @@ import * as embeddings from "../ai/embeddings.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
 import { discoverAllBots } from "../bots/config.ts";
 import type { Config } from "../config.ts";
-import { setBotDefaultUser } from "../db/chat-preferences.ts";
-import { getDb } from "../db/client.ts";
+import { getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
+import * as client from "../db/client.ts";
 import { saveMessage } from "../db/messages.ts";
 import { _resetSnapshotForTests } from "../db/role-overrides.ts";
 import { saveSpan, updateSpan } from "../db/traces.ts";
-import { saveWatcher } from "../db/watchers.ts";
+import { getUserSettings } from "../db/user-settings.ts";
+import { getAllWatchers, saveWatcher } from "../db/watchers.ts";
 import { insertWikiProposal, type InsertWikiProposalParams } from "../db/wiki-proposals.ts";
 import { makeMessage, makeWatcher } from "../test/fixtures.ts";
+import { holdLock, within } from "../test/held-lock.ts";
 import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -32,6 +34,7 @@ import { __setBotsForTest } from "./routes/wiki-gardener-routes.ts";
 import { renderNav } from "./views/shared-styles.ts";
 
 setupTestDb();
+const { getDb } = client;
 
 let bots: string;
 const wikis = testTempDirSync(path.join(tmpdir(), "muninn-day-wikis-"));
@@ -396,6 +399,63 @@ describe("the real sources", () => {
     await setBotDefaultUser("harbour", "u1");
     await getDb()`INSERT INTO user_settings (user_id, timezone) VALUES ('u1', 'Pacific/Auckland')`;
     expect(await daySources.owner("harbour")).toEqual({ userId: "u1", timeZone: "Pacific/Auckland" });
+  });
+  test("the owner is one query, with what the two queries for the user and for their settings give", async () => {
+    await getDb()`INSERT INTO user_settings (user_id, timezone) VALUES ('u1', 'Pacific/Auckland'), ('u2', 'Harbour/Quay'), ('u3', ''), ('', 'Asia/Kolkata')`;
+    const got: unknown[] = [];
+    for (const pinnedUserId of [null, "u1", "nobody"]) {
+      __setAuthPolicyForTest({ authenticating: pinnedUserId !== null, mode: pinnedUserId === null ? "off" : "local", pinnedUserId });
+      for (const stored of [null, "u1", "u2", "u3", "u4", ""]) {
+        await getDb()`DELETE FROM bot_default_user`;
+        await setBotDefaultUser("meadow", "u1");
+        if (stored !== null) await setBotDefaultUser("harbour", stored);
+        const userId = await getBotDefaultUser("harbour");
+        const two = { userId, timeZone: userId === null ? "Europe/Oslo" : (await getUserSettings(userId)).timezone };
+        const queries = spyOn(client, "getDb");
+        const owner = await daySources.owner("harbour");
+        const asked = queries.mock.calls.length;
+        queries.mockRestore();
+        expect([pinnedUserId, stored, asked, owner]).toEqual([pinnedUserId, stored, 1, two]);
+        got.push(Object.values(owner).join(" "));
+      }
+    }
+    expect(got.slice(0, 7)).toEqual([" Europe/Oslo", "u1 Pacific/Auckland", "u2 Harbour/Quay", "u3 ", "u4 Europe/Oslo", " Europe/Oslo", "u1 Pacific/Auckland"]);
+  });
+  test("two tables that do not answer cost neither the saves nor the mails, at the first load and at one beside it", async () => {
+    await setBotDefaultUser("harbour", "u1");
+    await seed("harbour", "2026-06-09");
+    const FIRST = ["saves", "alerts", "sentAtOnce", "doneAlerts"] as const;
+    const load = () => {
+      const counting = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()] as const;
+      const real: days.DaySources = {
+        ...daySources, shelf: async () => null,
+        failedRuns: () => (counting[0].resolve(null), daySources.failedRuns()),
+        lateWatchers: async () => (counting[1].resolve(null), (await getAllWatchers()).length),
+        drafts: (bot) => { const answer = daySources.drafts(bot); counting[2].resolve(answer); return answer; },
+      };
+      const answers = FIRST.map(() => Promise.withResolvers<unknown>());
+      const sources = { ...real, ...Object.fromEntries(FIRST.map((name, i) => [name, (...args: unknown[]) => {
+        const answer = (real[name] as (...args: unknown[]) => Promise<unknown>)(...args);
+        answers[i]!.resolve(answer);
+        return answer;
+      }])) };
+      const page = days.assembleDay({ bot: { name: "harbour", wikiDir: path.join(wikis, "harbour") }, collection: null, now: Date.parse("2026-06-10T12:00:00Z"), newsDays: 90 }, sources);
+      return { page, onlyTheTwoHang: Promise.all(counting.map((c) => c.promise)), answered: async () => (await Promise.all(answers.map(async ({ promise }, i) => ((await within(promise, 1_000)).state === "resolved" ? [] : [FIRST[i]!])))).flat() };
+    };
+    // Only when all five connections are open does a new query go behind one that hangs.
+    await Promise.all(Array.from({ length: 5 }, () => getDb()`SELECT pg_sleep(0.05)`));
+    const lock = await holdLock("traces, watchers");
+    const loads = [load()];
+    try {
+      // Named are those that had no answer after a second.
+      expect(await loads[0]!.answered()).toEqual([]);
+      await loads[0]!.onlyTheTwoHang;
+      loads.push(load());
+      expect(await loads[1]!.answered()).toEqual([]);
+    } finally {
+      await lock.release();
+      for (const { page } of loads) expect(await page).toMatchObject({ saves: { also: [{}] }, failedRuns: 0, lateWatchers: 0, alerts: { heldUnread: false, sentUnread: false, doneUnread: false } });
+    }
   });
   test("drafts are those that wait, not the pages", async () => {
     await seed("harbour", "2026-06-09", { status: "applied" });

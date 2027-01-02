@@ -602,7 +602,7 @@ describe("a source that fails costs its own part", () => {
     const real = world(w)[name] as (...args: unknown[]) => unknown;
     return { ...w, [name]: async (...args: unknown[]) => after(ms, await real(...args)) };
   };
-  const ends = { owner: 3_500, page: 5_000, slides: 5_000 } as Record<string, number>;
+  const ends = { owner: 3_500, page: 5_000, slides: 5_000, drafts: 5_000, failedRuns: 5_000, lateWatchers: 5_000 } as Record<string, number>;
 
   test.each(cases)("%s, which never answers: the page goes on without it, and the log says so", async (source, gone) => {
     const log = await loggedOn("default", async () => {
@@ -615,7 +615,7 @@ describe("a source that fails costs its own part", () => {
     const all = Object.fromEntries(["owner", "saves", "alerts", "sentAtOnce", "doneAlerts", "drafts", "failedRuns", "lateWatchers", "themeMap", "page", "slides", "embed"].map((k) => [k, never]));
     for (const wanted of [undefined, "2026-06-10"]) {
       const got = await timed(all, { wanted });
-      expect(got.ms).toBe(4_500);
+      expect(got.ms).toBe(5_000);
       expect(unread(got.day)).toHaveLength(8);
     }
     // The database answers, and the disk and the model do not.
@@ -639,9 +639,42 @@ describe("a source that fails costs its own part", () => {
       }
     });
   });
-  test("one that takes four seconds is not lost to an owner that takes three", async () => {
-    for (const name of ["drafts", "failedRuns", "lateWatchers"] as const) expect(unread((await timed(slow(slow(full, name, 4_000), "owner", 3_000))).day)).toEqual([]);
-    expect(unread((await timed(slow(slow(full, "alerts", 900), "owner", 3_500 - 50))).day)).toEqual([]);
+  const ALERTS = ["alerts", "sentAtOnce", "doneAlerts"] as const;
+  const COUNTS = ["drafts", "failedRuns", "lateWatchers"] as const;
+  test("the saves and the mails are asked for before the counts, and what is late holds up the rest only for a time", async () => {
+    /** When each was asked for, in ms, when all take 100 but for `late`, which never answer. */
+    const asked = async (late: readonly string[]) => {
+      const at: [string, number][] = [];
+      const w = Object.fromEntries((["owner", "saves", ...ALERTS, ...COUNTS] as const).map((name) => [name, async (...args: unknown[]) => {
+        at.push([name, performance.now()]);
+        return late.includes(name) ? never() : after(100, await (world(full)[name] as (...args: unknown[]) => unknown)(...args));
+      }]));
+      const lost = unread((await timed(w)).day);
+      return { ...Object.fromEntries(at.map(([name, ms]) => [name, Math.round(ms - at[0]![1])])), lost };
+    };
+    const from = (alerts: number, counts: number) => ({ owner: 0, saves: 0, ...Object.fromEntries([...ALERTS.map((name) => [name, alerts]), ...COUNTS.map((name) => [name, counts])]) });
+    expect(await asked([])).toEqual({ ...from(100, 200), lost: [] });
+    expect(await asked(["saves"])).toEqual({ ...from(2_000, 4_000), lost: ["saves"] });
+    expect(await asked(["doneAlerts"])).toEqual({ ...from(100, 4_000), lost: ["doneUnread"] });
+  });
+  test("the held alerts, those sent at once and the marks can be slow at the same time", async () => {
+    const got = await timed(ALERTS.reduce((w, name) => slow(w, name, 3_000), full));
+    expect([got.ms, unread(got.day)]).toEqual([3_000, []]);
+  });
+  test("the owner and the saves can be slow at the same time, and the saves are those of the day in the owner's time zone", async () => {
+    const zones = [["Pacific/Kiritimati", "+14:00", "2026-06-10T00:30"], ["Etc/GMT+12", "-12:00", "2026-06-10T23:30"]] as const;
+    for (const [timeZone, offset, now] of zones) {
+      const at = (name: string, time: string) => saved(name, { addedAt: oslo(time, offset) });
+      const names = ["Old", "Before", "First", "Last"];
+      const w: World = {
+        owner: async () => ({ userId: "u1", timeZone }), pages: Object.assign({}, ...names.map((n) => page(n))),
+        rows: [at("Old", "2026-05-20T00:01"), at("Before", "2026-06-08T23:59"), at("First", "2026-06-09T00:01"), at("Last", "2026-06-09T23:59"), at("New", "2026-06-10T00:01")],
+      };
+      for (const [wanted, shown] of [[undefined, ["First", "Last"]], ["2026-06-09", ["First", "Last"]], ["2026-06-08", ["Before"]], ["2026-05-20", ["Old"]], ["2099-01-01", ["New as it was called"]]] as const) {
+        const { saves } = (await timed(slow(slow(w, "owner", 3_000), "saves", 3_000), { wanted, now: oslo(now, offset) })).day;
+        expect([timeZone, wanted, saves && [saves.lead, ...saves.also].flatMap((s) => s?.title ?? []).sort()]).toEqual([timeZone, wanted, [...shown]]);
+      }
+    }
   });
   test("the page from the shelf has what is left of the five seconds, and half a second when nothing is", async () => {
     const found = { relPath: "sources/Old.md", url: "https://example.com/old", saved: "2026-02-01", because: null, page: { text: "Old.", slide: null, title: "Old" } };

@@ -8,12 +8,11 @@
 import { basename, extname, join } from "node:path";
 import { generateEmbedding } from "../ai/embeddings.ts";
 import type { BotConfig } from "../bots/config.ts";
-import { getBotDefaultUser } from "../db/chat-preferences.ts";
+import { getBotOwner } from "../db/chat-preferences.ts";
 import { listDoneAlerts, type AlertRef } from "../db/done-alerts.ts";
 import { listAlertsQueued, type QueuedAlert } from "../db/held-alerts.ts";
 import { listAlertsSentAtOnce, type SentAlerts } from "../db/messages.ts";
 import { countFailedRuns } from "../db/traces.ts";
-import { getUserSettings } from "../db/user-settings.ts";
 import { listDraftPathsInReview, listSourcePagesAdded, type AddedSourcePage } from "../db/wiki-proposals.ts";
 import { isCalendarDay } from "../format/calendar-day.ts";
 import { plainText } from "../format/claims.ts";
@@ -52,8 +51,12 @@ const TOLD_DAYS = 7;
 /**
  * When each step gives up, in ms from when the page was asked for. Each ends before the next, so a source that
  * never answers leaves time for what needs its answer: one second for the reads, a quarter for the files.
+ * A read that hangs keeps its connection, and the pool has five. So the alerts are asked for when the saves have
+ * answered, and the counts when the alerts have, or at the time set here when those are late.
  */
 const OWNER_END_MS = 3_500;
+const ALERTS_START_MS = 2_000;
+const COUNTS_START_MS = 4_000;
 const READS_END_MS = 4_500;
 const TODAYS_FILES_END_MS = 4_750;
 const PAGE_END_MS = 5_000;
@@ -223,10 +226,7 @@ export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
 }
 
 export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
-  owner: async (botName) => {
-    const userId = await getBotDefaultUser(botName);
-    return { userId, timeZone: userId === null ? "Europe/Oslo" : (await getUserSettings(userId)).timezone };
-  },
+  owner: getBotOwner,
   saves: (botName, from, to) => listSourcePagesAdded(botName, from, to, "saved"),
   page: readPage,
   slides: loadSlideText,
@@ -259,6 +259,8 @@ export interface DayRequest {
 export async function assembleDay({ bot, collection, wanted, now, newsDays }: DayRequest, sources: DaySources): Promise<Day> {
   const begun = performance.now();
   const left = (end: number) => Math.max(0, begun + end - performance.now());
+  /** When all of `reads` have answered, and at `end` at the latest. */
+  const behind = (reads: Promise<unknown>[], end: number) => inTime(Promise.all(reads), left(end)).then(() => {}, () => {});
   /** Null when `read` fails or has not answered at `end`. */
   const part = async <T>(name: string, read: () => Promise<T>, end = READS_END_MS): Promise<T | null> => {
     try {
@@ -269,11 +271,12 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     }
   };
 
-  // These need neither the owner nor the day, so nothing that is slow before them takes of their time.
-  const draftsRead = part("drafts", () => sources.drafts(bot.name));
-  const failedRunsRead = part("failed runs", sources.failedRuns);
-  const lateWatchersRead = part("watchers", sources.lateWatchers);
+  // `Date.UTC` reads a year under 100 as 19xx.
+  const wantedDay = wanted && isCalendarDay(wanted) && wanted >= "1000" ? wanted : null;
   const mapRead = part("theme map", () => sources.themeMap(bot.wikiDir));
+  // The saves do not wait for the owner's time zone: three days to each side hold the day shown in every zone.
+  const near = wantedDay === null ? now : Math.min(Date.parse(wantedDay), now);
+  const savedRead = part("saves", () => sources.saves(bot.name, near - 3 * DAY_MS, near + 3 * DAY_MS));
 
   const owner = await part("owner", () => sources.owner(bot.name), OWNER_END_MS);
   const timeZone = knownTimeZone(owner?.timeZone ?? "");
@@ -285,20 +288,26 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     return (at: number) => at >= from && at < to;
   };
 
-  // `Date.UTC` reads a year under 100 as 19xx.
-  const asked = wanted && isCalendarDay(wanted) && wanted >= "1000" ? (wanted > today ? today : wanted) : null;
+  const asked = wantedDay !== null && wantedDay > today ? today : wantedDay;
   // With no day asked for it is today or yesterday. Both are read at once, so the choice costs no second wait.
   const first = asked ?? yesterday;
   const from = startOf(first);
   const to = startOf(addDays(asked ?? today, 1));
   // Without an owner nothing says whose alerts these are, and nobody is shown another person's mails.
   const userId = owner?.userId ?? null;
-  const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : part(name, () => read(userId)));
+  const alertsTurn = behind([savedRead], ALERTS_START_MS);
+  const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : alertsTurn.then(() => part(name, () => read(userId))));
   const heldRead = ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOf(addDays(first, -TOLD_DAYS)), to));
   const sentRead = ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to));
   // Unread, it hides nothing: a mail that is back is better than one that is lost.
   const doneRead = ofOwner("done alerts", (id) => sources.doneAlerts(bot.name, id, from, to));
-  const saved = await part("saves", () => sources.saves(bot.name, from, to));
+  const countsTurn = behind([savedRead, heldRead, sentRead, doneRead], COUNTS_START_MS);
+  const count = <T>(name: string, read: () => Promise<T>) => countsTurn.then(() => part(name, read, PAGE_END_MS));
+  // How things are now, so nothing for an older day.
+  const draftsRead = first >= yesterday ? count("drafts", () => sources.drafts(bot.name)) : [];
+  const failedRunsRead = count("failed runs", sources.failedRuns);
+  const lateWatchersRead = count("watchers", sources.lateWatchers);
+  const saved = await savedRead;
 
   const savesOf = async (day: string, end: number) => {
     if (!saved) return null;
@@ -331,10 +340,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   const [saves, news, held, sent, done, drafts, failedRuns, lateWatchers, map] = await Promise.all([
     day === today && todays ? todays : savesOf(day, PAGE_END_MS),
     heldRead.then((held) => held && newsOf(held)),
-    heldRead, sentRead, doneRead,
-    // How things are now, so nothing for an older day.
-    day >= yesterday ? draftsRead : [],
-    failedRunsRead, lateWatchersRead,
+    heldRead, sentRead, doneRead, draftsRead, failedRunsRead, lateWatchersRead,
     mapRead.then((map) => map && part("theme map", async () => {
       const pages = sources.lastIndex(bot.wikiDir);
       // Read before the map was made, it lacks pages the map counts.
