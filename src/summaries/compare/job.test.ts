@@ -1,0 +1,414 @@
+/** The job on a made-up huginn, a made-up embedder and a clock that is moved by hand. */
+import { afterEach, describe, expect, test } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
+import { KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
+import { getDb } from "../../db/client.ts";
+import { setupTestDb } from "../../test/setup-db.ts";
+import type { LoopTimers } from "../../utils/loop.ts";
+import { notifySummaryDocumentDeleted } from "../document-deleted.ts";
+import { notifySummaryDocumentStored } from "../document-stored.ts";
+import type { ListedCollectionDoc } from "../list-collections.ts";
+import { SUMMARY_SOURCES } from "../sources.ts";
+import { EMBED_MODEL, EmbedRouteMissing } from "./embed-client.ts";
+import { createSummaryPointsJob, startSummaryPointsJob, stopSummaryPointsJob } from "./job.ts";
+import type { ReadDeps } from "./read.ts";
+
+setupTestDb();
+
+const MINUTE = 60_000;
+const START = new Date("2026-10-10T12:00:00").getTime();
+const YT = "youtube-summaries";
+const point = (words: string) => `- ${words} is said here in a line that is long enough\n`;
+
+/** huginn and the clock as a test sets them. `files` is the disk, `index` what the listing shows. */
+function world() {
+  const files = new Map<string, string>();
+  const index = new Map<string, ListedCollectionDoc[]>(SUMMARY_SOURCES.map((s) => [s.collection, []]));
+  const w = {
+    now: START,
+    files,
+    index,
+    listed: [] as string[][],
+    readFiles: [] as string[],
+    embedded: [] as string[][],
+    failing: new Set<string>(),
+    embedError: null as Error | null,
+    write(id: string, body: string, collection = YT) {
+      files.set(`${collection}/${id}`, `---\ndate: "2026-10-10"\nauthor: "Someone"\n---\n\n${body}`);
+    },
+    list(id: string, modifiedTime = "2026-10-10T11:00:00", collection = YT) {
+      const docs = index.get(collection)!.filter((d) => d.id !== id);
+      index.set(collection, [...docs, { id, modifiedTime, date: "2026-10-10", url: `https://example.com/${id}` }]);
+    },
+    add(id: string, body: string, modifiedTime?: string, collection = YT) {
+      w.write(id, body, collection);
+      w.list(id, modifiedTime, collection);
+    },
+  };
+  const deps: ReadDeps = {
+    now: () => w.now,
+    async list(collections) {
+      w.listed.push(collections);
+      return {
+        byCollection: Object.fromEntries(collections.map((c) => [c, w.failing.has(c) ? [] : index.get(c)!])),
+        errors: collections.filter((c) => w.failing.has(c)).map((c) => ({ source: c, collection: c, error: "down" })),
+      };
+    },
+    async readFile({ collection, docId }) {
+      w.readFiles.push(docId);
+      return files.get(`${collection}/${docId}`) ?? null;
+    },
+    async embed(texts) {
+      w.embedded.push(texts);
+      if (w.embedError) throw w.embedError;
+      if (texts.some((t) => t.startsWith("poison"))) throw new Error("no vectors for this one");
+      return texts.map(() => Float32Array.from({ length: 768 }, (_, i) => (i === 0 ? 1 : 0)));
+    },
+  };
+  return { w, deps, job: createSummaryPointsJob(deps) };
+}
+
+const stored = async () =>
+  (await getDb()`SELECT doc_id, point_count FROM summary_compares ORDER BY doc_id`).map((r) => `${r.doc_id}:${r.point_count}`);
+
+async function logs(run: () => Promise<unknown>): Promise<string[]> {
+  const records: LogRecord[] = [];
+  await configure({
+    reset: true,
+    sinks: { memory: (r) => void records.push(r) },
+    loggers: [{ category: ["muninn"], sinks: ["memory"], lowestLevel: "info" }, { category: ["logtape", "meta"], lowestLevel: "error" }],
+  });
+  try {
+    await run();
+  } finally {
+    await reset();
+  }
+  return records.map((r) => r.message.join(""));
+}
+
+describe("reading", () => {
+  test("stores each document's points once, with what huginn says of it", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one") + point("two"));
+    w.add("b.md", "too short");
+    await job.tick();
+    expect(await stored()).toEqual(["a.md:2", "b.md:0"]);
+    expect(w.embedded).toHaveLength(1);
+    const [row] = await getDb()`SELECT author, model, saved_at, copy_key FROM summary_compares WHERE doc_id = 'a.md'`;
+    expect(row).toEqual({ author: "Someone", model: EMBED_MODEL, saved_at: new Date("2026-10-10T11:00:00"), copy_key: "https://example.com/a.md" });
+
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(w.readFiles).toHaveLength(2);
+  });
+
+  test("written again with the same points: the rows stay, and no vector is asked for", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one"));
+    await job.tick();
+    const rows = () => getDb()`SELECT p.xmin::text, c.saved_at FROM summary_points p JOIN summary_compares c USING (doc_id)`;
+    const before = [...(await rows())];
+    w.add("a.md", `A line too short\n\n${point("one")}`, "2026-10-12T09:00:00");
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect([...(await rows())]).toEqual(before);
+    expect(w.embedded).toHaveLength(1);
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(w.readFiles).toHaveLength(2);
+  });
+
+  test("written again with other points: they are replaced, and when it was saved is not", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one") + point("two"));
+    await job.tick();
+    w.add("a.md", point("three"), "2026-10-12T09:00:00");
+    w.now += 60 * MINUTE;
+    await job.tick();
+    const [row] = await getDb()`SELECT text, saved_at FROM summary_points JOIN summary_compares USING (doc_id)`;
+    expect(row!.text).toStartWith("three");
+    expect(row!.saved_at).toEqual(new Date("2026-10-10T11:00:00"));
+  });
+
+  test("another model's vectors are made again", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one"));
+    await job.tick();
+    await getDb()`UPDATE summary_compares SET model = 'an older one'`;
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(w.embedded).toHaveLength(2);
+    expect((await getDb()`SELECT model FROM summary_compares`)[0]!.model).toBe(EMBED_MODEL);
+  });
+
+  test("a document that fails stops no other, and is tried again", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("poison"));
+    w.list("b.md");
+    w.add("c.md", point("one"));
+    const said = await logs(() => job.tick());
+    expect(await stored()).toEqual(["c.md:1"]);
+    expect(said.filter((l) => l.includes("2 documents could not be read"))).toHaveLength(1);
+    w.add("a.md", point("better"));
+    w.add("b.md", point("there now"));
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(await stored()).toEqual(["a.md:1", "b.md:1", "c.md:1"]);
+  });
+
+  test("at most 25 in one run, and what failed before does not hold the others back", async () => {
+    const { w, job } = world();
+    for (let i = 0; i < 25; i++) w.add(`bad-${i}.md`, point("poison"));
+    for (let i = 0; i < 5; i++) w.add(`good-${i}.md`, point("one"));
+    await job.tick();
+    expect(w.readFiles).toHaveLength(25);
+    expect(await stored()).toEqual([]);
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(w.readFiles).toHaveLength(50);
+    expect(await stored()).toHaveLength(5);
+  });
+
+  test("a huginn without the route: said once, nothing stored, and the next hour tries again", async () => {
+    const { w, job } = world();
+    for (const id of ["a.md", "b.md"]) w.add(id, point("one"));
+    w.embedError = new EmbedRouteMissing();
+    const said = await logs(async () => {
+      await job.tick();
+      w.now += 60 * MINUTE;
+      await job.tick();
+    });
+    expect(said).toEqual(["Summary points wait: this huginn has no /api/embed"]);
+    expect(w.embedded).toHaveLength(2);
+    w.embedError = null;
+    w.now += 60 * MINUTE;
+    await job.tick();
+    expect(await stored()).toHaveLength(2);
+  });
+
+  test("a stop ends the run between two documents", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one"));
+    await job.tick(AbortSignal.abort());
+    expect(w.readFiles).toEqual([]);
+  });
+});
+
+describe("removing", () => {
+  async function filled(count: number) {
+    const made = world();
+    await getDb()`
+      INSERT INTO summary_compares (collection, doc_id, saved_at, modified_time, points_hash, point_count, model)
+      SELECT ${YT}, i || '.md', now(), '2026-10-10T11:00:00', '', 0, ${EMBED_MODEL} FROM generate_series(1, ${count}) i`;
+    for (let i = 1; i <= count; i++) made.w.list(`${i}.md`);
+    return made;
+  }
+  const keep = (w: ReturnType<typeof world>["w"], n: number) => w.index.set(YT, w.index.get(YT)!.slice(0, n));
+  const left = async () => (await stored()).length;
+
+  test("a document huginn no longer lists goes", async () => {
+    const { w, job } = await filled(3);
+    keep(w, 2);
+    await job.tick();
+    expect(await stored()).toEqual(["1.md:0", "2.md:0"]);
+  });
+
+  for (const [name, break_] of [
+    ["failed", (w) => w.failing.add(YT)],
+    ["is empty", (w) => keep(w, 0)],
+  ] as [string, (w: ReturnType<typeof world>["w"]) => void][]) {
+    test(`a listing that ${name} removes nothing, and it is said once`, async () => {
+      const { w, job } = await filled(3);
+      break_(w);
+      const said = await logs(async () => {
+        for (let i = 0; i < 2; i++, w.now += 60 * MINUTE) await job.tick();
+      });
+      expect(await left()).toBe(3);
+      expect(said.filter((l) => l.includes("nothing is removed from"))).toEqual([expect.stringContaining(`listing ${name}`)]);
+    });
+  }
+
+  for (const [known, gone, removed] of [
+    [100, 20, true], // 20 %, but only 20 documents
+    [100, 21, false],
+    [1050, 21, true], // 21 documents, but exactly 2 %
+    [1049, 21, false],
+  ] as const) {
+    test(`${gone} of ${known} gone at once: ${removed ? "removed" : "not believed"}`, async () => {
+      const { w, job } = await filled(known);
+      keep(w, known - gone);
+      await job.tick();
+      expect(await left()).toBe(removed ? known - gone : known);
+    });
+  }
+
+  test("one collection in doubt does not hold back another", async () => {
+    const { w, job } = await filled(3);
+    await getDb()`
+      INSERT INTO summary_compares (collection, doc_id, saved_at, modified_time, points_hash, point_count, model)
+      VALUES ('x-articles', 'gone.md', now(), '', '', 0, ''), ('x-articles', 'here.md', now(), '2026-10-10T11:00:00', '', 0, ${EMBED_MODEL})`;
+    w.list("here.md", undefined, "x-articles");
+    w.failing.add(YT);
+    await job.tick();
+    expect(await stored()).toEqual(["1.md:0", "2.md:0", "3.md:0", "here.md:0"]);
+  });
+});
+
+describe("told that something was stored", () => {
+  async function afterFirstRun() {
+    const made = world();
+    await made.job.tick();
+    made.w.listed.length = 0;
+    return made;
+  }
+
+  test("nothing is stored: no look before the hour is over", async () => {
+    const { w, job } = await afterFirstRun();
+    w.now += 59 * MINUTE;
+    await job.tick();
+    expect(w.listed).toEqual([]);
+    w.now += MINUTE;
+    await job.tick();
+    expect(w.listed).toHaveLength(1);
+  });
+
+  test("it looks each minute until huginn lists the document, in its collection only", async () => {
+    const { w, job } = await afterFirstRun();
+    w.write("a.md", point("one"));
+    job.stored({ collection: YT, docId: "a.md" });
+    for (let i = 0; i < 3; i++) {
+      w.now += MINUTE;
+      await job.tick();
+    }
+    expect(w.listed).toEqual([[YT], [YT], [YT]]);
+    expect(await stored()).toEqual([]);
+    w.list("a.md");
+    w.list("not-told.md");
+    w.now += MINUTE;
+    await job.tick();
+    expect(await stored()).toEqual(["a.md:1"]);
+    expect(w.readFiles).toEqual(["a.md"]);
+    w.now += MINUTE;
+    await job.tick();
+    expect(w.listed).toHaveLength(4);
+  });
+
+  test("it gives up after fifteen minutes", async () => {
+    const { w, job } = await afterFirstRun();
+    job.stored({ collection: YT, docId: "never.md" });
+    for (let i = 0; i < 20; i++) {
+      w.now += MINUTE;
+      await job.tick();
+    }
+    expect(w.listed).toHaveLength(15);
+  });
+
+  test("an older document written over is read again once its listing moves", async () => {
+    const { w, job } = world();
+    w.add("a.md", point("one"));
+    await job.tick();
+    w.write("a.md", point("two"));
+    job.stored({ collection: YT, docId: "a.md" });
+    w.now += MINUTE;
+    await job.tick();
+    expect(w.embedded).toHaveLength(1);
+    w.list("a.md", "2026-10-10T12:01:00");
+    w.now += MINUTE;
+    await job.tick();
+    expect((await getDb()`SELECT text FROM summary_points`)[0]!.text).toStartWith("two");
+  });
+
+  for (const [name, error] of [["has no route", new EmbedRouteMissing()], ["is late", new KnowledgeApiError("late", 503, undefined, undefined, "late")]] as const) {
+    test(`a huginn that ${name} is asked once, and not again before the next hour`, async () => {
+      const { w, job } = await afterFirstRun();
+      w.embedError = error;
+      for (const id of ["a.md", "b.md"]) {
+        w.add(id, point("one"));
+        job.stored({ collection: YT, docId: id });
+      }
+      for (let i = 0; i < 5; i++) {
+        w.now += MINUTE;
+        await job.tick();
+      }
+      expect(w.embedded).toHaveLength(1);
+      w.embedError = null;
+      w.now += 60 * MINUTE;
+      await job.tick();
+      expect(await stored()).toHaveLength(2);
+    });
+  }
+
+  test("a look removes nothing", async () => {
+    const { w, job } = world();
+    for (const id of ["a.md", "b.md"]) w.add(id, point("one"));
+    await job.tick();
+    w.index.set(YT, w.index.get(YT)!.slice(1));
+    job.stored({ collection: YT, docId: "c.md" });
+    w.now += MINUTE;
+    await job.tick();
+    expect(await stored()).toHaveLength(2);
+  });
+});
+
+describe("startSummaryPointsJob", () => {
+  afterEach(stopSummaryPointsJob);
+  const config = { knowledgeApiUrl: "http://huginn.invalid", schedulerEnabled: true };
+  const on = { summaryCompare: true };
+
+  function timers() {
+    const ticks: (() => void)[] = [];
+    const fake: LoopTimers = { setTimeout: () => 0, clearTimeout: () => {}, setInterval: (fn) => ticks.push(fn), clearInterval: () => void ticks.splice(0) };
+    return { ticks, fake };
+  }
+  const until = async (ok: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 200 && !(await ok()); i++) await Bun.sleep(5);
+    expect(await ok()).toBe(true);
+  };
+
+  for (const [name, cfg, bot] of [
+    ["the bot has no such setting", config, {}],
+    ["it is false", config, { summaryCompare: false }],
+    ["there is no summarizer bot", config, undefined],
+    ["the scheduler is off", { ...config, schedulerEnabled: false }, on],
+  ] as const) {
+    test(`off when ${name}: no timer, no call, and a save tells nobody`, async () => {
+      const { w, deps } = world();
+      const { ticks, fake } = timers();
+      expect(startSummaryPointsJob(cfg, bot, { deps, timers: fake })).toBe(false);
+      notifySummaryDocumentStored({ collection: YT, id: "a.md" });
+      expect(ticks).toEqual([]);
+      expect(w.listed).toEqual([]);
+    });
+  }
+
+  test("on: a save is read at the next tick, a delete removes its rows at once, a stop ends both", async () => {
+    const { w, deps } = world();
+    const { ticks, fake } = timers();
+    expect(startSummaryPointsJob(config, on, { deps, timers: fake })).toBe(true);
+    expect(startSummaryPointsJob(config, on, { deps, timers: fake })).toBe(true);
+    expect(ticks).toHaveLength(1);
+    const tick = ticks[0]!;
+    tick();
+    await until(() => w.listed.length === 1);
+    await Bun.sleep(20);
+
+    w.add("a.md", point("one"));
+    w.now += MINUTE;
+    notifySummaryDocumentStored({ collection: YT, id: "a.md" });
+    tick();
+    await until(async () => (await stored()).length === 1);
+    notifySummaryDocumentDeleted({ collection: YT, id: "a.md" });
+    await until(async () => (await stored()).length === 0);
+
+    await stopSummaryPointsJob();
+    const looks = w.listed.length;
+    await getDb()`INSERT INTO summary_compares (collection, doc_id, saved_at, modified_time, points_hash, point_count, model)
+                  VALUES (${YT}, 'c.md', now(), '', '', 0, '')`;
+    notifySummaryDocumentStored({ collection: YT, id: "b.md" });
+    notifySummaryDocumentDeleted({ collection: YT, id: "c.md" });
+    tick();
+    await Bun.sleep(20);
+    expect(w.listed).toHaveLength(looks);
+    expect(await stored()).toEqual(["c.md:0"]);
+  });
+});

@@ -18,10 +18,9 @@ const log = getLog("summaries", "source-text");
 const SOURCE_READ_TIMEOUT_MS = 5_000;
 
 /**
- * The source file with its frontmatter stripped and {@link filterDocumentText}
- * applied, or `null` when huginn cannot serve it as text within the budget (an
- * older huginn answers JSON, a missing file, a stalled body, huginn down). Never
- * throws.
+ * The source file, frontmatter included, or `null` when huginn cannot serve it
+ * as text within the budget (an older huginn answers JSON, a missing file, a
+ * stalled body, huginn down). Never throws.
  *
  * Its own fetch rather than the knowledge-API helper, because that helper's
  * timer stops at the headers: one AbortController here covers the body too, so
@@ -30,7 +29,7 @@ const SOURCE_READ_TIMEOUT_MS = 5_000;
  * `docIdPath` is already segment-encoded (`encodeDocIdPath`, or the doc route's
  * still-encoded URL segment).
  */
-export async function readSummarySourceText(
+export async function readSummarySourceFile(
   knowledgeApiUrl: string,
   collection: string,
   docIdPath: string,
@@ -46,7 +45,7 @@ export async function readSummarySourceText(
       controller.abort();
       return null;
     }
-    return sourceTextOfRaw(await res.text());
+    return await res.text();
   } catch (err) {
     log.debug("source file unavailable for {collection}/{docIdPath}, using the cleaned copy: {error}", {
       collection,
@@ -57,6 +56,17 @@ export async function readSummarySourceText(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** {@link readSummarySourceFile}'s text as every summary surface reads it ({@link sourceTextOfRaw}). */
+export async function readSummarySourceText(
+  knowledgeApiUrl: string,
+  collection: string,
+  docIdPath: string,
+  timeoutMs?: number,
+): Promise<string | null> {
+  const raw = await readSummarySourceFile(knowledgeApiUrl, collection, docIdPath, timeoutMs);
+  return raw === null ? null : sourceTextOfRaw(raw);
 }
 
 /** A raw file as every summary surface reads it: frontmatter stripped, then

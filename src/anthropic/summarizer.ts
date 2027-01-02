@@ -5,6 +5,7 @@ import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
 import { getLog } from "../logging.ts";
 import { AI_CATEGORIES, parseCaptureSummary } from "../utils/summary-parser.ts";
 import { runCaptureOneShot } from "../summaries/summarizer-shared.ts";
+import { notifySummaryDocumentStored } from "../summaries/document-stored.ts";
 import { buildAnthropicSystemPrompt } from "./prompt.ts";
 import { triggerSourceDraftFromCapture } from "../gardener/source-drafter-run.ts";
 import { setCandidateStatus, type SummaryCandidateKind } from "../db/summary-candidates.ts";
@@ -509,7 +510,10 @@ export async function summarizeCandidate(
       // to its summary doc (and the D-button doc panel resolves it).
       if (ingestData.file_path) {
         docId = collectionRelativeId(ingestData.file_path);
-        if (docId) setDocId(jobId, docId);
+        if (docId) {
+          setDocId(jobId, docId);
+          notifySummaryDocumentStored({ collection: SUMMARIES_COLLECTION, id: docId });
+        }
       }
       if (ingestData.similar && ingestData.similar.length > 0) {
         setSimilar(jobId, ingestData.similar);

@@ -353,6 +353,7 @@ export async function summarizeShortVideo(
     const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: spec.ingestPath,
+      collection: spec.collection,
       body: {
         title: ingestTitle,
         url: canonicalUrl,

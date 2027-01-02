@@ -52,6 +52,8 @@ const ALL_TABLES = [
   // the suite has been run.
   "jira_drafts",
   "summary_factchecks",
+  "summary_points",
+  "summary_compares",
   "wiki_answers",
   "wiki_quiz_verdicts",
   "wiki_stale_verdicts",

@@ -1,0 +1,55 @@
+/**
+ * The points of a saved summary: each bullet and each short paragraph, with the
+ * heading it stands under. Pure. The input is the source file's text
+ * (`sourceTextOfRaw`), fences and muninn's own fact-check block still in it.
+ */
+import { stripSummaryFactcheckBlock } from "../factcheck-block.ts";
+import { findLinksSection } from "../links-section.ts";
+import { splitTranscript, stripFencedCode } from "../transcript-split.ts";
+
+/** A line with fewer characters than this, once cleaned, says too little to compare. */
+export const MIN_POINT_CHARS = 35;
+export const MAX_POINT_CHARS = 600;
+
+export interface SummaryPoint {
+  /** Its place among the summary's points, from 0. */
+  n: number;
+  /** The heading above it, cleaned; empty when there is none. */
+  heading: string;
+  text: string;
+}
+
+const HEADING = /^#{1,6} /;
+const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
+/** A table row, a quote, a picture, html, or a line that opens on a link or a time. */
+const NOT_A_POINT = ["[", "|", "<", "!", ">"];
+const EMOJI = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]/gu;
+
+function clean(line: string): string {
+  return line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(EMOJI, "")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[ \-·]+|[ \-·]+$/g, "");
+}
+
+export function pointsOf(sourceText: string): SummaryPoint[] {
+  const { body } = splitTranscript(stripSummaryFactcheckBlock(sourceText));
+  const links = findLinksSection(body);
+  const points: SummaryPoint[] = [];
+  let heading = "";
+  for (const raw of stripFencedCode(links ? body.slice(0, links.start) : body).split("\n")) {
+    const line = raw.trim();
+    if (HEADING.test(line)) {
+      heading = clean(line.replace(/^#+ /, ""));
+      continue;
+    }
+    if (NOT_A_POINT.some((c) => line.startsWith(c))) continue;
+    const chars = [...clean(line.replace(LIST_MARKER, ""))];
+    if (chars.length < MIN_POINT_CHARS) continue;
+    points.push({ n: points.length, heading, text: chars.slice(0, MAX_POINT_CHARS).join("") });
+  }
+  return points;
+}

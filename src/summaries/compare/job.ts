@@ -1,0 +1,94 @@
+/**
+ * The background job that keeps every saved summary's points up to date. Off
+ * unless the summarizer bot's config.json has `"summaryCompare": true`.
+ */
+import type { BotConfig } from "../../bots/config.ts";
+import type { Config } from "../../config.ts";
+import { deleteSummaries, type SummaryDocKey } from "../../db/summary-points.ts";
+import { getLog } from "../../logging.ts";
+import { createLoop, settleWithin, type LoopHandle, type LoopTimers } from "../../utils/loop.ts";
+import { onSummaryDocumentDeleted } from "../document-deleted.ts";
+import { onSummaryDocumentStored } from "../document-stored.ts";
+import { huginnReadDeps, keyOf, newReadMemory, readSummaries, type ReadDeps } from "./read.ts";
+
+const log = getLog("summaries", "compare");
+
+const MINUTE_MS = 60_000;
+const FULL_RUN_EVERY_MS = 60 * MINUTE_MS;
+/** huginn lists a stored document only once it has indexed it. */
+const LOOK_FOR_MS = 15 * MINUTE_MS;
+const DOCUMENTS_PER_RUN = 25;
+const STOP_WAIT_MS = 10_000;
+
+export interface SummaryPointsJob {
+  /** What the loop does each minute: a full run once an hour, else a look for what was just stored, else nothing. */
+  tick(signal?: AbortSignal): Promise<void>;
+  /** huginn confirmed a write of this document. */
+  stored(key: SummaryDocKey): void;
+  deleted(key: SummaryDocKey): Promise<void>;
+}
+
+export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
+  const memory = newReadMemory();
+  const waiting = new Map<string, SummaryDocKey & { since: number }>();
+  let lastFullRun = -Infinity;
+  return {
+    async tick(signal) {
+      const start = deps.now();
+      for (const [key, w] of waiting) if (start - w.since > LOOK_FOR_MS) waiting.delete(key);
+      const full = start - lastFullRun >= FULL_RUN_EVERY_MS;
+      if (!full && waiting.size === 0) return;
+      if (full) lastFullRun = start;
+      const run = await readSummaries(deps, memory, { limit: DOCUMENTS_PER_RUN, signal, ...(full ? {} : { only: [...waiting.values()] }) });
+      // One stored again while the run was on may have been read before that.
+      for (const key of run.read) if ((waiting.get(key)?.since ?? start) < start) waiting.delete(key);
+      // Not each minute then: the next hourly run tries again.
+      if (run.noVectors) waiting.clear();
+    },
+    stored(key) {
+      waiting.set(keyOf(key), { ...key, since: deps.now() });
+    },
+    async deleted(key) {
+      waiting.delete(keyOf(key));
+      await deleteSummaries([key]);
+    },
+  };
+}
+
+let loop: LoopHandle | null = null;
+let unsubscribe: (() => void)[] = [];
+
+/** Start the job (idempotent). `summarizer` is the bot `resolveSummarizerBot` gives. */
+export function startSummaryPointsJob(
+  config: Pick<Config, "knowledgeApiUrl" | "schedulerEnabled">,
+  summarizer: Pick<BotConfig, "summaryCompare"> | undefined,
+  opts: { deps?: ReadDeps; timers?: LoopTimers } = {},
+): boolean {
+  if (loop && !loop.state().stopped) return true;
+  if (!config.schedulerEnabled || summarizer?.summaryCompare !== true) return false;
+  const job = createSummaryPointsJob(opts.deps ?? huginnReadDeps(config.knowledgeApiUrl));
+  unsubscribe = [
+    onSummaryDocumentStored(({ collection, id }) => job.stored({ collection, docId: id })),
+    onSummaryDocumentDeleted(({ collection, id }) => {
+      job.deleted({ collection, docId: id }).catch((err) =>
+        log.warn("The points of a deleted summary stay until the next full run: {error}", { error: err instanceof Error ? err.message : String(err) }),
+      );
+    }),
+  ];
+  loop = createLoop({
+    name: "Summary points",
+    intervalMs: MINUTE_MS,
+    log,
+    after: loop,
+    ...(opts.timers ? { timers: opts.timers } : {}),
+    run: (signal) => job.tick(signal),
+  });
+  loop.start();
+  return true;
+}
+
+/** Stop the timer and the run in flight, and wait (bounded) for it, so the pool closes after it. */
+export async function stopSummaryPointsJob(): Promise<void> {
+  for (const off of unsubscribe.splice(0)) off();
+  if (loop && !(await settleWithin(loop.stop(), STOP_WAIT_MS))) log.warn("Shutdown: timed out waiting for the summary points job");
+}
