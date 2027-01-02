@@ -10,7 +10,7 @@ import { createLoop, settleWithin, type LoopHandle, type LoopTimers } from "../.
 import { onSummaryDocumentDeleted } from "../document-deleted.ts";
 import { onSummaryDocumentStored } from "../document-stored.ts";
 import type { createSummaryJudge } from "./judge.ts";
-import { huginnReadDeps, keyOf, newReadMemory, readSummaries, type ReadDeps, type ReadRun } from "./read.ts";
+import { huginnReadDeps, keyOf, newReadMemory, readSummaries, waitOf, type ReadDeps, type ReadRun } from "./read.ts";
 
 const log = getLog("summaries", "compare");
 
@@ -29,6 +29,8 @@ export interface SummaryPointsJob {
   /** huginn confirmed a write of this document. */
   stored(key: SummaryDocKey): void;
   deleted(key: SummaryDocKey): Promise<void>;
+  /** {@link waitOf} what it has read so far. */
+  wait(): ReturnType<typeof waitOf>;
 }
 
 export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
@@ -39,7 +41,7 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
     async tick(signal) {
       const start = deps.now();
       for (const [key, w] of waiting) if (start - w.since > LOOK_FOR_MS) waiting.delete(key);
-      const full = start - lastFullRun >= (memory.untried.size > 0 ? FULL_RUN_EVERY_MS : FIRST_RUN_EVERY_MS);
+      const full = start - lastFullRun >= (memory.unread.size > 0 ? FULL_RUN_EVERY_MS : FIRST_RUN_EVERY_MS);
       if (!full && waiting.size === 0) return null;
       if (full) lastFullRun = start;
       let run: ReadRun;
@@ -60,8 +62,10 @@ export function createSummaryPointsJob(deps: ReadDeps): SummaryPointsJob {
     },
     async deleted(key) {
       waiting.delete(keyOf(key));
+      memory.unread.get(key.collection)?.delete(key.docId);
       await forgetSummary(key);
     },
+    wait: () => waitOf(memory),
   };
 }
 
@@ -92,8 +96,8 @@ export function startSummaryPointsJob(
     after: loop,
     ...(opts.timers ? { timers: opts.timers } : {}),
     run: async (signal) => {
-      const read = await job.tick(signal);
-      if (!signal.aborted) await opts.judge?.(read?.left ?? null, signal, read?.unreadIn);
+      await job.tick(signal);
+      if (!signal.aborted) await opts.judge?.(job.wait(), signal);
     },
   });
   loop.start();
