@@ -296,7 +296,13 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   const timeZone = knownTimeZone(owner?.timeZone ?? "");
   const today = localDay(now, timeZone);
   const yesterday = addDays(today, -1);
-  const startOf = (day: string) => startOfDay(day, timeZone);
+  // Finding one takes about as long as a query, and the page needs the same few again and again.
+  const starts = new Map<string, number>();
+  const startOf = (day: string) => {
+    const at = starts.get(day) ?? startOfDay(day, timeZone);
+    starts.set(day, at);
+    return at;
+  };
   const isOn = (day: string) => {
     const [from, to] = [startOf(day), startOf(addDays(day, 1))];
     return (at: number) => at >= from && at < to;
